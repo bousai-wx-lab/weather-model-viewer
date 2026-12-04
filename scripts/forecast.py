@@ -144,9 +144,10 @@ def encode_frame(key, domain, run, end, directory):
         if field.shape != (height, width):
             raise ValueError('Forecast field dimensions mismatch')
         grid = field.read_array((ys, xs))
-    if np.any(np.isfinite(grid) & ((grid < -.001) | (grid > 1000))):
+    if np.any(np.isfinite(grid) & (grid > 1000)):
         raise ValueError('Invalid precipitation range')
-    values = np.where(np.isfinite(grid), np.rint(np.maximum(grid, 0) * 10), -1).astype(np.int32).ravel()
+    valid = np.isfinite(grid) & (grid >= 0)
+    values = np.where(valid, np.rint(grid * 10), -1).astype(np.int32).ravel()
     boundaries = np.r_[0, np.flatnonzero(values[1:] != values[:-1]) + 1, len(values)]
     pairs = np.column_stack((np.diff(boundaries), values[boundaries[:-1]]))
     path.unlink()

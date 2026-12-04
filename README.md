@@ -7,7 +7,7 @@
 ## データと表示
 
 - 気象庁の数値予報モデルを [Open-Meteo on AWS](https://registry.opendata.aws/open-meteo/) から取得。MSMは緯度0.05°・経度0.0625°、GSMは0.5°。元の格子を東経122〜150°、北緯24〜47°付近に切り出します。
-- MSMは対象時刻までの1時間降水量、GSMは対象時刻までの6時間降水量。AWS配信の降水量を0.1 mm単位に丸めて色付けします。色は0.1 mm以上です。各モデルから実際に入手できた規定の予報対象時刻を選びます。データなしは灰色で表示します。
+- MSMは対象時刻までの1時間降水量、GSMは対象時刻までの6時間降水量。AWS配信の降水量を0.1 mm単位に丸めて色付けします。色は0.1 mm以上です。各モデルから実際に入手できた規定の予報対象時刻を選びます。欠測と、元データに含まれる負の降水量はデータなしとして灰色で表示します。
 - 初期値、対象時間の開始・終了、積算時間、格子間隔を表示します。計算結果には誤差があり得ます。防災判断には [気象庁の情報](https://www.jma.go.jp/bosai/) を参照してください。
 - 降水データは [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)。海岸線は [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)。県境は [geoBoundaries](https://www.geoboundaries.org/) の [Japan ADM1](https://media.githubusercontent.com/media/wmgeolab/geoBoundaries/main/releaseData/gbOpen/JPN/ADM1/geoBoundaries-JPN-ADM1_simplified.geojson) から切り出したものです。© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。県境の派生データは [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) で boundaries.json に収録しています。
 

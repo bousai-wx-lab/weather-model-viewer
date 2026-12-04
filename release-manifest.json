@@ -21,8 +21,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 2814,
-      "sha256": "5b6d49f69c1160aa41b9807bdf8b5e94f7c18bb2e7f9e1e69fde3cd55e9e879d",
+      "bytes": 2877,
+      "sha256": "21b4bd8597bcfcc1f871a1e82d11276ee7f126609d4fb7a6d162e8afea062420",
       "mime_type": "text/markdown"
     },
     {
@@ -51,8 +51,8 @@
     },
     {
       "path": "scripts/forecast.py",
-      "bytes": 9745,
-      "sha256": "d218ee5e0742c59faf148fe14187886924ff45a020d9072b602b2c24d93f66fa",
+      "bytes": 9743,
+      "sha256": "28a6b46c92a70ee72d32b28237d066c2e08c4d6b8f2931079ba1c8b5b14a6988",
       "mime_type": "text/x-python"
     },
     {
