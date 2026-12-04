@@ -11,7 +11,7 @@ import tarfile
 from forecast import JSON_LIMIT, validate_payload
 from privacy_gate import ROOT, scan_text
 
-STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'boundaries.json', '.nojekyll')
+STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'boundaries.json', '.nojekyll')
 
 
 def record(data):

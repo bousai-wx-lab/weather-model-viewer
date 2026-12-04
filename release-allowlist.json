@@ -9,6 +9,7 @@
     "app.js",
     "boundaries.json",
     "index.html",
+    "map.js",
     "release-allowlist.json",
     "release-manifest.json",
     "scripts/forecast.py",

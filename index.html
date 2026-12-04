@@ -4,67 +4,113 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <meta name="description" content="気象庁のMSMとGSMの降水分布を時刻・地域で切り替えて確認する地図。">
+  <meta name="description" content="気象庁のMSMとGSMの降水分布を、初期値や予報時刻を切り替えて見る地図。">
+  <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css">
   <script src="app.js" type="module"></script>
 </head>
 <body>
   <header class="masthead">
-    <div class="heading"><h1>Weather Model Viewer</h1><p>気象庁 GSM・MSM の降水分布</p></div>
-    <a href="https://www.jma.go.jp/bosai/" class="official">気象庁の防災情報 ↗</a>
+    <span class="mark" aria-hidden="true">◈</span>
+    <h1>Weather Model Viewer</h1>
+    <span class="brand">Bousai Wx Lab</span>
+    <div class="header-actions">
+      <button id="controls-toggle" type="button" aria-controls="controls" aria-expanded="false">操作</button>
+      <button id="help-open" type="button" aria-haspopup="dialog">使い方・出典</button>
+    </div>
   </header>
-  <main>
-    <section class="tools" aria-label="地図の表示条件">
-      <div>
-        <div class="label" id="model-label">モデル</div>
-        <div class="models" role="group" aria-labelledby="model-label">
+  <main class="workspace">
+    <aside class="controls" id="controls" aria-label="地図の操作">
+      <div class="controls-title"><h2>地図の操作</h2><button id="controls-close" type="button" aria-label="地図の操作を閉じる">×</button></div>
+      <section class="control-group">
+        <h3 id="model-label">モデル</h3>
+        <div class="segmented" role="group" aria-labelledby="model-label">
           <button id="msm" type="button" aria-pressed="true">MSM</button>
           <button id="gsm" type="button" aria-pressed="false">GSM</button>
         </div>
-      </div>
-      <label class="region">地域
+        <p id="model-info" class="hint">メソモデル · 約5 km格子</p>
+        <label class="field" for="run">初期値 <small>日本時間</small></label>
+        <select id="run" disabled><option>読み込み中</option></select>
+        <p id="status" class="hint status" role="status">データを読み込み中</p>
+      </section>
+      <section class="control-group">
+        <label class="field" for="time">予報対象時刻 <small id="ft">FT —</small></label>
+        <div class="time-row">
+          <button id="previous" type="button" aria-label="前の予報時刻" disabled>‹</button>
+          <select id="time" disabled><option>読み込み中</option></select>
+          <button id="next" type="button" aria-label="次の予報時刻" disabled>›</button>
+        </div>
+        <input type="range" id="timeline" aria-label="予報対象時刻" min="0" max="0" value="0" disabled>
+        <div class="ticks" aria-hidden="true"><span id="first-ft"></span><span id="last-ft"></span></div>
+        <div class="play-row">
+          <button id="play" type="button" aria-pressed="false" disabled>▶ 再生</button>
+          <select id="speed" aria-label="再生速度">
+            <option value="1500">ゆっくり</option>
+            <option value="850" selected>標準</option>
+            <option value="400">はやい</option>
+          </select>
+        </div>
+      </section>
+      <section class="control-group">
+        <label class="field" for="region">表示範囲</label>
         <select id="region">
           <option value="japan">日本周辺</option><option value="north">北海道・東北</option>
-          <option value="east">東日本</option><option value="west">西日本</option><option value="south">九州・沖縄</option>
+          <option value="east">東日本</option><option value="kanto">関東周辺</option>
+          <option value="west">西日本</option><option value="south">九州・沖縄</option>
         </select>
-      </label>
-      <div class="times">
-        <label for="time" class="label">予報対象時刻（日本時間）</label>
-        <div class="time-row">
-          <button id="previous" type="button" aria-label="前のコマ">‹</button>
-          <select id="time" name="time" disabled></select>
-          <button id="next" type="button" aria-label="次のコマ">›</button>
+        <label class="check"><input id="rain" type="checkbox" checked> 降水量を表示</label>
+        <label class="field subfield" for="opacity">降水量の濃さ <output id="opacity-value" for="opacity">90%</output></label>
+        <input type="range" id="opacity" min="0" max="100" value="90">
+        <label class="check"><input id="inspect" type="checkbox" checked> カーソル・タップ地点の情報</label>
+      </section>
+    </aside>
+    <section class="stage" aria-label="降水量地図と地点予報">
+      <div class="map-area" id="map-area">
+        <canvas id="map" tabindex="0" aria-label="降水量地図" aria-describedby="map-usage"></canvas>
+        <p id="map-usage" class="sr-only">ドラッグで移動し、ホイールまたはピンチで拡大縮小できます。キーボードでは矢印で移動、プラスとマイナスで拡大縮小、ホームで全国表示、Enterで地図中央の地点を選択できます。</p>
+        <div class="map-caption">
+          <div id="caption-model">MSM</div>
+          <strong id="period">降水分布</strong>
+          <span id="window">予報データを読み込み中</span>
+        </div>
+        <div class="map-buttons" role="group" aria-label="地図の移動と拡大">
+          <div class="zoom-buttons">
+            <button id="zoom-in" type="button" aria-label="拡大">+</button>
+            <button id="zoom-out" type="button" aria-label="縮小">−</button>
+          </div>
+          <button id="reset" type="button">全国表示</button>
+        </div>
+        <div id="map-message" class="map-message" role="status">降水分布を読み込み中</div>
+        <div id="hover" class="map-hover" hidden aria-hidden="true"></div>
+        <div class="map-bottom">
+          <aside class="legend" id="legend" aria-label="降水量の凡例">
+            <div class="legend-label"><strong id="unit">降水量（mm）</strong><span>灰色　欠測</span></div>
+            <div class="legend-bar" id="legend-bar" aria-hidden="true"></div>
+            <div class="legend-ticks" aria-hidden="true"><span>0.1</span><span>1</span><span>2</span><span>5</span><span>10</span><span>20</span><span>30</span><span>50+</span></div>
+          </aside>
+          <div class="map-foot"><div id="scale" class="map-scale"></div><button id="map-help" type="button" aria-haspopup="dialog">出典 ⓘ</button></div>
         </div>
       </div>
+      <section class="point-panel" id="point" aria-labelledby="point-title" hidden>
+        <div class="point-header">
+          <div><h2 id="point-title">地点予報</h2><span id="point-coords"></span></div>
+          <div id="point-current" aria-live="polite"></div>
+          <button id="close-point" type="button" aria-label="地点予報を閉じる">×</button>
+        </div>
+        <p id="point-note"></p>
+        <div class="point-scroll" id="point-scroll" tabindex="0" aria-label="降水量の時系列を横にスクロール">
+          <table id="point-table"><caption class="sr-only">選択地点に最も近いモデル格子の降水量</caption><thead></thead><tbody></tbody></table>
+        </div>
+      </section>
     </section>
-    <div class="timeline">
-      <div><strong id="period">対象時刻を読み込み中</strong><span id="details"></span></div>
-      <span id="status" role="status">データを読んでいます</span>
-    </div>
-    <section class="map-panel" aria-label="降水量地図">
-      <canvas id="map" role="img" aria-label="降水量地図を読んでいます"></canvas>
-      <div id="map-message">降水分布を読み込み中</div>
-      <aside class="legend" aria-label="降水量の凡例">
-        <strong id="unit">mm</strong>
-        <ol id="legend">
-          <li class="c7">50以上</li><li class="c6">30–50</li><li class="c5">20–30</li>
-          <li class="c4">10–20</li><li class="c3">5–10</li><li class="c2">2–5</li>
-          <li class="c1">1–2</li><li class="c0">0.1–1</li>
-        </ol>
-        <span class="missing"><i></i>データなし</span>
-      </aside>
-    </section>
-    <footer>
-      <p>数値予報モデルの計算結果です。雨の位置や量には誤差があり得ます。警報・防災判断には
-        <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a>を確認してください。</p>
-      <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、
-        <a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>
-        <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>。
-        海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。
-        県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> /
-        <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>
-    </footer>
   </main>
+  <dialog id="help" aria-labelledby="help-title">
+    <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
+    <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。地図をクリックまたはタップすると、最も近いモデル格子の降水量を時系列で表示します。</p>
+    <p>初期値はモデル計算の開始時刻です。FTは初期値からの経過時間で、表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
+    <p>数値予報モデルの計算結果です。警報や防災情報は <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a> を確認してください。</p>
+    <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>
+  </dialog>
 </body>
 </html>

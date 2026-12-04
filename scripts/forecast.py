@@ -1,10 +1,9 @@
 """Fetch completed runs and encode native precipitation grids over Japan."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import argparse
 from hashlib import sha256
@@ -13,6 +12,7 @@ import re
 
 
 SOURCE = 'https://openmeteo.s3.amazonaws.com/data_spatial'
+ARCHIVE = 'https://openmeteo.s3.amazonaws.com/data_run'
 PUBLISHED = 'https://bousai-wx-lab.github.io/weather-model-viewer'
 BOUNDS = (122, 150, 24, 47)
 MODELS = {
@@ -22,6 +22,7 @@ MODELS = {
             (6, 12, 18, 24, 36, 48, 60, 72, 96, 120, 132, 168, 216, 264)),
 }
 JSON_LIMIT = 12_000_000
+HISTORY_LIMIT = 2
 
 
 def get(url, limit):
@@ -89,19 +90,42 @@ def validate_model(key, model):
 
 
 def validate_payload(data):
-    if not isinstance(data, dict) or set(data) != {'schema', 'models'} or data['schema'] != 1:
+    if not isinstance(data, dict) or type(data.get('schema')) is not int:
+        raise ValueError('Invalid forecast release')
+    schema = data['schema']
+    fields = {1: {'schema', 'models'}, 2: {'schema', 'models', 'history'}}
+    if schema not in fields or set(data) != fields[schema]:
         raise ValueError('Invalid forecast release')
     if not isinstance(data['models'], dict) or set(data['models']) != set(MODELS):
         raise ValueError('Incomplete forecast release')
     for key, model in data['models'].items():
         validate_model(key, model)
+    if schema == 1:
+        return
+    history = data['history']
+    if not isinstance(history, dict) or set(history) != set(MODELS):
+        raise ValueError('Incomplete forecast history')
+    for key, runs in history.items():
+        if not isinstance(runs, list) or len(runs) > HISTORY_LIMIT:
+            raise ValueError('Invalid forecast history length')
+        previous = instant(data['models'][key]['run'])
+        for model in runs:
+            validate_model(key, model)
+            run = instant(model['run'])
+            if run >= previous:
+                raise ValueError('Forecast history is duplicated or out of order')
+            previous = run
 
 
-def source_frames(key):
+def source_frames(key, expected=None):
     domain, _, _, horizons = MODELS[key]
-    metadata = json.loads(get(f'{SOURCE}/{domain}/latest.json', 150_000))
+    url = (f'{SOURCE}/{domain}/latest.json' if expected is None else
+           f'{ARCHIVE}/{domain}/{expected:%Y/%m/%d/%H%MZ}/meta.json')
+    metadata = json.loads(get(url, 150_000))
     run = instant(metadata['reference_time'])
-    if not metadata['completed'] or 'precipitation' not in metadata['variables']:
+    if (expected is None and metadata['completed'] is not True) or (expected is not None and run != expected):
+        raise ValueError('No verified forecast initialization')
+    if 'precipitation' not in metadata['variables']:
         raise ValueError('No completed precipitation release')
     times = sorted({instant(value) for value in metadata['valid_times']})
     ends = [end for end in times if (end - run).total_seconds() / 3600 in horizons]
@@ -162,33 +186,60 @@ def get_previous():
             raise ValueError('Previous public release fingerprint mismatch')
         payload = json.loads(raw)
         validate_payload(payload)
-        return payload['models'], release.get('commit')
+        return payload, release.get('commit')
     except (ValueError, OSError, KeyError, TypeError):
         return {}, None
 
 
-def refresh(previous, workspace, now):
-    output = {}
-    for key in MODELS:
-        old = previous.get(key)
+def download_model(key, domain, run, ends, workspace):
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        frames = list(pool.map(lambda end: encode_frame(key, domain, run, end, workspace), ends))
+    model = {'run': stamp(run), 'interval': MODELS[key][1], 'grid': grid_window(key)[0], 'frames': frames}
+    validate_model(key, model)
+    return model
+
+
+def refresh_model(key, old, workspace, now):
+    try:
+        domain, run, ends = source_frames(key)
+        if not timedelta(0) <= now - run <= timedelta(hours=48):
+            raise ValueError('Forecast is outside the accepted freshness window')
+        if old is not None and run <= instant(old['run']):
+            return old
+        return download_model(key, domain, run, ends, workspace)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        print(f'{key.upper()} update was not ready ({type(error).__name__})')
+        if old is None:
+            raise ValueError('No verified forecast to publish') from None
+        return old
+
+
+def refresh_history(key, latest, cached, workspace):
+    latest_run = instant(latest['run'])
+    cycle = timedelta(hours=3 if key == 'msm' else 6)
+    history = {instant(model['run']): model for model in cached if instant(model['run']) < latest_run}
+    for offset in range(1, HISTORY_LIMIT + 1):
+        expected = latest_run - offset * cycle
+        if expected in history:
+            continue
         try:
-            domain, run, ends = source_frames(key)
-            if run > now or now.timestamp() - run.timestamp() > 48 * 3600:
-                raise ValueError('Forecast is outside the accepted freshness window')
-            if old is not None and run <= instant(old['run']):
-                output[key] = old
-                continue
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                frames = list(pool.map(lambda end: encode_frame(key, domain, run, end, workspace), ends))
-            model = {'run': stamp(run), 'interval': MODELS[key][1], 'grid': grid_window(key)[0], 'frames': frames}
-            validate_model(key, model)
-        except Exception as error:
-            print(f'{key.upper()} update was not ready ({type(error).__name__})')
-            if old is None:
-                raise ValueError('No verified forecast to publish') from None
-            model = old
-        output[key] = model
-    return output
+            domain, run, ends = source_frames(key, expected)
+            history[run] = download_model(key, domain, run, ends, workspace)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+            print(f'{key.upper()} previous cycle was not ready ({type(error).__name__})')
+    return [history[run] for run in sorted(history, reverse=True)[:HISTORY_LIMIT]]
+
+
+def refresh(previous, workspace, now):
+    models, history = {}, {}
+    for key in MODELS:
+        old = previous.get('models', {}).get(key)
+        cached = previous.get('history', {}).get(key, [])
+        if old is not None:
+            cached = [old, *cached]
+        models[key] = refresh_model(key, old, workspace, now)
+        history[key] = refresh_history(key, models[key], cached, workspace)
+    return {'schema': 2, 'models': models, 'history': history}
 
 
 def main():
@@ -202,10 +253,9 @@ def main():
     try:
         old, old_commit = get_previous()
         with TemporaryDirectory(dir=args.output.parent) as temp:
-            models = refresh(old, Path(temp), datetime.now(timezone.utc))
-        if not args.force and models == old and old_commit == args.commit:
+            payload = refresh(old, Path(temp), datetime.now(timezone.utc))
+        if not args.force and payload == old and old_commit == args.commit:
             return 0
-        payload = {'schema': 1, 'models': models}
         validate_payload(payload)
         args.output.write_text(json.dumps(payload, separators=(',', ':')) + '\n', encoding='utf-8')
         print('Verified GSM and MSM forecast datasets')

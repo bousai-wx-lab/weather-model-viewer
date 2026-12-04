@@ -1,0 +1,418 @@
+export const COLORS = ['#7565b1', '#525dd0', '#337cd6', '#15a3ce', '#34c997', '#eed369', '#f18d52', '#e74d72'];
+const THRESHOLDS = [1, 10, 20, 50, 100, 200, 300, 500];
+const LON_SCALE = Math.cos(36 * Math.PI / 180);
+const REGIONS = {
+  japan: [125, 147, 25, 46], north: [137, 147.1, 37.5, 46], east: [134.5, 142.8, 33.4, 39],
+  kanto: [136.8, 141.1, 34.5, 37.3], west: [129, 137.5, 32, 36.4], south: [122, 132.6, 24, 34],
+};
+const PLACES = [
+  [141.35, 43.06, '札幌', 0], [140.74, 41.77, '函館', 42], [140.74, 40.82, '青森', 40],
+  [141.15, 39.70, '盛岡', 62], [140.87, 38.27, '仙台', 0], [140.47, 37.76, '福島', 64],
+  [139.02, 37.92, '新潟', 34], [139.69, 35.69, '東京', 0], [140.47, 36.37, '水戸', 72],
+  [139.88, 36.56, '宇都宮', 100], [139.06, 36.39, '前橋', 82], [138.57, 35.66, '甲府', 90],
+  [138.18, 36.65, '長野', 55], [136.66, 36.56, '金沢', 53], [138.38, 34.98, '静岡', 73],
+  [136.90, 35.18, '名古屋', 0], [135.77, 35.01, '京都', 100], [135.50, 34.69, '大阪', 0],
+  [133.05, 35.47, '松江', 57], [134.04, 34.34, '高松', 100], [132.46, 34.39, '広島', 0],
+  [133.53, 33.56, '高知', 60], [130.40, 33.60, '福岡', 0], [130.71, 32.80, '熊本', 84],
+  [130.56, 31.60, '鹿児島', 42], [127.68, 26.21, '那覇', 0],
+];
+const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+const midpoint = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+
+export function rainClass(value) {
+  return THRESHOLDS.findLastIndex((threshold) => value >= threshold);
+}
+
+export function nearestCell(grid, [lon, lat]) {
+  const [west, south, dx, dy, nx, ny] = grid;
+  const col = Math.round((lon - west) / dx);
+  const row = Math.round((lat - south) / dy);
+  if (col < 0 || col >= nx || row < 0 || row >= ny) return null;
+  return { index: row * nx + col, coordinates: [west + col * dx, south + row * dy] };
+}
+
+export function rainAt(frame, cell) {
+  if (!cell) return null;
+  let remaining = cell.index;
+  for (let i = 0; i < frame.cells.length; i += 2) {
+    remaining -= frame.cells[i];
+    if (remaining < 0) return frame.cells[i + 1];
+  }
+  return null;
+}
+
+function makePath(lines, closed) {
+  const path = new Path2D();
+  for (const points of lines) {
+    path.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length; i += 1) path.lineTo(points[i][0], points[i][1]);
+    if (closed) path.closePath();
+  }
+  return path;
+}
+
+function rasterize(grid, frame) {
+  const [, , , , width, height] = grid;
+  const raster = document.createElement('canvas');
+  raster.width = width;
+  raster.height = height;
+  const context = raster.getContext('2d');
+  const pixels = context.createImageData(width, height);
+  let offset = 0;
+  for (let i = 0; i < frame.cells.length; i += 2) {
+    const end = offset + frame.cells[i];
+    const value = frame.cells[i + 1];
+    const level = rainClass(value);
+    if (level === -1 && value >= 0) {
+      offset = end;
+      continue;
+    }
+    const hex = level === -1 ? '#7f8893' : COLORS[level];
+    const rgb = Number.parseInt(hex.slice(1), 16);
+    while (offset < end) {
+      const row = height - 1 - Math.floor(offset / width);
+      const index = 4 * (row * width + offset % width);
+      pixels.data[index] = rgb >> 16;
+      pixels.data[index + 1] = (rgb >> 8) & 255;
+      pixels.data[index + 2] = rgb & 255;
+      pixels.data[index + 3] = level === -1 ? 163 : 255;
+      offset += 1;
+    }
+  }
+  context.putImageData(pixels, 0, 0);
+  return raster;
+}
+
+export class WeatherMap {
+  constructor(canvas, scaleLabel, callbacks) {
+    this.canvas = canvas;
+    this.context = canvas.getContext('2d');
+    this.scaleLabel = scaleLabel;
+    this.callbacks = callbacks;
+    this.view = { lon: 136, lat: 35.5, scale: 1 };
+    this.region = 'japan';
+    this.fit = true;
+    this.width = this.height = 0;
+    this.pointers = new Map();
+    this.images = new Map();
+    this.frameRequest = 0;
+    this.opacity = 0.9;
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    canvas.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      const multiplier = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.height : 1;
+      const anchor = this.position(event);
+      this.zoomAt(anchor, Math.exp(clamp(-event.deltaY * multiplier / 420, -.55, .55)));
+    }, { passive: false });
+    canvas.addEventListener('dblclick', (event) => {
+      clearTimeout(this.selectDelay);
+      this.zoomAt(this.position(event), 1.55);
+    });
+    canvas.addEventListener('pointerdown', (event) => this.startGesture(event));
+    canvas.addEventListener('pointermove', (event) => this.moveGesture(event));
+    canvas.addEventListener('pointerup', (event) => this.endGesture(event, true));
+    canvas.addEventListener('pointercancel', (event) => this.endGesture(event, false));
+    canvas.addEventListener('lostpointercapture', (event) => this.endGesture(event, false));
+    canvas.addEventListener('pointerleave', () => this.callbacks.hover(null));
+    canvas.addEventListener('keydown', (event) => this.key(event));
+  }
+
+  setGeometry(geometry) {
+    this.land = makePath(geometry.coast, true);
+    this.borders = makePath(geometry.prefectures, false);
+    this.draw();
+  }
+
+  setFrame(grid, frame) {
+    this.grid = grid;
+    this.frame = frame;
+    this.draw();
+  }
+
+  setAppearance(visible, opacity) {
+    this.layerVisible = visible;
+    this.opacity = opacity;
+    this.draw();
+  }
+
+  setPin(point, reveal = false) {
+    this.pin = point;
+    this.revealPin = reveal;
+    this.draw();
+  }
+
+  setRegion(region) {
+    this.region = region;
+    this.fit = true;
+    this.fitRegion();
+    this.callbacks.hover(null);
+    this.draw();
+  }
+
+  fitRegion() {
+    if (!this.width || !this.height) return;
+    const [west, east, south, north] = REGIONS[this.region];
+    const padding = this.width < 600 ? 26 : 70;
+    this.view = {
+      lon: (east + west) / 2,
+      lat: (north + south) / 2,
+      scale: Math.max(1, Math.min((this.width - padding) / ((east - west) * LON_SCALE), (this.height - 86) / (north - south))),
+    };
+  }
+
+  resize() {
+    const width = this.canvas.clientWidth;
+    const height = this.canvas.clientHeight;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    if (!width || !height || (width === this.width && height === this.height && ratio === this.ratio)) return;
+    this.width = width;
+    this.height = height;
+    this.ratio = ratio;
+    this.canvas.width = Math.round(width * ratio);
+    this.canvas.height = Math.round(height * ratio);
+    if (this.fit) this.fitRegion();
+    this.callbacks.hover(null);
+    this.draw();
+  }
+
+  position(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    return [event.clientX - rect.left, event.clientY - rect.top];
+  }
+
+  pixel([lon, lat]) {
+    const { scale, lon: cx, lat: cy } = this.view;
+    return [this.width / 2 + (lon - cx) * scale * LON_SCALE, this.height / 2 - (lat - cy) * scale];
+  }
+
+  coordinates([x, y]) {
+    const { scale, lon, lat } = this.view;
+    return [lon + (x - this.width / 2) / (scale * LON_SCALE), lat - (y - this.height / 2) / scale];
+  }
+
+  place(anchorCoordinates, pixel, scale) {
+    this.fit = false;
+    this.view = {
+      scale,
+      lon: clamp(anchorCoordinates[0] - (pixel[0] - this.width / 2) / (scale * LON_SCALE), 115, 157),
+      lat: clamp(anchorCoordinates[1] + (pixel[1] - this.height / 2) / scale, 19, 51),
+    };
+    this.callbacks.hover(null);
+    this.draw();
+  }
+
+  zoomAt(anchor, factor, target = anchor) {
+    const min = Math.max(1, Math.min(this.width / 45, this.height / 40));
+    this.place(this.coordinates(anchor), target, clamp(this.view.scale * factor, min, 1200));
+  }
+
+  zoom(factor) {
+    this.zoomAt([this.width / 2, this.height / 2], factor);
+  }
+
+  startGesture(event) {
+    if (event.button !== 0 || this.pointers.size >= 2) return;
+    const position = this.position(event);
+    this.canvas.setPointerCapture(event.pointerId);
+    if (!this.pointers.size) {
+      this.origin = position;
+      this.moved = false;
+    } else {
+      this.moved = true;
+    }
+    this.pointers.set(event.pointerId, position);
+    this.callbacks.hover(null);
+  }
+
+  moveGesture(event) {
+    const previous = this.pointers.get(event.pointerId);
+    const position = this.position(event);
+    if (!previous) {
+      if (!this.pointers.size && event.pointerType === 'mouse') this.callbacks.hover(this.coordinates(position), position);
+      return;
+    }
+    const other = [...this.pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+    if (other) {
+      const factor = distance(position, other) / Math.max(1, distance(previous, other));
+      this.zoomAt(midpoint(previous, other), factor, midpoint(position, other));
+    } else {
+      if (!this.moved && distance(position, this.origin) < 5) return;
+      this.moved = true;
+      this.place(this.coordinates(previous), position, this.view.scale);
+    }
+    this.pointers.set(event.pointerId, position);
+  }
+
+  endGesture(event, maySelect) {
+    if (!this.pointers.delete(event.pointerId)) return;
+    if (!maySelect || this.moved || this.pointers.size) return;
+    const point = this.coordinates(this.position(event));
+    if (event.pointerType === 'mouse') {
+      clearTimeout(this.selectDelay);
+      this.selectDelay = setTimeout(() => this.callbacks.select(point), 240);
+    } else {
+      this.callbacks.select(point);
+    }
+  }
+
+  key(event) {
+    const center = [this.width / 2, this.height / 2];
+    const translations = { ArrowLeft: [50, 0], ArrowRight: [-50, 0], ArrowUp: [0, 50], ArrowDown: [0, -50] };
+    if (Object.hasOwn(translations, event.key)) {
+      const [dx, dy] = translations[event.key];
+      this.place(this.coordinates(center), [center[0] + dx, center[1] + dy], this.view.scale);
+    } else if (event.key === '+' || event.key === '=') {
+      this.zoom(1.45);
+    } else if (event.key === '-' || event.key === '−') {
+      this.zoom(1 / 1.45);
+    } else if (event.key === 'Home') {
+      this.callbacks.reset();
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      this.callbacks.select(this.coordinates(center));
+    } else {
+      return;
+    }
+    event.preventDefault();
+  }
+
+  draw() {
+    if (!this.frameRequest) this.frameRequest = requestAnimationFrame(() => this.paint());
+  }
+
+  paint() {
+    this.frameRequest = 0;
+    const { context, width, height, ratio } = this;
+    if (!width || !height) return;
+    if (this.pin && this.revealPin) {
+      this.revealPin = false;
+      const [x, y] = this.pixel(this.pin);
+      const marginX = Math.min(30, width / 2);
+      const marginY = Math.min(60, height / 2);
+      if (x < marginX || x > width - marginX || y < marginY || y > height - marginY) {
+        this.place(this.pin, [clamp(x, marginX, width - marginX), clamp(y, marginY, height - marginY)], this.view.scale);
+      }
+    }
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.fillStyle = '#131b25';
+    context.fillRect(0, 0, width, height);
+    if (this.land) this.paintBorders(true);
+    this.paintGraticule();
+    if (this.layerVisible && this.frame) this.paintRain();
+    if (this.land) {
+      this.paintBorders(false);
+      this.paintPlaces();
+    }
+    if (this.pin) this.paintPin();
+    this.paintScale();
+  }
+
+  paintBorders(land) {
+    const c = this.context;
+    const [originX, originY] = this.pixel([0, 0]);
+    const { scale } = this.view;
+    c.save();
+    c.translate(originX, originY);
+    c.scale(scale * LON_SCALE, -scale);
+    if (land) {
+      c.fillStyle = '#262f38';
+      c.fill(this.land, 'evenodd');
+    } else {
+      c.lineWidth = .62 / scale;
+      c.strokeStyle = '#7a8b9b';
+      c.stroke(this.land);
+      c.lineWidth = .55 / scale;
+      c.strokeStyle = '#6a7b8a';
+      c.stroke(this.borders);
+    }
+    c.restore();
+  }
+
+  paintGraticule() {
+    const c = this.context;
+    const [west, north] = this.coordinates([0, 0]);
+    const [east, south] = this.coordinates([this.width, this.height]);
+    const step = this.view.scale > 420 ? .25 : this.view.scale > 200 ? .5 : this.view.scale > 75 ? 1 : this.view.scale > 32 ? 2 : 5;
+    c.strokeStyle = '#92a8bb24';
+    c.lineWidth = 1;
+    c.beginPath();
+    for (let lon = Math.ceil(west / step) * step; lon <= east; lon += step) {
+      const [x] = this.pixel([lon, 0]);
+      c.moveTo(x, 0);
+      c.lineTo(x, this.height);
+    }
+    for (let lat = Math.ceil(south / step) * step; lat <= north; lat += step) {
+      const [, y] = this.pixel([0, lat]);
+      c.moveTo(0, y);
+      c.lineTo(this.width, y);
+    }
+    c.stroke();
+  }
+
+  paintRain() {
+    const c = this.context;
+    const [west, south, dx, dy, nx, ny] = this.grid;
+    const [x1, y1] = this.pixel([west - dx / 2, south + (ny - .5) * dy]);
+    const [x2, y2] = this.pixel([west + (nx - .5) * dx, south - dy / 2]);
+    if (!this.images.has(this.frame)) {
+      if (this.images.size >= 18) this.images.delete(this.images.keys().next().value);
+      this.images.set(this.frame, rasterize(this.grid, this.frame));
+    }
+    c.save();
+    c.globalAlpha = this.opacity;
+    c.imageSmoothingEnabled = false;
+    c.drawImage(this.images.get(this.frame), x1, y1, x2 - x1, y2 - y1);
+    c.restore();
+  }
+
+  paintPlaces() {
+    const c = this.context;
+    const occupied = [];
+    c.font = (this.width < 600 ? '10' : '11') + 'px system-ui';
+    c.lineJoin = 'round';
+    c.strokeStyle = '#0a121cf0';
+    c.fillStyle = '#eef3f6';
+    for (const [lon, lat, label, minScale] of PLACES) {
+      if (this.view.scale < minScale) continue;
+      const [x, y] = this.pixel([lon, lat]);
+      const labelWidth = c.measureText(label).width;
+      if (x < 5 || x + labelWidth + 8 > this.width || y < 10 || y > this.height - 5) continue;
+      if (occupied.some(([px, py, w]) => Math.abs(py - y) < 13 && px - 4 < x + labelWidth && x - 4 < px + w)) continue;
+      occupied.push([x, y, labelWidth]);
+      c.beginPath();
+      c.arc(x, y, 1.8, 0, 2 * Math.PI);
+      c.lineWidth = 1.2;
+      c.stroke();
+      c.fill();
+      c.lineWidth = 3.2;
+      c.strokeText(label, x + 5, y - 2);
+      c.fillText(label, x + 5, y - 2);
+    }
+  }
+
+  paintPin() {
+    const [x, y] = this.pixel(this.pin);
+    const c = this.context;
+    c.beginPath();
+    c.arc(x, y, 7, 0, 2 * Math.PI);
+    c.strokeStyle = '#0b1318';
+    c.lineWidth = 5;
+    c.stroke();
+    c.strokeStyle = '#b0fff1';
+    c.lineWidth = 2.5;
+    c.stroke();
+    c.beginPath();
+    c.arc(x, y, 2.4, 0, 2 * Math.PI);
+    c.fillStyle = '#f1fffd';
+    c.fill();
+  }
+
+  paintScale() {
+    const kmPerPixel = 111.32 * Math.cos(this.view.lat * Math.PI / 180) / (this.view.scale * LON_SCALE);
+    const desired = kmPerPixel * (this.width < 600 ? 63 : 98);
+    const exponent = 10 ** Math.floor(Math.log10(desired));
+    const km = exponent * ([5, 2, 1].find((value) => value * exponent <= desired) ?? 1);
+    this.scaleLabel.style.width = Math.round(km / kmPerPixel) + 'px';
+    this.scaleLabel.textContent = (km >= 1 ? km + ' km' : Math.round(km * 1000) + ' m');
+  }
+}
