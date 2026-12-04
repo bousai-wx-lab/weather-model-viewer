@@ -21,14 +21,14 @@
     },
     {
       "path": "README.md",
-      "bytes": 3910,
-      "sha256": "13d939b8a01d9f32a08b805d2f5f096529cf07053936e17468e60a1a2bac0359",
+      "bytes": 3967,
+      "sha256": "db91a75875ddc105ddf0a4e67466fc9345b93916e943f488a935f2b7a20abd64",
       "mime_type": "text/markdown"
     },
     {
       "path": "app.js",
-      "bytes": 18172,
-      "sha256": "1418da06c6b33f02b6a44ad262ccecdc38f8b2f7634c2a17f2aa94edfde5a0ff",
+      "bytes": 18448,
+      "sha256": "1a7f62e67b6883c81786694a2a124243af1f89838a5e08aee23bec12c4e12ec0",
       "mime_type": "text/javascript"
     },
     {
@@ -44,9 +44,15 @@
       "mime_type": "application/json"
     },
     {
+      "path": "bousai-wx-lab-icon.png",
+      "bytes": 24155,
+      "sha256": "0a1f67d818bfbc776bb4f3732ad06509bc8a84b206162f2f548b6ec029f67383",
+      "mime_type": "application/octet-stream"
+    },
+    {
       "path": "index.html",
-      "bytes": 10498,
-      "sha256": "e829e5f372dee31930537dbfe18dca0706006c610c3ecc43454db9330289ffff",
+      "bytes": 10393,
+      "sha256": "de669aa9ace3f158afc301ba6f725da3c4b75d57e681d33c582122f6d2d931f7",
       "mime_type": "text/html"
     },
     {
@@ -57,8 +63,8 @@
     },
     {
       "path": "map.js",
-      "bytes": 17868,
-      "sha256": "f65ed626ed1f3dc813a9910b371d2b2b1626587ad83802dd16173f4b0ecb3870",
+      "bytes": 17320,
+      "sha256": "cdd3516ae8ea33d3bce386d9c108a70ab6c4e24721d7d039d1ef6f2c43caad5a",
       "mime_type": "text/javascript"
     },
     {
@@ -69,8 +75,8 @@
     },
     {
       "path": "release-allowlist.json",
-      "bytes": 1489,
-      "sha256": "5acbd453507b4d9b9e60b8e812239118fab34bf49634b95947eeeb75ba5afb4a",
+      "bytes": 1797,
+      "sha256": "11857263ece2893c5e6ca422a7f871a4febea64eadbf0148ef46e5424d7b8fd3",
       "mime_type": "application/json"
     },
     {
@@ -81,8 +87,8 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 4123,
-      "sha256": "a898f3f887aa517f6c6d7a61a99bf699063d4dd8b8ec4a8c0e86136a2366fe5d",
+      "bytes": 4418,
+      "sha256": "da7d7be0a753f9df9f044875fc6c7cb7a9c81cec5ca162be3ba2fd28c8791f41",
       "mime_type": "text/x-python"
     },
     {
@@ -105,8 +111,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 12361,
-      "sha256": "268b8f87aab4608458b3a7584310fe9c8c393717e20c4de87998c2443cc75f6a",
+      "bytes": 14258,
+      "sha256": "59f01eaa730da947bb416ca721f5eadc3cdea52cfa00b74d1e99544ff4b1fe6d",
       "mime_type": "text/css"
     }
   ]

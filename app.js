@@ -9,7 +9,6 @@ const runControl = byId('run');
 const timeControl = byId('time');
 const timeline = byId('timeline');
 const play = byId('play');
-const region = byId('region');
 const pointPanel = byId('point');
 const pointTable = byId('point-table');
 const pointScroll = byId('point-scroll');
@@ -36,7 +35,7 @@ let pointValues = [];
 let playback = 0;
 let element = 'rain';
 let showPressure = false;
-let windMode = 'stream';
+let windMode = document.querySelector('input[name="wind-mode"]:checked').value;
 let activeDraw = 0;
 const fieldLoads = new WeakMap();
 const layerStatus = byId('layer-status');
@@ -245,8 +244,7 @@ async function loadSelectedFields() {
 }
 
 function resetMap() {
-  region.value = 'japan';
-  map.setRegion(region.value);
+  map.resetView();
 }
 
 function showHover(point, pixels) {
@@ -373,7 +371,16 @@ function toggleControls(open) {
 byId('controls-toggle').addEventListener('click', (event) => toggleControls(event.currentTarget.getAttribute('aria-expanded') !== 'true'));
 byId('controls-close').addEventListener('click', () => toggleControls(false));
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || help.open) return;
+  if (help.open) return;
+  if ((event.target === canvas || event.target === document.body) &&
+      !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !timeline.disabled) {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      seek(index + (event.key === 'ArrowLeft' ? -1 : 1));
+      return;
+    }
+  }
+  if (event.key !== 'Escape') return;
   if (byId('controls-toggle').checkVisibility() && byId('controls').classList.contains('open')) toggleControls(false);
   else clearPoint(true);
 });
@@ -404,7 +411,6 @@ byId('speed').addEventListener('change', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopPlayback();
 });
-region.addEventListener('change', () => map.setRegion(region.value));
 byId('reset').addEventListener('click', resetMap);
 byId('zoom-in').addEventListener('click', () => map.zoom(1.45));
 byId('zoom-out').addEventListener('click', () => map.zoom(1 / 1.45));

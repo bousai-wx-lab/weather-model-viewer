@@ -9,9 +9,9 @@ import sys
 import tarfile
 
 from forecast import BUNDLE_LIMIT, JSON_LIMIT, bundle_references, validate_bundle, validate_payload
-from privacy_gate import ROOT, scan_text
+from privacy_gate import ROOT, scan_text, validate_binary_asset
 
-STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js', 'layers.js', 'overlays.js', 'boundaries.json', '.nojekyll')
+STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js', 'layers.js', 'overlays.js', 'boundaries.json', 'bousai-wx-lab-icon.png', '.nojekyll')
 
 
 def record(data):
@@ -24,6 +24,7 @@ def package(forecast, output, commit):
     rules = json.loads((ROOT / 'release-allowlist.json').read_text())
     manifest = json.loads((ROOT / 'release-manifest.json').read_text())
     approved = {item['path']: item for item in manifest['files']}
+    binaries = {item['path']: item for item in rules['allowed_binary_assets']}
     files = {}
     for name in STATIC:
         if name not in rules['allowed_files'] or (ROOT / name).is_symlink():
@@ -80,7 +81,11 @@ def package(forecast, output, commit):
                 raise ValueError('Unexpected archive file type')
             name = item.name.removeprefix('./')
             content = archive.extractfile(item).read()
-            if content != files[name] or scan_text(name, content.decode(), set(), set(rules['allowed_external_hosts'])):
+            if name in binaries:
+                findings = validate_binary_asset(name, content, binaries[name])
+            else:
+                findings = scan_text(name, content.decode(), set(), set(rules['allowed_external_hosts']))
+            if content != files[name] or findings:
                 raise ValueError('Archive asset verification failed')
 
 

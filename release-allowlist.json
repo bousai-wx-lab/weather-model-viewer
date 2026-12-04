@@ -9,6 +9,7 @@
     "app.js",
     "basemap.js",
     "boundaries.json",
+    "bousai-wx-lab-icon.png",
     "index.html",
     "layers.js",
     "map.js",
@@ -39,7 +40,18 @@
     "www.openstreetmap.org"
   ],
   "allowed_browser_api_fragments": {},
-  "allowed_binary_assets": [],
+  "allowed_binary_assets": [
+    {
+      "path": "bousai-wx-lab-icon.png",
+      "mime_type": "image/png",
+      "bytes": 24155,
+      "sha256": "0a1f67d818bfbc776bb4f3732ad06509bc8a84b206162f2f548b6ec029f67383",
+      "width": 128,
+      "height": 128,
+      "bit_depth": 8,
+      "color_type": 2
+    }
+  ],
   "allowed_historical_binary_assets": [],
   "allowed_git_identities": [
     {

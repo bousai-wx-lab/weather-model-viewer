@@ -12,9 +12,33 @@
 </head>
 <body>
   <header class="masthead">
-    <span class="mark" aria-hidden="true">◈</span>
-    <h1>Weather Model Viewer</h1>
-    <span class="brand">Bousai Wx Lab</span>
+    <div class="masthead-identity">
+      <img class="mark" src="bousai-wx-lab-icon.png" alt="" width="34" height="34">
+      <h1>Weather Model Viewer</h1>
+      <span class="brand">Bousai Wx Lab</span>
+    </div>
+    <div class="masthead-forecast" role="group" aria-label="予報時刻の操作">
+      <div class="forecast-time">
+        <label class="field" for="time">予報対象時刻 <small id="ft">FT —</small></label>
+        <div class="time-row">
+          <button id="previous" type="button" aria-label="前の予報時刻" disabled>‹</button>
+          <select id="time" disabled><option>読み込み中</option></select>
+          <button id="next" type="button" aria-label="次の予報時刻" disabled>›</button>
+        </div>
+      </div>
+      <div class="forecast-slider">
+        <input type="range" id="timeline" aria-label="予報対象時刻" min="0" max="0" value="0" disabled>
+        <div class="ticks" aria-hidden="true"><span id="first-ft"></span><span id="last-ft"></span></div>
+      </div>
+      <div class="play-row">
+        <button id="play" type="button" aria-pressed="false" disabled>▶ 再生</button>
+        <select id="speed" aria-label="再生速度">
+          <option value="1500">ゆっくり</option>
+          <option value="850" selected>標準</option>
+          <option value="400">はやい</option>
+        </select>
+      </div>
+    </div>
     <div class="header-actions">
       <button id="controls-toggle" type="button" aria-controls="controls" aria-expanded="false">操作</button>
       <button id="help-open" type="button" aria-haspopup="dialog">使い方・出典</button>
@@ -22,9 +46,11 @@
   </header>
   <main class="workspace">
     <aside class="controls" id="controls" aria-label="地図の操作">
-      <div class="controls-title"><h2>地図の操作</h2><button id="controls-close" type="button" aria-label="地図の操作を閉じる">×</button></div>
       <section class="control-group">
-        <h3 id="model-label">モデル</h3>
+        <div class="model-heading">
+          <h3 id="model-label">モデル</h3>
+          <button id="controls-close" type="button" aria-label="地図の操作を閉じる">×</button>
+        </div>
         <div class="segmented" role="group" aria-labelledby="model-label">
           <button id="msm" type="button" aria-pressed="true">MSM</button>
           <button id="gsm" type="button" aria-pressed="false">GSM</button>
@@ -49,37 +75,13 @@
         <fieldset class="element-group wind-options" id="wind-options" hidden>
           <legend class="field">風の表示</legend>
           <div class="element-options">
-            <label><input type="radio" name="wind-mode" value="stream" checked><span>流線</span></label>
-            <label><input type="radio" name="wind-mode" value="animate"><span>アニメーション</span></label>
+            <label><input type="radio" name="wind-mode" value="stream"><span>流線</span></label>
+            <label><input type="radio" name="wind-mode" value="animate" checked><span>アニメーション</span></label>
           </div>
         </fieldset>
         <p id="layer-status" class="hint" role="status" hidden></p>
       </section>
       <section class="control-group">
-        <label class="field" for="time">予報対象時刻 <small id="ft">FT —</small></label>
-        <div class="time-row">
-          <button id="previous" type="button" aria-label="前の予報時刻" disabled>‹</button>
-          <select id="time" disabled><option>読み込み中</option></select>
-          <button id="next" type="button" aria-label="次の予報時刻" disabled>›</button>
-        </div>
-        <input type="range" id="timeline" aria-label="予報対象時刻" min="0" max="0" value="0" disabled>
-        <div class="ticks" aria-hidden="true"><span id="first-ft"></span><span id="last-ft"></span></div>
-        <div class="play-row">
-          <button id="play" type="button" aria-pressed="false" disabled>▶ 再生</button>
-          <select id="speed" aria-label="再生速度">
-            <option value="1500">ゆっくり</option>
-            <option value="850" selected>標準</option>
-            <option value="400">はやい</option>
-          </select>
-        </div>
-      </section>
-      <section class="control-group">
-        <label class="field" for="region">表示範囲</label>
-        <select id="region">
-          <option value="japan">日本周辺</option><option value="north">北海道・東北</option>
-          <option value="east">東日本</option><option value="kanto">関東周辺</option>
-          <option value="west">西日本</option><option value="south">九州・沖縄</option>
-        </select>
         <label class="check"><input id="layer-visible" type="checkbox" checked> 気象要素を表示</label>
         <label class="field subfield" for="opacity">気象要素の濃さ <output id="opacity-value" for="opacity">90%</output></label>
         <input type="range" id="opacity" min="0" max="100" value="90">
@@ -90,7 +92,7 @@
       <div class="map-area" id="map-area">
         <canvas id="map" tabindex="0" aria-label="気象予報地図" aria-describedby="map-usage"></canvas>
         <canvas id="motion" aria-hidden="true" hidden></canvas>
-        <p id="map-usage" class="sr-only">ドラッグで移動し、ホイールまたはピンチで拡大縮小できます。キーボードでは矢印で移動、プラスとマイナスで拡大縮小、ホームで全国表示、Enterで地図中央の地点を選択できます。</p>
+        <p id="map-usage" class="sr-only">ドラッグで移動し、ホイールまたはピンチで拡大縮小できます。左右キーで予報時刻を切り替え、プラスとマイナスで拡大縮小、ホームで全国表示、Enterで地図中央の地点を選択できます。</p>
         <div class="map-caption">
           <div id="caption-model">MSM</div>
           <strong id="period">降水分布</strong>
@@ -129,7 +131,7 @@
   </main>
   <dialog id="help" aria-labelledby="help-title">
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
-    <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。地図をクリックまたはタップすると、選んだ気象要素を、最も近い格子の時系列で表示します。</p>
+    <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。予報時刻はヘッダーのスライダーや左右キーで切り替えられます。地図をクリックまたはタップすると、選んだ気象要素を、最も近い格子の時系列で表示します。</p>
     <p>初期値はモデル計算の開始時刻です。FTは初期値からの経過時間で、表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>等圧線は表示用に海面更正気圧を平滑化して2 hPa間隔で描きます。高気圧の中心は青のH、低気圧の中心は赤橙のLで、中心気圧（hPa）を添えます。地点の気圧は最寄りのモデル格子の値です。気温は地上2 m、風は地上10 mです。風の粒子は、選んだ時刻の風の流れを表します。</p>
     <p>降雪量（推定）は、対象時刻の地上気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算した値です。MSMは前1時間、GSMは前6時間の降水量を使います。雨と雪が混じる場合や積雪の変化は表せません。</p>

@@ -3,10 +3,7 @@ import { colorFor, fieldAt } from './layers.js';
 import { nearPressureCenter, paintIsobars, paintStreamlines, pressureFeatures, WindAnimation, windSampler } from './overlays.js';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
-const REGIONS = {
-  japan: [125, 147, 25, 46], north: [137, 147.1, 37.5, 46], east: [134.5, 142.8, 33.4, 39],
-  kanto: [136.8, 141.1, 34.5, 37.3], west: [129, 137.5, 32, 36.4], south: [122, 132.6, 24, 34],
-};
+const JAPAN_BOUNDS = [125, 147, 25, 46];
 const PLACES = [
   [141.35, 43.06, '札幌', 0], [140.74, 41.77, '函館', 42], [140.74, 40.82, '青森', 40],
   [141.15, 39.70, '盛岡', 62], [140.87, 38.27, '仙台', 0], [140.47, 37.76, '福島', 64],
@@ -70,7 +67,6 @@ export class WeatherMap {
     this.scaleLabel = scaleLabel;
     this.callbacks = callbacks;
     this.view = { lon: 136, lat: 35.5, scale: 1 };
-    this.region = 'japan';
     this.fit = true;
     this.width = this.height = 0;
     this.pointers = new Map();
@@ -129,17 +125,16 @@ export class WeatherMap {
     this.draw();
   }
 
-  setRegion(region) {
-    this.region = region;
+  resetView() {
     this.fit = true;
-    this.fitRegion();
+    this.fitJapan();
     this.callbacks.hover(null);
     this.draw();
   }
 
-  fitRegion() {
+  fitJapan() {
     if (!this.width || !this.height) return;
-    const [west, east, south, north] = REGIONS[this.region];
+    const [west, east, south, north] = JAPAN_BOUNDS;
     const padding = this.width < 600 ? 26 : 70;
     this.view = {
       lon: (east + west) / 2,
@@ -158,7 +153,7 @@ export class WeatherMap {
     this.ratio = ratio;
     this.canvas.width = Math.round(width * ratio);
     this.canvas.height = Math.round(height * ratio);
-    if (this.fit) this.fitRegion();
+    if (this.fit) this.fitJapan();
     this.callbacks.hover(null);
     this.draw();
   }
@@ -245,11 +240,7 @@ export class WeatherMap {
 
   key(event) {
     const center = [this.width / 2, this.height / 2];
-    const translations = { ArrowLeft: [50, 0], ArrowRight: [-50, 0], ArrowUp: [0, 50], ArrowDown: [0, -50] };
-    if (Object.hasOwn(translations, event.key)) {
-      const [dx, dy] = translations[event.key];
-      this.place(this.coordinates(center), [center[0] + dx, center[1] + dy], this.view.scale);
-    } else if (event.key === '+' || event.key === '=') {
+    if (event.key === '+' || event.key === '=') {
       this.zoom(1.45);
     } else if (event.key === '-' || event.key === '−') {
       this.zoom(1 / 1.45);
