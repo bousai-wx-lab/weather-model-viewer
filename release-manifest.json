@@ -39,8 +39,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 10066,
-      "sha256": "e5317d2c17def41c415766817e2b0f10f5823c9775ddc38e4b094e9b595a774b",
+      "bytes": 10150,
+      "sha256": "9146c7facd132e44f680053d25fde78783f53174b57f4ab450418f1ebcf0fd95",
       "mime_type": "text/html"
     },
     {
@@ -57,8 +57,8 @@
     },
     {
       "path": "overlays.js",
-      "bytes": 8821,
-      "sha256": "a3704d85867e9a2588b2bf31d714069a11db2e36346c586a9e75a1009d67bea4",
+      "bytes": 13201,
+      "sha256": "9c74860bf3e8428286c8ae8ccb235d7c077673a81b6fe02d3b6153b563ab6cf7",
       "mime_type": "text/javascript"
     },
     {

@@ -1,81 +1,205 @@
 import { fieldAt, MISSING } from './layers.js';
 
 const PRESSURE_STEP = 40;
+const PRESSURE_SMOOTHING_KM = 55;
+const KM_PER_DEGREE = 111.32;
 const pairsByCase = [
   [], [[3, 0]], [[0, 1]], [[3, 1]], [[1, 2]], null, [[0, 2]], [[3, 2]],
   [[2, 3]], [[2, 0]], null, [[2, 1]], [[1, 3]], [[1, 0]], [[0, 3]], [],
 ];
 
+function gaussianWeights(sigma) {
+  return Float64Array.from({ length: Math.ceil(sigma * 3) + 1 },
+    (_, distance) => Math.exp(-.5 * (distance / sigma) ** 2));
+}
+
+function smoothAxis(source, width, height, horizontal, rowWeights) {
+  const output = new Float64Array(source.length);
+  const stride = horizontal ? 1 : width;
+  const length = horizontal ? width : height;
+  for (let row = 0; row < height; row += 1) {
+    const weights = rowWeights(row);
+    for (let col = 0; col < width; col += 1) {
+      const i = row * width + col;
+      const center = source[i];
+      if (!Number.isFinite(center)) {
+        output[i] = NaN;
+        continue;
+      }
+      let difference = 0;
+      let total = 1;
+      const position = horizontal ? col : row;
+      for (let direction = -1; direction <= 1; direction += 2) {
+        const available = direction < 0 ? position : length - position - 1;
+        const limit = Math.min(available, weights.length - 1);
+        for (let distance = 1; distance <= limit; distance += 1) {
+          const value = source[i + direction * distance * stride];
+          if (!Number.isFinite(value)) break;
+          difference += (value - center) * weights[distance];
+          total += weights[distance];
+        }
+      }
+      output[i] = center + difference / total;
+    }
+  }
+  return output;
+}
+
+function smoothPressure(grid, values) {
+  const [, south, dx, dy, width, height] = grid;
+  const native = Float64Array.from(values, (value) => value === MISSING ? NaN : value);
+  const zonal = smoothAxis(native, width, height, true, (row) => {
+    const latitude = (south + row * dy) * Math.PI / 180;
+    return gaussianWeights(PRESSURE_SMOOTHING_KM / (dx * KM_PER_DEGREE * Math.cos(latitude)));
+  });
+  const meridionalWeights = gaussianWeights(PRESSURE_SMOOTHING_KM / (dy * KM_PER_DEGREE));
+  const smoothed = smoothAxis(zonal, width, height, false, () => meridionalWeights);
+  for (let i = 0; i < smoothed.length; i += 1) {
+    const level = Math.round(smoothed[i] / PRESSURE_STEP) * PRESSURE_STEP;
+    // Treat machine rounding at a contour level the same on both sides of an edge.
+    if (Math.abs(smoothed[i] - level) < 1e-7) smoothed[i] = level;
+  }
+  return smoothed;
+}
+
+function traceContours(nodes) {
+  const visited = new Set();
+  const paths = [];
+  function follow(start) {
+    if (visited.has(start)) return;
+    const points = [];
+    let previous;
+    let node = start;
+    while (node && !visited.has(node)) {
+      visited.add(node);
+      points.push(node.point);
+      const next = node.neighbors.find((neighbor) => neighbor !== previous);
+      previous = node;
+      node = next;
+    }
+    if (points.length > 1) paths.push({ points, closed: node === start });
+  }
+  for (const node of nodes.values()) {
+    if (node.neighbors.length === 1) follow(node);
+  }
+  for (const node of nodes.values()) follow(node);
+  return paths;
+}
+
 export function isobars(grid, values) {
   const [west, south, dx, dy, width, height] = grid;
+  const smoothed = smoothPressure(grid, values);
   const bands = new Map();
   for (let row = 0; row < height - 1; row += 1) {
     for (let col = 0; col < width - 1; col += 1) {
       const i = row * width + col;
-      const a = values[i];
-      const b = values[i + 1];
-      const c = values[i + width + 1];
-      const d = values[i + width];
-      if (a === MISSING || b === MISSING || c === MISSING || d === MISSING) continue;
-      const first = Math.ceil(Math.min(a, b, c, d) / PRESSURE_STEP) * PRESSURE_STEP;
+      const a = smoothed[i];
+      const b = smoothed[i + 1];
+      const c = smoothed[i + width + 1];
+      const d = smoothed[i + width];
+      const low = Math.min(a, b, c, d);
       const high = Math.max(a, b, c, d);
+      // Cells around missing data are left open at the last valid edge.
+      if (!Number.isFinite(low) || low === high) continue;
+      const first = Math.ceil(low / PRESSURE_STEP) * PRESSURE_STEP;
+      const x = west + col * dx;
+      const y = south + row * dy;
+      const edges = [i * 2, (i + 1) * 2 + 1, (i + width) * 2, i * 2 + 1];
       for (let level = first; level < high; level += PRESSURE_STEP) {
         const code = (a > level ? 1 : 0) | (b > level ? 2 : 0) | (c > level ? 4 : 0) | (d > level ? 8 : 0);
         let pairs = pairsByCase[code];
         if (pairs === null) {
-          const joinFirst = (a + b + c + d > 4 * level) === (code === 5);
-          pairs = joinFirst ? [[0, 1], [2, 3]] : [[3, 0], [1, 2]];
+          const saddle = (a - level) * (c - level) - (b - level) * (d - level);
+          pairs = saddle >= 0 ? [[0, 1], [2, 3]] : [[3, 0], [1, 2]];
         }
         if (!pairs.length) continue;
-        const x = west + col * dx;
-        const y = south + row * dy;
-        const edge = [
+        const intersections = [
           () => [x + dx * (level - a) / (b - a), y],
           () => [x + dx, y + dy * (level - b) / (c - b)],
           () => [x + dx * (level - d) / (c - d), y + dy],
           () => [x, y + dy * (level - a) / (d - a)],
         ];
-        if (!bands.has(level)) bands.set(level, []);
-        const segments = bands.get(level);
-        for (const [from, to] of pairs) segments.push([...edge[from](), ...edge[to]()]);
+        if (!bands.has(level)) bands.set(level, new Map());
+        const nodes = bands.get(level);
+        const endpoint = (edge) => {
+          const id = edges[edge];
+          if (!nodes.has(id)) nodes.set(id, { point: intersections[edge](), neighbors: [] });
+          return nodes.get(id);
+        };
+        for (const [firstEdge, secondEdge] of pairs) {
+          const start = endpoint(firstEdge);
+          const end = endpoint(secondEdge);
+          start.neighbors.push(end);
+          end.neighbors.push(start);
+        }
       }
     }
   }
-  return bands;
+  return new Map([...bands].map(([level, nodes]) => [level, traceContours(nodes)]));
+}
+
+function midpoint(a, b) {
+  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+}
+
+function drawContour(context, pixels, closed) {
+  const last = pixels.length - 1;
+  if (closed && last > 1) {
+    context.moveTo(...midpoint(pixels[last], pixels[0]));
+    for (let i = 0; i <= last; i += 1) {
+      const next = pixels[(i + 1) % pixels.length];
+      context.quadraticCurveTo(...pixels[i], ...midpoint(pixels[i], next));
+    }
+    context.closePath();
+    return;
+  }
+  context.moveTo(...pixels[0]);
+  for (let i = 1; i < last; i += 1) {
+    context.quadraticCurveTo(...pixels[i], ...midpoint(pixels[i], pixels[i + 1]));
+  }
+  context.lineTo(...pixels[last]);
+}
+
+function labelContour(pixels, map, spacing, level, labels) {
+  let visibleLength = 0;
+  let nextLabel = 38;
+  for (let i = 1; i < pixels.length; i += 1) {
+    const [x, y] = midpoint(pixels[i - 1], pixels[i]);
+    if (x < 30 || x > map.width - 35 || y < 48 || y > map.height - 37) {
+      visibleLength = 0;
+      nextLabel = 38;
+      continue;
+    }
+    visibleLength += Math.hypot(pixels[i][0] - pixels[i - 1][0], pixels[i][1] - pixels[i - 1][1]);
+    if (visibleLength < nextLabel) continue;
+    const overlaps = labels.some(([labelX, labelY, value]) =>
+      Math.abs(labelX - x) < (value === level ? spacing * .8 : 58) && Math.abs(labelY - y) < 32);
+    if (!overlaps) {
+      labels.push([x, y, level]);
+      nextLabel = visibleLength + spacing;
+    }
+  }
 }
 
 export function paintIsobars(context, bands, map, standalone) {
-  const spacing = standalone ? 110 : 145;
-  const occupied = new Set();
+  const spacing = standalone ? 175 : 210;
   const labels = [];
   context.save();
   context.lineJoin = 'round';
-  const paths = [...bands].sort((a, b) => Number(b[0] % 200 === 0) - Number(a[0] % 200 === 0));
-  for (const [level, segments] of paths) {
+  context.lineCap = 'round';
+  const ordered = [...bands].sort((a, b) => Number(a[0] % 200 === 0) - Number(b[0] % 200 === 0));
+  for (const [level, contours] of ordered) {
     const major = level % 200 === 0;
     context.beginPath();
-    for (const [lon1, lat1, lon2, lat2] of segments) {
-      const [x1, y1] = map.pixel([lon1, lat1]);
-      const [x2, y2] = map.pixel([lon2, lat2]);
-      if (Math.max(x1, x2) < 0 || Math.min(x1, x2) > map.width ||
-          Math.max(y1, y2) < 0 || Math.min(y1, y2) > map.height) continue;
-      context.moveTo(x1, y1);
-      context.lineTo(x2, y2);
-      const x = (x1 + x2) / 2;
-      const y = (y1 + y2) / 2;
-      const slot = Math.floor(x / spacing) + ':' + Math.floor(y / 65);
-      const overlaps = labels.some(([labelX, labelY, value]) =>
-        Math.abs(labelX - x) < (value * 10 === level ? 105 : 57) && Math.abs(labelY - y) < 29,
-      );
-      if (x > 28 && x < map.width - 36 && y > 52 && y < map.height - 38 && !occupied.has(slot) && !overlaps) {
-        occupied.add(slot);
-        labels.push([x, y, level / 10]);
-      }
+    for (const { points, closed } of contours) {
+      const pixels = points.map((point) => map.pixel(point));
+      drawContour(context, pixels, closed);
+      labelContour(pixels, map, spacing, level / 10, labels);
     }
-    context.lineWidth = major ? 2.8 : 2.2;
+    context.lineWidth = major ? 2.5 : 2;
     context.strokeStyle = '#111922ce';
     context.stroke();
-    context.lineWidth = major ? 1.3 : .85;
+    context.lineWidth = major ? 1.25 : .85;
     context.strokeStyle = major ? '#fff2c7' : '#e1e6ec';
     context.stroke();
   }
