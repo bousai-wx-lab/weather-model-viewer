@@ -1,0 +1,89 @@
+{
+  "tool_slug": "weather-model-viewer",
+  "files": [
+    {
+      "path": ".github/workflows/privacy-gate.yml",
+      "bytes": 4618,
+      "sha256": "136ff9c12ef2303faf4bc9530c345a4776d790602431602fd49fc86d834044d3",
+      "mime_type": "application/yaml"
+    },
+    {
+      "path": ".nojekyll",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "mime_type": "application/octet-stream"
+    },
+    {
+      "path": "404.html",
+      "bytes": 306,
+      "sha256": "a4e5e9d288bf214c4528bc843fd15a0c0b3d58db73817666185275f4f76960ab",
+      "mime_type": "text/html"
+    },
+    {
+      "path": "README.md",
+      "bytes": 2814,
+      "sha256": "5b6d49f69c1160aa41b9807bdf8b5e94f7c18bb2e7f9e1e69fde3cd55e9e879d",
+      "mime_type": "text/markdown"
+    },
+    {
+      "path": "app.js",
+      "bytes": 7986,
+      "sha256": "b7aa1d74d870b411b366e1fae2bb387bc19205af19bcca48bb7b455d81a49202",
+      "mime_type": "text/javascript"
+    },
+    {
+      "path": "boundaries.json",
+      "bytes": 343065,
+      "sha256": "f47f860882ae0d7ee802966b054469e767cc7f049e7e9d0be1dcf099cf444e1a",
+      "mime_type": "application/json"
+    },
+    {
+      "path": "index.html",
+      "bytes": 3799,
+      "sha256": "a8c52d663a0681f941de722640570ab7cab28bab7173990e61edaa767714ea8d",
+      "mime_type": "text/html"
+    },
+    {
+      "path": "release-allowlist.json",
+      "bytes": 1367,
+      "sha256": "a75076410795c6709fbaa49261b7b0f9170c042a7fc70425f916a1c2db452fdb",
+      "mime_type": "application/json"
+    },
+    {
+      "path": "scripts/forecast.py",
+      "bytes": 9745,
+      "sha256": "d218ee5e0742c59faf148fe14187886924ff45a020d9072b602b2c24d93f66fa",
+      "mime_type": "text/x-python"
+    },
+    {
+      "path": "scripts/package_pages.py",
+      "bytes": 2980,
+      "sha256": "1e8dd15974b8a51334fa62e0d1ecc8b63d5fc1765addbd489bb7d0937318626a",
+      "mime_type": "text/x-python"
+    },
+    {
+      "path": "scripts/privacy_gate.py",
+      "bytes": 28945,
+      "sha256": "192ec9476afd26e433a43fc68ec0e32aec13f347e8b01ec92e4eda4ac2406a08",
+      "mime_type": "text/x-python"
+    },
+    {
+      "path": "scripts/requirements.txt",
+      "bytes": 443,
+      "sha256": "4f09f064429a503d852c2d7d08853d4ec859e2dd299ddfd6118ff58b1835466c",
+      "mime_type": "text/plain"
+    },
+    {
+      "path": "scripts/test_release.py",
+      "bytes": 1562,
+      "sha256": "be730df0d39271da7e06d8d1fc75b8e3073bb9d5a9fd6f6da0e5618de95aa94a",
+      "mime_type": "text/x-python"
+    },
+    {
+      "path": "style.css",
+      "bytes": 3849,
+      "sha256": "bb5b5c08e3d905815512678a1304e3ac327584ae735b91d0377076ff49fd70d2",
+      "mime_type": "text/css"
+    }
+  ]
+}

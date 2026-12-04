@@ -1,0 +1,70 @@
+"""Build a Pages archive from verified files and verify its contents again."""
+
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+import json
+import re
+import sys
+import tarfile
+
+from forecast import JSON_LIMIT, validate_payload
+from privacy_gate import ROOT, scan_text
+
+STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'boundaries.json', '.nojekyll')
+
+
+def record(data):
+    return {'bytes': len(data), 'sha256': sha256(data).hexdigest()}
+
+
+def package(forecast, output, commit):
+    if not re.fullmatch(r'[a-f0-9]{40}', commit):
+        raise ValueError('Invalid release commit')
+    rules = json.loads((ROOT / 'release-allowlist.json').read_text())
+    manifest = json.loads((ROOT / 'release-manifest.json').read_text())
+    approved = {item['path']: item for item in manifest['files']}
+    files = {}
+    for name in STATIC:
+        if name not in rules['allowed_files'] or (ROOT / name).is_symlink():
+            raise ValueError('Unexpected Pages asset')
+        data = (ROOT / name).read_bytes()
+        if record(data) != {k: approved[name][k] for k in ('bytes', 'sha256')}:
+            raise ValueError('Static asset verification failed')
+        files[name] = data
+    if forecast.stat().st_size > JSON_LIMIT:
+        raise ValueError('Forecast exceeds size limit')
+    data = forecast.read_bytes()
+    validate_payload(json.loads(data))
+    files['data/forecast.json'] = data
+    files['release.json'] = (json.dumps({
+        'commit': commit,
+        'files': {name: record(bytes_) for name, bytes_ in files.items()},
+    }, sort_keys=True, separators=(',', ':')) + '\n').encode()
+    with tarfile.open(output, 'w', format=tarfile.USTAR_FORMAT) as archive:
+        for name, value in files.items():
+            item = tarfile.TarInfo('./' + name)
+            item.mode = 0o644
+            item.size = len(value)
+            archive.addfile(item, BytesIO(value))
+
+    with tarfile.open(output, 'r:') as archive:
+        members = archive.getmembers()
+        if sorted(item.name for item in members) != sorted('./' + name for name in files):
+            raise ValueError('Archive contents differ from the approved file set')
+        for item in members:
+            if not item.isfile() or item.uid or item.gid or item.uname or item.gname or item.pax_headers:
+                raise ValueError('Unexpected archive metadata')
+            name = item.name.removeprefix('./')
+            content = archive.extractfile(item).read()
+            if content != files[name] or scan_text(name, content.decode(), set(), set(rules['allowed_external_hosts'])):
+                raise ValueError('Archive asset verification failed')
+
+
+if __name__ == '__main__':
+    try:
+        package(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    except (OSError, ValueError, KeyError, TypeError, IndexError, tarfile.TarError):
+        print('Pages archive rejected')
+        raise SystemExit(1)
+    print('Pages archive contents and metadata verified')

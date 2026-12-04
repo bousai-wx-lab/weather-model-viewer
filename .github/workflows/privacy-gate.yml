@@ -1,0 +1,126 @@
+name: Privacy gate and Pages
+on:
+  push:
+    branches: [main, 'release/**']
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '11,26,41,56 * * * *'
+  workflow_dispatch:
+    inputs:
+      safety_failure_test:
+        description: 'Test a harmless rejected file'
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-public-surface:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Add unlisted harmless file for an explicit safety test
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.safety_failure_test }}
+        run: touch publication-block-test.txt
+      - name: Check source files, history and identity
+        run: |
+          if python3 -B scripts/privacy_gate.py >/dev/null 2>&1; then
+            echo 'Source, history and identity verified'
+          else
+            echo 'Privacy inspection rejected this release' >&2
+            exit 1
+          fi
+
+  build-pages-artifact:
+    needs: verify-public-surface
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    permissions:
+      contents: read
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    outputs:
+      publish: ${{ steps.build.outputs.publish }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test forecast and distribution contracts
+        run: |
+          if ! python3 -B scripts/test_release.py >/dev/null 2>&1; then
+            echo 'Forecast release checks failed' >&2
+            exit 1
+          fi
+      - name: Build and verify the current forecast
+        id: build
+        if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          if ! python3.12 -m venv "$RUNNER_TEMP/weather-runtime" >/dev/null 2>&1 ||
+             ! "$RUNNER_TEMP/weather-runtime/bin/python" -m pip --disable-pip-version-check --no-cache-dir install --require-hashes --no-deps --only-binary=:all: -r scripts/requirements.txt >/dev/null 2>&1; then
+            echo 'Verified runtime installation failed' >&2
+            exit 1
+          fi
+          if ! "$RUNNER_TEMP/weather-runtime/bin/python" -B scripts/forecast.py --output "$RUNNER_TEMP/forecast.json" --commit "$RELEASE_SHA"; then
+            echo 'Forecast verification failed' >&2
+            exit 1
+          fi
+          if [ ! -f "$RUNNER_TEMP/forecast.json" ]; then
+            echo 'No newer complete release'
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! python3 -B scripts/package_pages.py "$RUNNER_TEMP/forecast.json" "$RUNNER_TEMP/artifact.tar" "$RELEASE_SHA"; then
+            echo 'Pages artifact verification failed' >&2
+            exit 1
+          fi
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
+      - name: Upload only the verified Pages archive
+        if: ${{ steps.build.outputs.publish == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: pages-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 6
+
+  deploy-pages:
+    needs: [verify-public-surface, build-pages-artifact]
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build-pages-artifact.outputs.publish == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Require the current main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          current_sha="$(gh api "repos/$REPOSITORY/branches/main" --jq '.commit.sha')"
+          test "$current_sha" = "$EXPECTED_SHA"
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+        with:
+          artifact_name: pages-${{ github.run_id }}-${{ github.run_attempt }}

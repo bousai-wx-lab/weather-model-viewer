@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "tool_slug": "weather-model-viewer",
+  "allowed_files": [
+    ".github/workflows/privacy-gate.yml",
+    ".nojekyll",
+    "404.html",
+    "README.md",
+    "app.js",
+    "boundaries.json",
+    "index.html",
+    "release-allowlist.json",
+    "release-manifest.json",
+    "scripts/forecast.py",
+    "scripts/package_pages.py",
+    "scripts/privacy_gate.py",
+    "scripts/requirements.txt",
+    "scripts/test_release.py",
+    "style.css"
+  ],
+  "allowed_external_hosts": [
+    "bousai-wx-lab.github.io",
+    "creativecommons.org",
+    "github.com",
+    "media.githubusercontent.com",
+    "opendatacommons.org",
+    "openmeteo.s3.amazonaws.com",
+    "pypi.org",
+    "registry.opendata.aws",
+    "www.geoboundaries.org",
+    "www.jma.go.jp",
+    "www.naturalearthdata.com",
+    "www.openstreetmap.org"
+  ],
+  "allowed_browser_api_fragments": {},
+  "allowed_binary_assets": [],
+  "allowed_historical_binary_assets": [],
+  "allowed_git_identities": [
+    {
+      "name": "nature-wx-lab",
+      "email": "289840956+nature-wx-lab@users.noreply.github.com"
+    }
+  ],
+  "allowed_remote_urls": [
+    "https://github.com/bousai-wx-lab/weather-model-viewer",
+    "https://github.com/bousai-wx-lab/weather-model-viewer.git"
+  ],
+  "max_file_bytes": 1000000,
+  "required_checkout_sha": "11d5960a326750d5838078e36cf38b85af677262",
+  "large_text_files": {}
+}

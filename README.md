@@ -1,0 +1,18 @@
+# Weather Model Viewer
+
+気象庁のMSMとGSMの降水分布を日本周辺の地図で見るBousai Wx Labのツール。モデル、地域、対象時刻を選ぶと表示が切り替わります。時刻は日本時間。FTは初期値からの経過時間です。
+
+[公開版](https://bousai-wx-lab.github.io/weather-model-viewer/)
+
+## データと表示
+
+- 気象庁の数値予報モデルを [Open-Meteo on AWS](https://registry.opendata.aws/open-meteo/) から取得。MSMは緯度0.05°・経度0.0625°、GSMは0.5°。元の格子を東経122〜150°、北緯24〜47°付近に切り出します。
+- MSMは対象時刻までの1時間降水量、GSMは対象時刻までの6時間降水量。AWS配信の降水量を0.1 mm単位に丸めて色付けします。色は0.1 mm以上です。各モデルから実際に入手できた規定の予報対象時刻を選びます。データなしは灰色で表示します。
+- 初期値、対象時間の開始・終了、積算時間、格子間隔を表示します。計算結果には誤差があり得ます。防災判断には [気象庁の情報](https://www.jma.go.jp/bosai/) を参照してください。
+- 降水データは [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)。海岸線は [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)。県境は [geoBoundaries](https://www.geoboundaries.org/) の [Japan ADM1](https://media.githubusercontent.com/media/wmgeolab/geoBoundaries/main/releaseData/gbOpen/JPN/ADM1/geoBoundaries-JPN-ADM1_simplified.geojson) から切り出したものです。© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。県境の派生データは [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) で boundaries.json に収録しています。
+
+## 更新と配備
+
+GitHub Actionsで日本時間の毎時11・26・41・56分に両モデルの配信一覧を確認します。新しい完了ランを検知すると、必要なコマを取得し、初期値・対象時刻・格子と変数を照合してから差し替えます。一方の配信を取得できない場合は、ハッシュを確認した直前の公開データを使用します。初回配備に必要なモデルの取得や検査が一つでも成立しない場合は配備を止めます。画面も開いている間は5分間隔で配備済みデータを再取得します。
+
+配備ファイルは、ページ本体、背景地図、公開に必要な降水格子と配備ハッシュです。GitHubへの送信・配備前にソース、Gitの全オブジェクト、作者情報と配備内容を検査します。依存はハッシュ付きで固定した [NumPy](https://pypi.org/project/numpy/2.4.6/) と [omfiles](https://pypi.org/project/omfiles/1.2.0/) です。

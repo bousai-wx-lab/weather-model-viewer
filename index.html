@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="気象庁のMSMとGSMの降水分布を時刻・地域で切り替えて確認する地図。">
+  <title>Weather Model Viewer | Bousai Wx Lab</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" type="module"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="heading"><h1>Weather Model Viewer</h1><p>気象庁 GSM・MSM の降水分布</p></div>
+    <a href="https://www.jma.go.jp/bosai/" class="official">気象庁の防災情報 ↗</a>
+  </header>
+  <main>
+    <section class="tools" aria-label="地図の表示条件">
+      <div>
+        <div class="label" id="model-label">モデル</div>
+        <div class="models" role="group" aria-labelledby="model-label">
+          <button id="msm" type="button" aria-pressed="true">MSM</button>
+          <button id="gsm" type="button" aria-pressed="false">GSM</button>
+        </div>
+      </div>
+      <label class="region">地域
+        <select id="region">
+          <option value="japan">日本周辺</option><option value="north">北海道・東北</option>
+          <option value="east">東日本</option><option value="west">西日本</option><option value="south">九州・沖縄</option>
+        </select>
+      </label>
+      <div class="times">
+        <label for="time" class="label">予報対象時刻（日本時間）</label>
+        <div class="time-row">
+          <button id="previous" type="button" aria-label="前のコマ">‹</button>
+          <select id="time" name="time" disabled></select>
+          <button id="next" type="button" aria-label="次のコマ">›</button>
+        </div>
+      </div>
+    </section>
+    <div class="timeline">
+      <div><strong id="period">対象時刻を読み込み中</strong><span id="details"></span></div>
+      <span id="status" role="status">データを読んでいます</span>
+    </div>
+    <section class="map-panel" aria-label="降水量地図">
+      <canvas id="map" role="img" aria-label="降水量地図を読んでいます"></canvas>
+      <div id="map-message">降水分布を読み込み中</div>
+      <aside class="legend" aria-label="降水量の凡例">
+        <strong id="unit">mm</strong>
+        <ol id="legend">
+          <li class="c7">50以上</li><li class="c6">30–50</li><li class="c5">20–30</li>
+          <li class="c4">10–20</li><li class="c3">5–10</li><li class="c2">2–5</li>
+          <li class="c1">1–2</li><li class="c0">0.1–1</li>
+        </ol>
+        <span class="missing"><i></i>データなし</span>
+      </aside>
+    </section>
+    <footer>
+      <p>数値予報モデルの計算結果です。雨の位置や量には誤差があり得ます。警報・防災判断には
+        <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a>を確認してください。</p>
+      <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、
+        <a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>
+        <a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>。
+        海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。
+        県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> /
+        <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>
+    </footer>
+  </main>
+</body>
+</html>
