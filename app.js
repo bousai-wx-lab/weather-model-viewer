@@ -1,4 +1,5 @@
-import { COLORS, WeatherMap, nearestCell, rainAt, rainClass } from './map.js';
+import { WeatherMap } from './map.js';
+import { ELEMENTS, cellIndex, colorFor, layerFile, rainGrid, reading } from './layers.js';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -32,18 +33,20 @@ let requestedEnd;
 let selectedPoint;
 let pointValues = [];
 let playback = 0;
+let element = 'rain';
+let showPressure = false;
+let windMode = 'stream';
+let activeDraw = 0;
+const fieldLoads = new WeakMap();
+const layerStatus = byId('layer-status');
 
-const map = new WeatherMap(canvas, byId('scale'), {
+const map = new WeatherMap(canvas, byId('motion'), byId('scale'), {
   hover: showHover,
   select: selectPoint,
   reset: resetMap,
 });
 applyAppearance();
-for (const color of COLORS) {
-  const swatch = document.createElement('i');
-  swatch.style.backgroundColor = color;
-  byId('legend-bar').append(swatch);
-}
+updateLegend();
 
 async function loadJson(url) {
   const response = await fetch(url, { cache: 'no-cache' });
@@ -53,7 +56,6 @@ async function loadJson(url) {
 
 const jst = (value) => dateTime.format(new Date(value));
 const ft = (frame) => Math.round((Date.parse(frame.end) - Date.parse(model.run)) / HOUR);
-const rainLabel = (value) => value === null ? '範囲外' : value < 0 ? '欠測' : (value / 10).toFixed(1) + ' mm';
 const coords = ([lon, lat]) => lat.toFixed(3) + '°N  ' + lon.toFixed(3) + '°E';
 const runOptions = (key) => [forecasts.models[key], ...(forecasts.history?.[key] ?? [])];
 
@@ -104,9 +106,9 @@ function chooseTimes(preferred) {
   play.disabled = frames.length < 2;
   byId('first-ft').textContent = 'FT' + ft(frames[0]);
   byId('last-ft').textContent = 'FT' + ft(frames[frames.length - 1]);
-  byId('unit').textContent = model.interval + '時間雨量（mm）';
-  if (selectedPoint) renderPoint();
+  updateLegend();
   changeTime(timeIndex);
+  loadSelectedFields();
 }
 
 function changeTime(position) {
@@ -126,21 +128,118 @@ function changeTime(position) {
   byId('period').textContent = label;
   const start = new Date(Date.parse(frame.end) - model.interval * HOUR);
   const startLabel = dayOnly.format(start) === dayOnly.format(new Date(frame.end)) ? timeOnly.format(start) : jst(start);
-  byId('window').textContent = startLabel + '〜' + timeOnly.format(new Date(frame.end)) + ' の' + model.interval + '時間雨量';
-  canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の降水量地図 ' + label);
-  byId('map-message').hidden = true;
+  const spec = ELEMENTS[element];
+  byId('window').textContent = spec.accumulated
+    ? startLabel + '〜' + timeOnly.format(new Date(frame.end)) + ' の' + fieldLabel()
+    : spec.detail + ' · ' + spec.name;
+  canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の' + spec.name + '地図 ' + label);
   showHover(null);
-  map.setFrame(model.grid, frame);
-  if (selectedPoint) updatePointTime();
+  paintSelectedFrame();
+  if (selectedPoint && pointValues[index] && pointTable.tHead.rows[0]?.cells[index + 1]) updatePointTime();
+}
+
+function fieldLabel() {
+  if (element === 'rain') return model ? model.interval + '時間降水量' : '降水量';
+  if (element === 'snow') return model ? model.interval + '時間降雪量（推定）' : ELEMENTS.snow.name;
+  if (element === 'pressure') return ELEMENTS.pressure.detail;
+  return ELEMENTS[element].name;
+}
+
+function updateLegend() {
+  const { colors, limits, unit } = ELEMENTS[element];
+  byId('unit').textContent = element === 'pressure' ? '等圧線（hPa）' : fieldLabel() + '（' + unit + '）';
+  byId('legend-detail').textContent = element === 'pressure' ? '4 hPa間隔' : showPressure ? '等圧線 4 hPa間隔' : '灰色　欠測';
+  const bar = byId('legend-bar');
+  const ticks = byId('legend-ticks');
+  bar.hidden = ticks.hidden = !colors;
+  if (!colors) return;
+  bar.replaceChildren(...colors.map((color) => {
+    const swatch = document.createElement('i');
+    swatch.style.backgroundColor = color;
+    return swatch;
+  }));
+  ticks.replaceChildren(...limits.map((limit, i) => {
+    const tick = document.createElement('span');
+    tick.textContent = limit + (i === limits.length - 1 ? '+' : '');
+    return tick;
+  }));
 }
 
 function applyAppearance() {
   const opacity = byId('opacity');
-  const rain = byId('rain').checked;
+  const layer = byId('layer-visible').checked;
   byId('opacity-value').textContent = opacity.value + '%';
-  opacity.disabled = !rain;
-  byId('legend').hidden = !rain;
-  map.setAppearance(rain, Number(opacity.value) / 100);
+  opacity.disabled = !layer;
+  byId('legend').hidden = !layer;
+  map.setAppearance(layer, Number(opacity.value) / 100);
+}
+
+function selectedFieldNames() {
+  const names = element === 'wind' ? ['u', 'v'] : element === 'rain' ? [] : [element];
+  if (showPressure && element !== 'pressure') names.push('pressure');
+  return names;
+}
+
+function valuesFor(position) {
+  const fields = {};
+  if (element === 'rain') fields.rain = rainGrid(model.frames[position], model.grid);
+  const loaded = fieldLoads.get(model);
+  if (!loaded) return fields;
+  const gridSize = model.grid[4] * model.grid[5];
+  for (const name of selectedFieldNames()) {
+    if (loaded.has(name)) fields[name] = loaded.get(name).subarray(position * gridSize, (position + 1) * gridSize);
+  }
+  return fields;
+}
+
+function paintSelectedFrame() {
+  if (!model) return;
+  const frame = model.frames[index];
+  const id = modelKey + '/' + model.run + '/' + frame.end + '/' + (model.layers?.sha256 ?? '');
+  map.setFrame(model.grid, id, element, valuesFor(index), showPressure, windMode);
+}
+
+function updateLayerStatus(message, failed = false) {
+  const mapMessage = byId('map-message');
+  layerStatus.hidden = !message;
+  layerStatus.textContent = message;
+  layerStatus.classList.toggle('warn', failed);
+  mapMessage.hidden = !message;
+  mapMessage.textContent = message;
+}
+
+async function loadSelectedFields() {
+  if (!model) return;
+  const expected = model;
+  const key = modelKey;
+  const token = ++activeDraw;
+  if (!fieldLoads.has(expected)) fieldLoads.set(expected, new Map());
+  const loaded = fieldLoads.get(expected);
+  const needed = selectedFieldNames().filter((name) => !loaded.has(name));
+  paintSelectedFrame();
+  if (needed.length) updateLayerStatus('気象データを読み込み中');
+  if (selectedPoint) {
+    renderPoint();
+    updatePointTime();
+  }
+  try {
+    if (needed.length) {
+      const file = await layerFile(expected, key);
+      const fields = await Promise.all(needed.map((name) => file.load(name)));
+      needed.forEach((name, i) => loaded.set(name, fields[i]));
+    }
+    if (token !== activeDraw || expected !== model) return;
+    updateLayerStatus('');
+    paintSelectedFrame();
+    if (selectedPoint && needed.length) {
+      renderPoint();
+      updatePointTime();
+    }
+  } catch {
+    if (token === activeDraw && expected === model) {
+      updateLayerStatus('選んだ要素のデータを取得できません。時間をおいて選び直してください。', true);
+    }
+  }
 }
 
 function resetMap() {
@@ -153,8 +252,8 @@ function showHover(point, pixels) {
     hover.hidden = true;
     return;
   }
-  const cell = nearestCell(model.grid, point);
-  hover.textContent = rainLabel(rainAt(model.frames[index], cell));
+  const cell = cellIndex(model.grid, point);
+  hover.textContent = reading(element, valuesFor(index), cell).label;
   hover.hidden = false;
   const x = Math.max(4, Math.min(pixels[0] + 15, canvas.clientWidth - hover.offsetWidth - 4));
   const y = Math.max(4, Math.min(pixels[1] + 17, canvas.clientHeight - hover.offsetHeight - 4));
@@ -178,11 +277,11 @@ function clearPoint(returnFocus) {
 }
 
 function renderPoint() {
-  const cell = nearestCell(model.grid, selectedPoint);
+  const cell = cellIndex(model.grid, selectedPoint);
   byId('point-coords').textContent = coords(selectedPoint);
   const source = MODEL[modelKey].label + ' · 初期値 ' + jst(model.run);
   byId('point-note').textContent = cell ? source + ' · 最寄り格子 ' + coords(cell.coordinates) : source + ' · 図の格子データ範囲外';
-  pointValues = model.frames.map((frame) => rainAt(frame, cell));
+  pointValues = model.frames.map((_, i) => reading(element, valuesFor(i), cell));
   const heading = document.createElement('tr');
   const timeHead = document.createElement('th');
   timeHead.scope = 'col';
@@ -193,7 +292,7 @@ function renderPoint() {
   const field = document.createElement('th');
   field.scope = 'row';
   field.className = 'row-label';
-  field.textContent = model.interval + '時間雨量';
+  field.textContent = fieldLabel();
   row.append(field);
   for (const [position, frame] of model.frames.entries()) {
     const column = document.createElement('th');
@@ -205,13 +304,13 @@ function renderPoint() {
     column.append(button);
     heading.append(column);
     const cellElement = document.createElement('td');
-    const value = pointValues[position];
-    cellElement.textContent = rainLabel(value);
-    const color = value === null ? -1 : rainClass(value);
-    if (color >= 0) {
+    const { label, value } = pointValues[position];
+    cellElement.textContent = label;
+    const color = Number.isFinite(value) ? colorFor(element, value) : null;
+    if (color) {
       const swatch = document.createElement('span');
       swatch.className = 'rain-value';
-      swatch.style.backgroundColor = COLORS[color];
+      swatch.style.backgroundColor = color;
       swatch.setAttribute('aria-hidden', 'true');
       cellElement.append(swatch);
     }
@@ -231,7 +330,7 @@ function updatePointTime() {
     values[position].classList.toggle('selected', active);
     columns[position].firstChild.setAttribute('aria-current', active ? 'time' : 'false');
   }
-  byId('point-current').textContent = model.interval + '時間雨量  ' + rainLabel(pointValues[index]);
+  byId('point-current').textContent = fieldLabel() + '  ' + pointValues[index].label;
   const viewport = pointScroll.getBoundingClientRect();
   const active = columns[index + 1].getBoundingClientRect();
   const leftEdge = viewport.left + columns[0].offsetWidth;
@@ -307,7 +406,26 @@ region.addEventListener('change', () => map.setRegion(region.value));
 byId('reset').addEventListener('click', resetMap);
 byId('zoom-in').addEventListener('click', () => map.zoom(1.45));
 byId('zoom-out').addEventListener('click', () => map.zoom(1 / 1.45));
-byId('rain').addEventListener('change', applyAppearance);
+byId('layer-visible').addEventListener('change', applyAppearance);
+byId('elements').addEventListener('change', (event) => {
+  if (!Object.hasOwn(ELEMENTS, event.target.value)) return;
+  element = event.target.value;
+  byId('wind-options').hidden = element !== 'wind';
+  byId('pressure-control').hidden = element === 'pressure';
+  updateLegend();
+  changeTime(index);
+  loadSelectedFields();
+});
+byId('wind-options').addEventListener('change', (event) => {
+  windMode = event.target.value;
+  paintSelectedFrame();
+});
+byId('pressure-overlay').addEventListener('change', (event) => {
+  showPressure = event.target.checked;
+  updateLegend();
+  applyAppearance();
+  loadSelectedFields();
+});
 byId('opacity').addEventListener('input', applyAppearance);
 byId('inspect').addEventListener('change', () => {
   if (!byId('inspect').checked) {
@@ -326,6 +444,7 @@ async function updateForecast() {
     if (playback || document.hidden) return;
     const changed = Object.keys(MODEL).some((key) =>
       latest.models[key].run !== forecasts.models[key].run ||
+      latest.models[key].layers?.sha256 !== forecasts.models[key].layers?.sha256 ||
       (latest.history?.[key] ?? []).map((item) => item.run).join() !== (forecasts.history?.[key] ?? []).map((item) => item.run).join(),
     );
     if (changed) {

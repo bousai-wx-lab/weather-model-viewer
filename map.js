@@ -1,5 +1,6 @@
-export const COLORS = ['#7565b1', '#525dd0', '#337cd6', '#15a3ce', '#34c997', '#eed369', '#f18d52', '#e74d72'];
-const THRESHOLDS = [1, 10, 20, 50, 100, 200, 300, 500];
+import { colorFor, fieldAt } from './layers.js';
+import { isobars, paintIsobars, paintStreamlines, WindAnimation, windSampler } from './overlays.js';
+
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const REGIONS = {
   japan: [125, 147, 25, 46], north: [137, 147.1, 37.5, 46], east: [134.5, 142.8, 33.4, 39],
@@ -20,28 +21,6 @@ const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 const midpoint = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
-export function rainClass(value) {
-  return THRESHOLDS.findLastIndex((threshold) => value >= threshold);
-}
-
-export function nearestCell(grid, [lon, lat]) {
-  const [west, south, dx, dy, nx, ny] = grid;
-  const col = Math.round((lon - west) / dx);
-  const row = Math.round((lat - south) / dy);
-  if (col < 0 || col >= nx || row < 0 || row >= ny) return null;
-  return { index: row * nx + col, coordinates: [west + col * dx, south + row * dy] };
-}
-
-export function rainAt(frame, cell) {
-  if (!cell) return null;
-  let remaining = cell.index;
-  for (let i = 0; i < frame.cells.length; i += 2) {
-    remaining -= frame.cells[i];
-    if (remaining < 0) return frame.cells[i + 1];
-  }
-  return null;
-}
-
 function makePath(lines, closed) {
   const path = new Path2D();
   for (const points of lines) {
@@ -52,32 +31,31 @@ function makePath(lines, closed) {
   return path;
 }
 
-function rasterize(grid, frame) {
+function rasterize(grid, element, fields) {
   const [, , , , width, height] = grid;
   const raster = document.createElement('canvas');
   raster.width = width;
   raster.height = height;
   const context = raster.getContext('2d');
   const pixels = context.createImageData(width, height);
-  let offset = 0;
-  for (let i = 0; i < frame.cells.length; i += 2) {
-    const end = offset + frame.cells[i];
-    const value = frame.cells[i + 1];
-    const level = rainClass(value);
-    if (level === -1 && value >= 0) {
-      offset = end;
-      continue;
-    }
-    const hex = level === -1 ? '#7f8893' : COLORS[level];
-    const rgb = Number.parseInt(hex.slice(1), 16);
-    while (offset < end) {
-      const row = height - 1 - Math.floor(offset / width);
-      const index = 4 * (row * width + offset % width);
-      pixels.data[index] = rgb >> 16;
-      pixels.data[index + 1] = (rgb >> 8) & 255;
-      pixels.data[index + 2] = rgb & 255;
-      pixels.data[index + 3] = level === -1 ? 163 : 255;
-      offset += 1;
+  const palette = new Map();
+  for (let y = 0; y < height; y += 1) {
+    const rowOffset = (height - 1 - y) * width;
+    for (let x = 0; x < width; x += 1) {
+      const source = rowOffset + x;
+      const value = element === 'wind' ? Math.round(Math.hypot(fieldAt(fields.u, source), fieldAt(fields.v, source)) * 10) / 10
+        : fieldAt(fields[element], source);
+      if (!palette.has(value)) {
+        const color = colorFor(element, value);
+        palette.set(value, color ? Number.parseInt(color.slice(1), 16) : null);
+      }
+      const rgb = palette.get(value);
+      if (rgb === null) continue;
+      const target = 4 * (y * width + x);
+      pixels.data[target] = rgb >> 16;
+      pixels.data[target + 1] = (rgb >> 8) & 255;
+      pixels.data[target + 2] = rgb & 255;
+      pixels.data[target + 3] = Number.isFinite(value) ? 255 : 163;
     }
   }
   context.putImageData(pixels, 0, 0);
@@ -85,7 +63,7 @@ function rasterize(grid, frame) {
 }
 
 export class WeatherMap {
-  constructor(canvas, scaleLabel, callbacks) {
+  constructor(canvas, motionCanvas, scaleLabel, callbacks) {
     this.canvas = canvas;
     this.context = canvas.getContext('2d');
     this.scaleLabel = scaleLabel;
@@ -96,6 +74,8 @@ export class WeatherMap {
     this.width = this.height = 0;
     this.pointers = new Map();
     this.images = new Map();
+    this.contours = new Map();
+    this.windAnimation = new WindAnimation(motionCanvas, this);
     this.frameRequest = 0;
     this.opacity = 0.9;
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -124,9 +104,14 @@ export class WeatherMap {
     this.draw();
   }
 
-  setFrame(grid, frame) {
+  setFrame(grid, frame, element, fields, showPressure, windMode) {
     this.grid = grid;
     this.frame = frame;
+    this.element = element;
+    this.fields = fields;
+    this.showPressure = showPressure;
+    this.windMode = windMode;
+    this.sampleWind = element === 'wind' && fields.u && fields.v ? windSampler(grid, fields.u, fields.v) : null;
     this.draw();
   }
 
@@ -298,11 +283,19 @@ export class WeatherMap {
     context.fillRect(0, 0, width, height);
     if (this.land) this.paintBorders(true);
     this.paintGraticule();
-    if (this.layerVisible && this.frame) this.paintRain();
-    if (this.land) {
-      this.paintBorders(false);
-      this.paintPlaces();
+    const visible = this.layerVisible && this.opacity > 0 && this.frame;
+    if (visible && this.element !== 'pressure') this.paintField();
+    if (this.land) this.paintBorders(false);
+    if (visible && (this.showPressure || this.element === 'pressure') && this.fields.pressure) this.paintPressure();
+    if (visible && this.element === 'wind' && this.windMode === 'stream') {
+      context.save();
+      context.globalAlpha = this.opacity;
+      paintStreamlines(context, this, this.sampleWind);
+      context.restore();
     }
+    const animate = visible && this.element === 'wind' && this.windMode === 'animate' && this.sampleWind;
+    if (animate || this.windAnimation.sample) this.windAnimation.reset(animate || null, this.opacity);
+    if (this.land) this.paintPlaces();
     if (this.pin) this.paintPin();
     this.paintScale();
   }
@@ -349,19 +342,35 @@ export class WeatherMap {
     c.stroke();
   }
 
-  paintRain() {
+  paintField() {
+    const { fields, element } = this;
+    if (!(element === 'wind' ? (fields.u && fields.v) : fields[element])) return;
     const c = this.context;
     const [west, south, dx, dy, nx, ny] = this.grid;
     const [x1, y1] = this.pixel([west - dx / 2, south + (ny - .5) * dy]);
     const [x2, y2] = this.pixel([west + (nx - .5) * dx, south - dy / 2]);
-    if (!this.images.has(this.frame)) {
+    const key = element + '/' + this.frame;
+    if (!this.images.has(key)) {
       if (this.images.size >= 18) this.images.delete(this.images.keys().next().value);
-      this.images.set(this.frame, rasterize(this.grid, this.frame));
+      this.images.set(key, rasterize(this.grid, element, fields));
     }
     c.save();
-    c.globalAlpha = this.opacity;
+    c.globalAlpha = this.opacity * (element === 'wind' ? .72 : 1);
     c.imageSmoothingEnabled = false;
-    c.drawImage(this.images.get(this.frame), x1, y1, x2 - x1, y2 - y1);
+    c.drawImage(this.images.get(key), x1, y1, x2 - x1, y2 - y1);
+    c.restore();
+  }
+
+  paintPressure() {
+    const key = this.frame;
+    if (!this.contours.has(key)) {
+      if (this.contours.size >= 6) this.contours.delete(this.contours.keys().next().value);
+      this.contours.set(key, isobars(this.grid, this.fields.pressure));
+    }
+    const c = this.context;
+    c.save();
+    c.globalAlpha = this.opacity;
+    paintIsobars(c, this.contours.get(key), this, this.element === 'pressure');
     c.restore();
   }
 

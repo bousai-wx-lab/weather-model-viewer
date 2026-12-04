@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <meta name="description" content="気象庁のMSMとGSMの降水分布を、初期値や予報時刻を切り替えて見る地図。">
+  <meta name="description" content="気象庁のMSMとGSMの気温・降水・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css">
@@ -35,6 +35,27 @@
         <p id="status" class="hint status" role="status">データを読み込み中</p>
       </section>
       <section class="control-group">
+        <fieldset class="element-group" id="elements">
+          <legend class="field">気象要素</legend>
+          <div class="element-options">
+            <label><input type="radio" name="element" value="rain" checked><span>降水量</span></label>
+            <label><input type="radio" name="element" value="temperature"><span>地上気温</span></label>
+            <label><input type="radio" name="element" value="snow"><span>降雪量（推定）</span></label>
+            <label><input type="radio" name="element" value="wind"><span>風</span></label>
+            <label><input type="radio" name="element" value="pressure"><span>等圧線</span></label>
+          </div>
+        </fieldset>
+        <label class="check" id="pressure-control"><input id="pressure-overlay" type="checkbox"> 等圧線を重ねる</label>
+        <fieldset class="element-group wind-options" id="wind-options" hidden>
+          <legend class="field">風の表示</legend>
+          <div class="element-options">
+            <label><input type="radio" name="wind-mode" value="stream" checked><span>流線</span></label>
+            <label><input type="radio" name="wind-mode" value="animate"><span>アニメーション</span></label>
+          </div>
+        </fieldset>
+        <p id="layer-status" class="hint" role="status" hidden></p>
+      </section>
+      <section class="control-group">
         <label class="field" for="time">予報対象時刻 <small id="ft">FT —</small></label>
         <div class="time-row">
           <button id="previous" type="button" aria-label="前の予報時刻" disabled>‹</button>
@@ -59,15 +80,16 @@
           <option value="east">東日本</option><option value="kanto">関東周辺</option>
           <option value="west">西日本</option><option value="south">九州・沖縄</option>
         </select>
-        <label class="check"><input id="rain" type="checkbox" checked> 降水量を表示</label>
-        <label class="field subfield" for="opacity">降水量の濃さ <output id="opacity-value" for="opacity">90%</output></label>
+        <label class="check"><input id="layer-visible" type="checkbox" checked> 気象要素を表示</label>
+        <label class="field subfield" for="opacity">気象要素の濃さ <output id="opacity-value" for="opacity">90%</output></label>
         <input type="range" id="opacity" min="0" max="100" value="90">
         <label class="check"><input id="inspect" type="checkbox" checked> カーソル・タップ地点の情報</label>
       </section>
     </aside>
-    <section class="stage" aria-label="降水量地図と地点予報">
+    <section class="stage" aria-label="気象予報地図と地点予報">
       <div class="map-area" id="map-area">
-        <canvas id="map" tabindex="0" aria-label="降水量地図" aria-describedby="map-usage"></canvas>
+        <canvas id="map" tabindex="0" aria-label="気象予報地図" aria-describedby="map-usage"></canvas>
+        <canvas id="motion" aria-hidden="true" hidden></canvas>
         <p id="map-usage" class="sr-only">ドラッグで移動し、ホイールまたはピンチで拡大縮小できます。キーボードでは矢印で移動、プラスとマイナスで拡大縮小、ホームで全国表示、Enterで地図中央の地点を選択できます。</p>
         <div class="map-caption">
           <div id="caption-model">MSM</div>
@@ -84,10 +106,10 @@
         <div id="map-message" class="map-message" role="status">降水分布を読み込み中</div>
         <div id="hover" class="map-hover" hidden aria-hidden="true"></div>
         <div class="map-bottom">
-          <aside class="legend" id="legend" aria-label="降水量の凡例">
-            <div class="legend-label"><strong id="unit">降水量（mm）</strong><span>灰色　欠測</span></div>
+          <aside class="legend" id="legend" aria-label="気象要素の凡例">
+            <div class="legend-label"><strong id="unit">降水量（mm）</strong><span id="legend-detail">灰色　欠測</span></div>
             <div class="legend-bar" id="legend-bar" aria-hidden="true"></div>
-            <div class="legend-ticks" aria-hidden="true"><span>0.1</span><span>1</span><span>2</span><span>5</span><span>10</span><span>20</span><span>30</span><span>50+</span></div>
+            <div class="legend-ticks" id="legend-ticks" aria-hidden="true"></div>
           </aside>
           <div class="map-foot"><div id="scale" class="map-scale"></div><button id="map-help" type="button" aria-haspopup="dialog">出典 ⓘ</button></div>
         </div>
@@ -99,16 +121,18 @@
           <button id="close-point" type="button" aria-label="地点予報を閉じる">×</button>
         </div>
         <p id="point-note"></p>
-        <div class="point-scroll" id="point-scroll" tabindex="0" aria-label="降水量の時系列を横にスクロール">
-          <table id="point-table"><caption class="sr-only">選択地点に最も近いモデル格子の降水量</caption><thead></thead><tbody></tbody></table>
+        <div class="point-scroll" id="point-scroll" tabindex="0" aria-label="地点予報を横にスクロール">
+          <table id="point-table"><caption class="sr-only">選択地点に最も近いモデル格子の時系列</caption><thead></thead><tbody></tbody></table>
         </div>
       </section>
     </section>
   </main>
   <dialog id="help" aria-labelledby="help-title">
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
-    <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。地図をクリックまたはタップすると、最も近いモデル格子の降水量を時系列で表示します。</p>
+    <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。地図をクリックまたはタップすると、選んだ気象要素を、最も近い格子の時系列で表示します。</p>
     <p>初期値はモデル計算の開始時刻です。FTは初期値からの経過時間で、表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
+    <p>等圧線は海面更正気圧を4 hPa間隔で表示します。気温は地上2 m、風は地上10 mです。風の粒子は、選んだ時刻の風の流れを表します。</p>
+    <p>降雪量（推定）は、対象時刻の地上気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算した値です。MSMは前1時間、GSMは前6時間の降水量を使います。雨と雪が混じる場合や積雪の変化は表せません。</p>
     <p>数値予報モデルの計算結果です。警報や防災情報は <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a> を確認してください。</p>
     <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>
   </dialog>

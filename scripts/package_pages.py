@@ -8,10 +8,10 @@ import re
 import sys
 import tarfile
 
-from forecast import JSON_LIMIT, validate_payload
+from forecast import BUNDLE_LIMIT, JSON_LIMIT, bundle_references, validate_bundle, validate_payload
 from privacy_gate import ROOT, scan_text
 
-STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'boundaries.json', '.nojekyll')
+STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'layers.js', 'overlays.js', 'boundaries.json', '.nojekyll')
 
 
 def record(data):
@@ -35,8 +35,18 @@ def package(forecast, output, commit):
     if forecast.stat().st_size > JSON_LIMIT:
         raise ValueError('Forecast exceeds size limit')
     data = forecast.read_bytes()
-    validate_payload(json.loads(data))
+    payload = json.loads(data)
+    validate_payload(payload)
+    if payload['schema'] != 3:
+        raise ValueError('The viewer requires multivariable forecast layers')
     files['data/forecast.json'] = data
+    for key, model, name in bundle_references(payload):
+        path = forecast.parent / name
+        if path.is_symlink() or path.stat().st_size > BUNDLE_LIMIT:
+            raise ValueError('Unexpected forecast layer file')
+        raw = path.read_bytes()
+        validate_bundle(raw, key, model)
+        files['data/' + name] = raw
     files['release.json'] = (json.dumps({
         'commit': commit,
         'files': {name: record(bytes_) for name, bytes_ in files.items()},
