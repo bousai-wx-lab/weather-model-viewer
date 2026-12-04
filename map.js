@@ -1,5 +1,5 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js';
-import { colorFor, fieldAt } from './layers.js';
+import { elementScale, fieldAt, paletteColor } from './layers.js';
 import { nearPressureCenter, paintIsobars, paintStreamlines, pressureFeatures, WindAnimation, windSampler } from './overlays.js';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
@@ -30,7 +30,7 @@ function makePath(lines, closed) {
   return path;
 }
 
-function rasterize(grid, element, fields) {
+function rasterize(grid, element, fields, level) {
   const [, , , , width, height] = grid;
   const raster = document.createElement('canvas');
   raster.width = width;
@@ -38,14 +38,15 @@ function rasterize(grid, element, fields) {
   const context = raster.getContext('2d');
   const pixels = context.createImageData(width, height);
   const palette = new Map();
+  const spec = elementScale(element, level);
   for (let y = 0; y < height; y += 1) {
     const rowOffset = (height - 1 - y) * width;
     for (let x = 0; x < width; x += 1) {
       const source = rowOffset + x;
       const value = element === 'wind' ? Math.round(Math.hypot(fieldAt(fields.u, source), fieldAt(fields.v, source)) * 10) / 10
-        : fieldAt(fields[element], source);
+        : fieldAt(fields[element], source, spec.scale);
       if (!palette.has(value)) {
-        const color = colorFor(element, value);
+        const color = paletteColor(spec, value);
         palette.set(value, color ? Number.parseInt(color.slice(1), 16) : null);
       }
       const rgb = palette.get(value);
@@ -105,10 +106,11 @@ export class WeatherMap {
     this.draw();
   }
 
-  setFrame(grid, frame, element, fields, showPressure, windMode) {
+  setFrame(grid, frame, element, fields, showPressure, windMode, level) {
     this.grid = grid;
     this.frame = frame;
     this.element = element;
+    this.level = level;
     this.fields = fields;
     this.showPressure = showPressure;
     this.windMode = windMode;
@@ -404,7 +406,7 @@ export class WeatherMap {
     const key = element + '/' + this.frame;
     if (!this.images.has(key)) {
       if (this.images.size >= 18) this.images.delete(this.images.keys().next().value);
-      this.images.set(key, rasterize(this.grid, element, fields));
+      this.images.set(key, rasterize(this.grid, element, fields, this.level));
     }
     c.save();
     c.globalAlpha = this.opacity * (element === 'wind' ? .72 : 1);

@@ -1,4 +1,15 @@
 export const MISSING = -32768;
+const CLOUD_PALETTE = {
+  unit: '%', scale: 1, digits: 0,
+  colors: ['#263c52', '#3e5870', '#526c88', '#6887a1', '#86a0b8', '#a8bdcc', '#cad7de', '#edf1ed', '#fffef6'],
+  limits: [0, 10, 20, 35, 50, 65, 80, 90, 100],
+};
+const WIND_COMPONENT_PALETTE = {
+  unit: 'm/s', extendsBelow: true,
+  colors: ['#4161ad', '#567ec5', '#77a6d7', '#a2c7de', '#e1e5e1', '#e6c49b', '#dd976c', '#c87556', '#ad534e'],
+  limits: [-60, -40, -25, -15, -5, 5, 15, 25, 40],
+};
+
 export const ELEMENTS = {
   rain: {
     name: '降水量', unit: 'mm', accumulated: true,
@@ -34,12 +45,55 @@ export const ELEMENTS = {
     limits: Array.from({ length: 31 }, (_, speed) => speed),
   },
   pressure: { name: '等圧線', unit: 'hPa', detail: '海面更正気圧' },
+  u: { ...WIND_COMPONENT_PALETTE, name: '東西風' },
+  v: { ...WIND_COMPONENT_PALETTE, name: '南北風' },
+  cloud_total: { ...CLOUD_PALETTE, name: '全雲量' },
+  cloud_high: { ...CLOUD_PALETTE, name: '上層雲量' },
+  cloud_mid: { ...CLOUD_PALETTE, name: '中層雲量' },
+  cloud_low: { ...CLOUD_PALETTE, name: '下層雲量' },
+  shortwave: {
+    name: '短波日射量', unit: 'W/m²', scale: 1, digits: 0, detail: '直前1時間平均',
+    colors: ['#28384f', '#43567b', '#667292', '#92859b', '#bc9796', '#dbac83', '#ebbf71', '#f6d96d', '#fff4a4'],
+    limits: [0, 50, 100, 200, 350, 500, 650, 800, 1000],
+  },
+  height: {
+    name: '高度', unit: 'm', scale: 1, digits: 0, extendsBelow: true,
+    colors: ['#574687', '#466ab6', '#4a8fc9', '#5fadc6', '#89c8ad', '#c5d389', '#efd179', '#edab64', '#d87265'],
+  },
+  omega: {
+    name: '鉛直速度', unit: 'Pa/s', scale: 100, digits: 2, extendsBelow: true,
+    colors: ['#3455a0', '#487ccc', '#6aaddc', '#a4d0e1', '#e5e4e1', '#e5b894', '#d98963', '#c3614f', '#a54248'],
+    limits: [-3, -2, -1, -.5, -.2, .2, .5, 1, 2],
+  },
 };
 
-export function colorFor(element, value) {
+ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温' };
+ELEMENTS.upper_humidity = { ...ELEMENTS.humidity, name: '相対湿度' };
+
+export function elementScale(element, level) {
+  const spec = ELEMENTS[element];
+  let limits = spec.limits;
+  if (element === 'height') {
+    // A standard-atmosphere height centers the color scale for each pressure level.
+    const mid = Math.round(44330 * (1 - (level / 1013.25) ** .1903) / 120) * 120;
+    limits = Array.from({ length: spec.colors.length }, (_, i) => mid + (i - 4) * 120);
+  }
+  if (element === 'upper_temperature') {
+    const altitude = Math.min(11000, 44330 * (1 - (level / 1013.25) ** .1903));
+    const mid = Math.round((15 - .0065 * altitude) / 10) * 10;
+    limits = Array.from({ length: spec.colors.length }, (_, i) => mid + (i - 4) * 10);
+  }
+  if (element === 'wind' && level) limits = limits.map((value) => value * 2);
+  return { ...spec, limits };
+}
+
+export function colorFor(element, value, level) {
   if (value === null) return null;
+  return paletteColor(elementScale(element, level), value);
+}
+
+export function paletteColor({ colors, limits, extendsBelow }, value) {
   if (!Number.isFinite(value)) return '#7f8893';
-  const { colors, limits, extendsBelow } = ELEMENTS[element];
   if (!colors) return null;
   const level = limits.findLastIndex((limit) => value >= limit);
   return colors[extendsBelow ? Math.max(0, level) : level] ?? null;
@@ -69,9 +123,9 @@ export function rainGrid(frame, grid) {
   return values;
 }
 
-export function fieldAt(values, index) {
+export function fieldAt(values, index, scale = 10) {
   const value = values?.[index];
-  return value === undefined || value === MISSING ? NaN : value / 10;
+  return value === undefined || value === MISSING ? NaN : value / scale;
 }
 
 export function reading(element, fields, cell) {
@@ -87,18 +141,19 @@ export function reading(element, fields, cell) {
     const label = (value < .3 ? '静穏' : compass[from]) + ' ' + value.toFixed(1) + ' m/s';
     return { label, value };
   }
-  const value = fieldAt(fields[element], cell.index);
-  return { label: Number.isFinite(value) ? value.toFixed(1) + ' ' + ELEMENTS[element].unit : '欠測', value };
+  const { scale, digits = 1, unit } = ELEMENTS[element];
+  const value = fieldAt(fields[element], cell.index, scale);
+  return { label: Number.isFinite(value) ? value.toFixed(digits) + ' ' + unit : '欠測', value };
 }
 
 const bundles = new Map();
 
-export function layerFile(model, key) {
-  const ref = model.layers;
+export function layerFile(model, key, level) {
+  const ref = level ? model.levels?.[level] : model.layers;
   if (!ref || !/^[a-f0-9]{64}$/.test(ref.sha256)) return Promise.reject(new Error('No model layer file'));
   if (bundles.has(ref.sha256)) return bundles.get(ref.sha256);
   if (bundles.size >= 3) bundles.delete(bundles.keys().next().value);
-  const request = loadFile(model, key, ref).catch((error) => {
+  const request = loadFile(model, key, ref, level).catch((error) => {
     bundles.delete(ref.sha256);
     throw error;
   });
@@ -106,8 +161,8 @@ export function layerFile(model, key) {
   return request;
 }
 
-async function loadFile(model, key, ref) {
-  const response = await fetch('data/layers-' + ref.sha256 + '.json');
+async function loadFile(model, key, ref, level) {
+  const response = await fetch('data/' + (level ? 'upper-' : 'layers-') + ref.sha256 + '.json');
   if (!response.ok) throw new Error('Layer fetch failed');
   const bytes = await response.arrayBuffer();
   if (bytes.byteLength !== ref.bytes) throw new Error('Layer length mismatch');
@@ -116,7 +171,8 @@ async function loadFile(model, key, ref) {
     throw new Error('Layer integrity mismatch');
   }
   const data = JSON.parse(new TextDecoder().decode(bytes));
-  if (data.schema !== 1 || data.model !== key || data.run !== model.run || !data.fields ||
+  if (data.schema !== (level ? 2 : 1) || (level && data.level !== level) ||
+      data.model !== key || data.run !== model.run || !data.fields ||
       data.ends.join() !== model.frames.map((frame) => frame.end).join()) {
     throw new Error('Layer time mismatch');
   }

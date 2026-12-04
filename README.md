@@ -1,22 +1,35 @@
 # Weather Model Viewer
 
-気象庁のMSMとGSMの気象分布を日本周辺の地図で見るBousai Wx Labのツール。モデルと初期値を選び、ヘッダーのスライダーや地図上での左右キーで予報時刻を切り替えられます。地図上の地点をクリックまたはタップすると、最も近いモデル格子の選択要素が時系列で表示されます。時刻は日本時間。FTは初期値からの経過時間です。
+気象庁のMSMとGSMで雨域などを見比べ、外出や移動の前に日本周辺の気象の見通しを確認するBousai Wx Labのツールです。正式名は **Weather Model Viewer**、URLの名前は `weather-model-viewer` です。公開画面では英語の正式名を使います。
 
 [公開版](https://bousai-wx-lab.github.io/weather-model-viewer/)
 
+## 操作
+
+- 縦に広い地図を優先し、黒基調の薄いヘッダーにブランドアイコン、予報時刻と再生操作を置きます。PCでは左側、スマートフォンでは「操作」ボタンから、モデル・初期値・気象要素と地図の表示を選べます。
+- ヘッダーの前後ボタンを日時欄の左に並べ、現在のFTは日時の右に同じ行で表示します。日時欄は月日が両方2桁でも収まる幅です。スライダー、日時の選択、前後ボタン、再生で予報時刻を切り替えます。時刻は日本時間で、FTは初期値からの経過時間です。
+- 地図をドラッグして移動し、ホイール・ピンチ・拡大縮小ボタンで拡大率を変えます。左右キーで切り替わるのは予報時刻です。クリックまたはタップした地点では、最寄りのモデル格子における選択要素の時系列を表示します。
+
 ## データと表示
 
-- 気象庁の数値予報モデルを [Open-Meteo on AWS](https://registry.opendata.aws/open-meteo/) から取得。MSMは緯度0.05°・経度0.0625°、GSMは0.5°。元の格子を東経122〜150°、北緯24〜47°付近に切り出します。
-- MSMは対象時刻までの1時間降水量、GSMは対象時刻までの6時間降水量。AWS配信の降水量を0.1 mm単位に丸めて色付けします。色は0.1 mm以上です。各モデルから実際に入手できた規定の予報対象時刻を選びます。欠測と、元データに含まれる負の降水量はデータなしとして灰色で表示します。
-- 地上気温は2 m、風は10 mです。風は流線と粒子アニメーションを切り替えられます。海面更正気圧は2 hPa間隔で描画し、他の要素にも重ねられます。平滑化した気圧場から高気圧と低気圧の中心を検出し、H・Lと整数hPaの中心気圧を表示します。
-- 降雪量（推定）は、対象時刻の地上気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算します。MSMは前1時間、GSMは前6時間の降水量を使います。降水中の気温変化や雨雪混在、積雪の変化は扱いません。
+- MSM（メソモデル）とGSM（全球モデル）は気象庁の数値予報モデルです。SurfaceのMSMは緯度0.05°・経度0.0625°、UpperのMSMは緯度0.1°・経度0.125°です。GSMはSurface・Upperともに全球0.5°格子の日本周辺を表示します。初期値はMSMが3時間、GSMが6時間ごとです。
+- Surfaceでは、選んだ予報時刻までのMSMは1時間降水量、GSMは6時間降水量を表示します。色は0.1 mm以上です。両モデルで全雲量・上層雲量・中層雲量・下層雲量を表示します。MSMの短波日射量は予報時刻までの1時間平均（W/m²）です。
+- 地上気温と相対湿度は地上2 m、風は地上10 mです。湿度は配布元の `relative_humidity_2m` を使い、地図と地点の時系列に%で表示します。風速は0〜30 m/sを1 m/s刻みで配色し、30 m/s以上は同じ色です。狭い画面では凡例の数字を2 m/sおきに表示します。風の初期表示は粒子アニメーションで、流線にも切り替えられます。粒子・流線は地図と一緒に移動し、粒子の進行速度係数は従来の3分の1です。予報時刻を進める再生速度は別の操作です。
+- 海面更正気圧の等圧線を平滑化して2 hPa間隔で表示し、他の要素にも重ねられます。高気圧の中心は寒色のH、低気圧の中心は暖色のLで、整数hPaの中心気圧を添えます。等圧線の数値はつながった線1本あたり最大1つで、地理座標に固定して地図の移動中も同じ場所に描きます。地点値は最寄りの格子値です。
+- 降雪量（推定）は、予報時刻の地上2 m気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算します。MSMは直前1時間、GSMは直前6時間の降水量を使います。降水中の気温変化や雨雪混在、積雪の変化は扱いません。
+- UpperはGSMの12面とMSMの16面で、高度・気温・風向風速・東西風・南北風・鉛直速度・相対湿度を表示します。相対湿度は1000〜300 hPaの配信面で選べます。Upperの予報はGSMが6時間、MSMが3時間間隔です。初期表示は500 hPaの高度です。鉛直速度はPa/sで負が上昇、正が下降です。
 - 初期値、対象時間の開始・終了、積算時間、格子間隔を表示します。計算結果には誤差があり得ます。防災判断には [気象庁の情報](https://www.jma.go.jp/bosai/) を参照してください。
-- 降水データは [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)。拡大時の海岸線・水域・県境は [国土地理院の最適化ベクトルタイル](https://maps.gsi.go.jp/development/vt.html) を表示します。広域地図の海岸線は [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)。県境は [geoBoundaries](https://www.geoboundaries.org/) の [Japan ADM1](https://media.githubusercontent.com/media/wmgeolab/geoBoundaries/main/releaseData/gbOpen/JPN/ADM1/geoBoundaries-JPN-ADM1_simplified.geojson) から切り出したものです。© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。県境の派生データは [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) で boundaries.json に収録しています。
 
-- 地図レイヤーから国土地理院の標準地図、地形（色別標高図・陰影起伏図）、航空写真・衛星画像を表示できます。各レイヤーの濃さを0〜100%で調整でき、気象レイヤーはその上に描画します。レイヤーの出典は [地理院タイル一覧](https://maps.gsi.go.jp/development/ichiran.html) を参照してください。
+## 出典と背景地図
+
+- 気象庁GSM・MSMをOpen-Meteoが加工して配布するAWSの公開ファイルを読み、地図と地点値を自前で生成します。公開格子は出典とライセンス、加工内容を示す条件で商用利用を含め再利用できます。 [AWS公開カタログ](https://registry.opendata.aws/open-meteo/) · [Open-Meteo配布仕様](https://github.com/open-meteo/open-data) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)
+- 海岸線・水域・県境は、拡大時は [国土地理院の最適化ベクトルタイル](https://maps.gsi.go.jp/development/vt.html) を使います。広域の海岸線は [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、県境は [geoBoundaries Japan ADM1](https://media.githubusercontent.com/media/wmgeolab/geoBoundaries/main/releaseData/gbOpen/JPN/ADM1/geoBoundaries-JPN-ADM1_simplified.geojson) から切り出しています。© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。県境の派生データは [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) で `boundaries.json` に収録しています。
+- 「地図レイヤー」から国土地理院の標準地図、地形、航空写真・衛星画像を選べます。各レイヤーの濃さは0〜100%。地形はカラーの色別標高図が初期選択で、白黒の陰影起伏図にも切り替えられます。 [地理院タイル一覧](https://maps.gsi.go.jp/development/ichiran.html)
 
 ## 更新と配備
 
-GitHub Actionsで日本時間の毎時11・26・41・56分に両モデルの配信一覧を確認します。新しい完了ランを検知すると、必要なコマを取得し、初期値・対象時刻・格子と変数を照合してから差し替えます。モデルごとに最新の初期値と、取得・検証できた過去の初期値を最大2回分表示します。一方の配信を取得できない場合は、ハッシュを確認した直前の公開データを使用します。初回配備に必要なモデルの取得や検査が一つでも成立しない場合は配備を止めます。画面を開いている間は5分間隔で配備済みデータを確認します。
+GitHub Actionsは日本時間の毎時11・26・41・56分に確認する設定です。Open-Meteoが完了とした初期値・対象時刻・格子と変数を照合します。モデルとSurface・Upperごとに最新と最大2回分の過去初期値を表示します。必要な予報を検証できた場合に配備し、開いている画面は5分間隔で配備済みデータを確認します。
 
-配備ファイルは、ページ本体、背景地図、公開に必要な気象格子と配備ハッシュです。GitHubへの送信・配備前にソース、Gitの全オブジェクト、作者情報と配備内容を検査します。依存はハッシュ付きで固定した [NumPy](https://pypi.org/project/numpy/2.4.6/) と [omfiles](https://pypi.org/project/omfiles/1.2.0/) です。
+ローカルの構築・検証を変更に見合う範囲に絞り、早期に実データを載せた公開版を用意して、公開URLで画面と挙動を確認しながら改善します。送信前にソース、Gitの全オブジェクト、作者情報と配備内容を検査します。公開後はGitHubの配備内容と配信ファイルの一致、変更した動作を確認します。定時更新の検証では、pushによる配備と区別し、定時起動、初期値の前進、公開データへの反映を照合します。
+
+配備ファイルは、ページ本体、背景地図、公開に必要な気象格子と配備ハッシュです。配信する追加要素の束は、初期値・時刻・ハッシュを揃えて切り替えます。格子要素を追加した場合は、古い束を識別して組み直し、既存の配布形式で読み取れるかを確認します。依存はハッシュ付きで固定した [NumPy](https://pypi.org/project/numpy/2.4.6/) と [omfiles](https://pypi.org/project/omfiles/1.2.0/) です。

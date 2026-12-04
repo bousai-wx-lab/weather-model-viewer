@@ -1,6 +1,7 @@
 """Fetch and verify native weather model grids over Japan."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,19 +24,56 @@ MODELS = {
     'gsm': ('jma_gsm', 6, (-90, -180, .5, .5, 361, 720),
             (6, 12, 18, 24, 36, 48, 60, 72, 96, 120, 132, 168, 216, 264)),
 }
+GSM_LEVELS = (1000, 925, 850, 700, 600, 500, 400, 300, 250, 200, 150, 100)
+UPPER = {
+    'msm': ('jma_msm_upper_level', 3, (22.4, 120, .1, .125, 253, 241),
+            tuple(sorted((*GSM_LEVELS, 975, 950, 900, 800), reverse=True))),
+    'gsm': ('jma_gsm', 6, MODELS['gsm'][2], GSM_LEVELS),
+}
 JSON_LIMIT = 12_000_000
 HISTORY_LIMIT = 2
 BUNDLE_LIMIT = 12_000_000
-BUNDLE_REVISION = 2
+SURFACE_BUNDLE_LIMIT = 24_000_000
+BUNDLE_REVISION = 3
 MISSING = -32768
-FIELDS = {
-    'temperature': ('temperature_2m', -100, 75),
-    'humidity': ('relative_humidity_2m', 0, 100),
-    'pressure': ('pressure_msl', 750, 1150),
-    'u': ('wind_u_component_10m', -160, 160),
-    'v': ('wind_v_component_10m', -160, 160),
+STANDARD_GRAVITY = 9.80665
+BASE_SURFACE_FIELDS = {
+    'temperature': ('temperature_2m', -100, 75, 10),
+    'humidity': ('relative_humidity_2m', 0, 100, 10),
+    'pressure': ('pressure_msl', 750, 1150, 10),
+    'u': ('wind_u_component_10m', -160, 160, 10),
+    'v': ('wind_v_component_10m', -160, 160, 10),
+    'snow': (None, 0, 700, 10),
 }
-LAYERS = (*FIELDS, 'snow')
+CLOUD_FIELDS = {
+    'cloud_total': ('cloud_cover', 0, 100, 1),
+    'cloud_high': ('cloud_cover_high', 0, 100, 1),
+    'cloud_mid': ('cloud_cover_mid', 0, 100, 1),
+    'cloud_low': ('cloud_cover_low', 0, 100, 1),
+}
+UPPER_FIELDS = {
+    'height': ('geopotential_height', -2000, 25000, 1),
+    'upper_temperature': ('temperature', -120, 75, 10),
+    'u': ('wind_u_component', -200, 200, 10),
+    'v': ('wind_v_component', -200, 200, 10),
+    'omega': ('vertical_velocity', -300, 300, 100),
+    'upper_humidity': ('relative_humidity', 0, 100, 10),
+}
+
+
+def surface_fields(key, revision=BUNDLE_REVISION):
+    fields = BASE_SURFACE_FIELDS.copy()
+    if revision == 1:
+        del fields['humidity']
+    if revision >= 3:
+        fields.update(CLOUD_FIELDS)
+        if key == 'msm':
+            fields['shortwave'] = ('shortwave_radiation', 0, 1600, 1)
+    return fields
+
+
+def upper_fields(level):
+    return {name: spec for name, spec in UPPER_FIELDS.items() if name != 'upper_humidity' or level >= 300}
 
 
 def get(url, limit):
@@ -59,8 +97,8 @@ def stamp(value):
     return value.strftime('%Y-%m-%dT%H:%MZ')
 
 
-def grid_window(key):
-    south, west, dy, dx, height, width = MODELS[key][2]
+def grid_window(key, upper=False):
+    south, west, dy, dx, height, width = (UPPER if upper else MODELS)[key][2]
     west_index = next(i for i in range(width) if west + i * dx >= BOUNDS[0] - dx)
     east_index = max(i for i in range(width) if west + i * dx <= BOUNDS[1] + dx) + 1
     south_index = next(i for i in range(height) if south + i * dy >= BOUNDS[2] - dy)
@@ -104,18 +142,47 @@ def validate_model(key, model):
             raise ValueError('Forecast has no usable cells')
 
 
+def upper_hours(key, run):
+    long_run = run.hour in (0, 12)
+    last = (78 if long_run else 39) if key == 'msm' else (264 if long_run else 132)
+    return range(0, last + 1, UPPER[key][1])
+
+
+def validate_upper(key, model):
+    if not isinstance(model, dict) or set(model) != {'run', 'interval', 'grid', 'frames', 'levels'}:
+        raise ValueError('Invalid upper-air metadata')
+    _, interval, _, levels = UPPER[key]
+    run = instant(model['run'])
+    if run.minute or run.second or run.hour % interval:
+        raise ValueError('Invalid upper-air initialization')
+    if model['interval'] != interval or model['grid'] != grid_window(key, upper=True)[0]:
+        raise ValueError('Invalid upper-air grid')
+    if (not isinstance(model['levels'], dict) or set(model['levels']) != set(map(str, levels))):
+        raise ValueError('Incomplete upper-air levels')
+    expected_frames = [{'end': stamp(run + timedelta(hours=hour))} for hour in upper_hours(key, run)]
+    if model['frames'] != expected_frames:
+        raise ValueError('Incomplete or unexpected upper-air forecast times')
+    for ref in model['levels'].values():
+        bundle_name(ref, upper=True)
+
+
 def validate_payload(data):
     if not isinstance(data, dict) or type(data.get('schema')) is not int:
         raise ValueError('Invalid forecast release')
     schema = data['schema']
-    fields = {1: {'schema', 'models'}, 2: {'schema', 'models', 'history'}, 3: {'schema', 'models', 'history'}}
+    fields = {
+        1: {'schema', 'models'},
+        2: {'schema', 'models', 'history'},
+        3: {'schema', 'models', 'history'},
+        4: {'schema', 'models', 'history', 'upper'},
+    }
     if schema not in fields or set(data) != fields[schema]:
         raise ValueError('Invalid forecast release')
     if not isinstance(data['models'], dict) or set(data['models']) != set(MODELS):
         raise ValueError('Incomplete forecast release')
     for key, model in data['models'].items():
         validate_model(key, model)
-        if ('layers' in model) != (schema == 3):
+        if ('layers' in model) != (schema >= 3):
             raise ValueError('Unexpected model layer reference')
     if schema == 1:
         return
@@ -128,38 +195,66 @@ def validate_payload(data):
         previous = instant(data['models'][key]['run'])
         for model in runs:
             validate_model(key, model)
-            if ('layers' in model) != (schema == 3):
+            if ('layers' in model) != (schema >= 3):
                 raise ValueError('Unexpected historical layer reference')
             run = instant(model['run'])
             if run >= previous:
                 raise ValueError('Forecast history is duplicated or out of order')
             previous = run
+    if schema == 4:
+        if not isinstance(data['upper'], dict) or set(data['upper']) != set(UPPER):
+            raise ValueError('Invalid upper-air release')
+        for key, runs in data['upper'].items():
+            if not isinstance(runs, list) or len(runs) > HISTORY_LIMIT + 1:
+                raise ValueError('Invalid upper-air history length')
+            for model in runs:
+                validate_upper(key, model)
+            times = [instant(model['run']) for model in runs]
+            if times != sorted(set(times), reverse=True):
+                raise ValueError('Upper-air history is duplicated or out of order')
 
 
-def bundle_name(record):
+def bundle_limit(layer):
+    return BUNDLE_LIMIT if isinstance(layer, int) else SURFACE_BUNDLE_LIMIT
+
+
+def bundle_name(record, upper=False):
     if (not isinstance(record, dict) or set(record) - {'revision'} != {'sha256', 'bytes'}
-            or ('revision' in record and (type(record['revision']) is not int or record['revision'] != BUNDLE_REVISION))
-            or type(record['bytes']) is not int or not 0 < record['bytes'] <= BUNDLE_LIMIT
+            or ('revision' in record and
+                (upper or type(record['revision']) is not int or not 2 <= record['revision'] <= BUNDLE_REVISION))
+            or type(record['bytes']) is not int
+            or not 0 < record['bytes'] <= (BUNDLE_LIMIT if upper else SURFACE_BUNDLE_LIMIT)
             or not isinstance(record['sha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', record['sha256'])):
         raise ValueError('Invalid forecast layer reference')
-    return 'layers-' + record['sha256'] + '.json'
+    return ('upper-' if upper else 'layers-') + record['sha256'] + '.json'
 
 
 def bundle_references(payload):
     for key, latest in payload['models'].items():
         for model in [latest, *payload.get('history', {}).get(key, [])]:
             if 'layers' in model:
-                yield key, model, bundle_name(model['layers'])
+                yield key, model, None, bundle_name(model['layers'])
+    for key, runs in payload.get('upper', {}).items():
+        for model in runs:
+            for level, ref in model['levels'].items():
+                yield key, model, int(level), bundle_name(ref, upper=True)
 
 
-def validate_bundle(raw, key, model):
-    record = model['layers']
+def validate_bundle(raw, key, model, layer=None):
+    record = model['levels'][str(layer)] if layer is not None else model['layers']
     if len(raw) != record['bytes'] or sha256(raw).hexdigest() != record['sha256']:
         raise ValueError('Forecast layer fingerprint mismatch')
     bundle = json.loads(raw)
-    fields = set(LAYERS) if record.get('revision') == BUNDLE_REVISION else set(LAYERS) - {'humidity'}
-    if (set(bundle) != {'schema', 'model', 'run', 'ends', 'fields'}
-            or bundle['schema'] != 1 or bundle['model'] != key or bundle['run'] != model['run']
+    keys = {'schema', 'model', 'run', 'ends', 'fields'}
+    schema = 1
+    if layer is not None:
+        keys.add('level')
+        fields = set(upper_fields(layer))
+        schema = 2
+    else:
+        fields = set(surface_fields(key, record.get('revision', 1)))
+    if (set(bundle) != keys or bundle.get('level') != layer
+            or bundle['schema'] != schema or bundle['model'] != key or bundle['run'] != model['run']
             or bundle['ends'] != [frame['end'] for frame in model['frames']]
             or set(bundle['fields']) != fields):
         raise ValueError('Forecast layers do not match the forecast release')
@@ -172,14 +267,19 @@ def validate_bundle(raw, key, model):
             raise ValueError('Forecast layer has an invalid grid length')
 
 
-def layer_array(field, values):
+def quantize(values, low, high, scale):
     import numpy as np
 
     valid = np.isfinite(values)
-    _, low, high = FIELDS.get(field, (None, 0, 700))
     if not valid.any() or ((values[valid] < low) | (values[valid] > high)).any():
         raise ValueError('Invalid forecast layer values')
-    return np.where(valid, np.rint(values * 10), MISSING).astype('<i2')
+    return np.where(valid, np.rint(values * scale), MISSING).astype('<i2')
+
+
+def row_deltas(values):
+    # Longitude-wise deltas improve compression. Int16 overflow is reversed by the reader.
+    values[:, 1:] = values[:, 1:] - values[:, :-1]
+    return values.tobytes()
 
 
 def snowfall(precipitation, temperature):
@@ -197,7 +297,8 @@ def source_frames(key, expected=None):
     run = instant(metadata['reference_time'])
     if (expected is None and metadata['completed'] is not True) or (expected is not None and run != expected):
         raise ValueError('No verified forecast initialization')
-    if not {'precipitation', *(name for name, _, _ in FIELDS.values())} <= set(metadata['variables']):
+    required = {'precipitation', *(source for source, *_ in surface_fields(key).values() if source)}
+    if not required <= set(metadata['variables']):
         raise ValueError('Incomplete forecast variables')
     times = sorted({instant(value) for value in metadata['valid_times']})
     ends = [end for end in times if (end - run).total_seconds() / 3600 in horizons]
@@ -206,58 +307,70 @@ def source_frames(key, expected=None):
     return domain, run, ends
 
 
-def encode_frame(key, domain, run, end, directory):
+@contextmanager
+def spatial_fields(spec, run, end, directory, ys, xs):
     import numpy as np
     from omfiles import OmFileReader
 
+    domain, _, (south, west, dy, dx, height, width), _ = spec
     url = f'{SOURCE}/{domain}/{run:%Y/%m/%d/%H%MZ}/{end:%Y-%m-%dT%H%M}.om'
     raw = get(url, 18_000_000)
     if not raw.startswith(b'OM'):
         raise ValueError('Unexpected binary format')
-    path = directory / f'{key}-{end:%Y%m%dT%H%M}.om'
+    path = directory / f'{domain}-{end:%Y%m%dT%H%M}.om'
     path.write_bytes(raw)
+    try:
+        with OmFileReader(str(path)) as model:
+            def scalar(name):
+                field = model.get_child_by_name(name)
+                if field is None:
+                    raise ValueError('Missing forecast grid metadata')
+                return field.read_scalar()
+
+            if scalar('forecast_reference_time') != int(run.timestamp()) or scalar('valid_time') != int(end.timestamp()):
+                raise ValueError('Forecast file timestamp mismatch')
+            if scalar('coordinates') != 'lat lon':
+                raise ValueError('Forecast coordinate order mismatch')
+            bbox = re.search(r'BBOX\[([^\]]+)\]', scalar('crs_wkt'))
+            if not bbox:
+                raise ValueError('Missing forecast bounds')
+            bounds = [float(v) for v in bbox[1].split(',')]
+            expected = [south, west, south + (height - 1) * dy, west + (width - 1) * dx]
+            if domain == 'jma_gsm' and bounds[3] == 180:
+                expected[3] = 180
+            if not np.allclose(bounds, expected):
+                raise ValueError('Forecast extent mismatch')
+
+            def read_field(name):
+                field = model.get_child_by_name(name)
+                if field is None or field.shape != (height, width):
+                    raise ValueError('Forecast field dimensions mismatch')
+                return field.read_array((ys, xs))
+
+            yield read_field
+    finally:
+        path.unlink()
+
+
+def encode_frame(key, domain, run, end, directory):
+    import numpy as np
+
     _, ys, xs = grid_window(key)
-    south, west, dy, dx, height, width = MODELS[key][2]
-    with OmFileReader(str(path)) as model:
-        def scalar(name):
-            return model.get_child_by_name(name).read_scalar()
-
-        if scalar('forecast_reference_time') != int(run.timestamp()) or scalar('valid_time') != int(end.timestamp()):
-            raise ValueError('Forecast file timestamp mismatch')
-        if scalar('coordinates') != 'lat lon':
-            raise ValueError('Forecast coordinate order mismatch')
-        bbox = re.search(r'BBOX\[([^\]]+)\]', scalar('crs_wkt'))
-        if not bbox:
-            raise ValueError('Missing forecast bounds')
-        bounds = [float(v) for v in bbox[1].split(',')]
-        expected = [south, west, south + (height - 1) * dy, west + (width - 1) * dx]
-        if key == 'gsm':
-            # Full-period global bounds may describe the ending meridian.
-            expected[3] = bounds[3] if bounds[3] in (179.5, 180.) else expected[3]
-        if not np.allclose(bounds, expected):
-            raise ValueError('Forecast extent mismatch')
-        def read_field(name):
-            field = model.get_child_by_name(name)
-            if field is None or field.shape != (height, width):
-                raise ValueError('Forecast field dimensions mismatch')
-            return field.read_array((ys, xs))
-
+    if domain != MODELS[key][0]:
+        raise ValueError('Unexpected forecast domain')
+    specs = surface_fields(key)
+    with spatial_fields(MODELS[key], run, end, directory, ys, xs) as read_field:
         grid = read_field('precipitation')
-        fields = {field: read_field(source) for field, (source, _, _) in FIELDS.items()}
+        fields = {field: read_field(source) for field, (source, *_) in specs.items() if source}
     if np.any(np.isfinite(grid) & (grid > 1000)):
         raise ValueError('Invalid precipitation range')
     valid = np.isfinite(grid) & (grid >= 0)
     values = np.where(valid, np.rint(grid * 10), -1).astype(np.int32).ravel()
     boundaries = np.r_[0, np.flatnonzero(values[1:] != values[:-1]) + 1, len(values)]
     pairs = np.column_stack((np.diff(boundaries), values[boundaries[:-1]]))
-    path.unlink()
     fields['snow'] = snowfall(grid, fields['temperature'])
-    arrays = {}
-    for field, data in fields.items():
-        values = layer_array(field, data)
-        # Longitude-wise deltas improve compression without changing the native values.
-        values[:, 1:] = values[:, 1:] - values[:, :-1]
-        arrays[field] = values.tobytes()
+    arrays = {field: row_deltas(quantize(fields[field], low, high, scale))
+              for field, (_, low, high, scale) in specs.items()}
     return {'end': stamp(end), 'cells': pairs.ravel().tolist()}, arrays
 
 
@@ -280,7 +393,7 @@ def download_model(key, domain, run, ends, workspace):
     frames = [frame for frame, _ in encoded]
     fields = {
         field: base64.b64encode(zlib.compress(b''.join(data[field] for _, data in encoded), level=4)).decode('ascii')
-        for field in LAYERS
+        for field in surface_fields(key)
     }
     model = {'run': stamp(run), 'interval': MODELS[key][1], 'grid': grid_window(key)[0], 'frames': frames}
     raw = (json.dumps({
@@ -294,20 +407,20 @@ def download_model(key, domain, run, ends, workspace):
 
 
 def refresh_model(key, old, workspace, now):
-    can_reuse = old is not None and old.get('layers', {}).get('revision') == BUNDLE_REVISION
+    revision = old.get('layers', {}).get('revision', 1) if old else 1
     try:
         domain, run, ends = source_frames(key)
         if not timedelta(0) <= now - run <= timedelta(hours=48):
             raise ValueError('Forecast is outside the accepted freshness window')
         if old is not None and run <= instant(old['run']):
-            if can_reuse:
+            if revision == BUNDLE_REVISION:
                 return old
             if run < instant(old['run']):
                 domain, run, ends = source_frames(key, instant(old['run']))
         return download_model(key, domain, run, ends, workspace)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         print(f'{key.upper()} update was not ready ({type(error).__name__})')
-        if not can_reuse:
+        if revision < 2:
             raise ValueError('No verified multivariable forecast to publish') from None
         return old
 
@@ -316,10 +429,10 @@ def refresh_history(key, latest, cached, workspace):
     latest_run = instant(latest['run'])
     cycle = timedelta(hours=3 if key == 'msm' else 6)
     history = {instant(model['run']): model for model in cached
-               if model.get('layers', {}).get('revision') == BUNDLE_REVISION and instant(model['run']) < latest_run}
+               if model.get('layers', {}).get('revision', 1) >= 2 and instant(model['run']) < latest_run}
     for offset in range(1, HISTORY_LIMIT + 1):
         expected = latest_run - offset * cycle
-        if expected in history:
+        if history.get(expected, {}).get('layers', {}).get('revision') == BUNDLE_REVISION:
             continue
         try:
             domain, run, ends = source_frames(key, expected)
@@ -338,7 +451,72 @@ def refresh(previous, workspace, now):
             cached = [old, *cached]
         models[key] = refresh_model(key, old, workspace, now)
         history[key] = refresh_history(key, models[key], cached, workspace)
-    return {'schema': 3, 'models': models, 'history': history}
+    return {'schema': 4, 'models': models, 'history': history}
+
+
+def upper_source(key, now):
+    domain, _, _, levels = UPPER[key]
+    metadata = json.loads(get(f'{SOURCE}/{domain}/latest.json', 150_000))
+    run = instant(metadata['reference_time'])
+    if metadata['completed'] is not True or not timedelta(0) <= now - run <= timedelta(hours=48):
+        raise ValueError('No current, complete upper-air forecast')
+    ends = [run + timedelta(hours=hour) for hour in upper_hours(key, run)]
+    expected = {f'{name}_{level}hPa' for level in levels for name, *_ in upper_fields(level).values()}
+    if not expected <= set(metadata['variables']) or not set(ends) <= {instant(t) for t in metadata['valid_times']}:
+        raise ValueError('Upper-air forecast variables or times are incomplete')
+    return run, ends
+
+
+def download_upper(key, run, ends, workspace):
+    bounds, ys, xs = grid_window(key, upper=True)
+    _, interval, _, levels = UPPER[key]
+    requested = {level: upper_fields(level) for level in levels}
+
+    def encode(end):
+        with spatial_fields(UPPER[key], run, end, workspace, ys, xs) as read:
+            def encode_field(field, level, source, low, high, scale):
+                values = read(f'{source}_{level}hPa')
+                if field == 'height':
+                    # Open-Meteo's JMA importer divides the GRIB height by gravity.
+                    # Restore meters before computing the map colors or point values.
+                    values = values * STANDARD_GRAVITY
+                return row_deltas(quantize(values, low, high, scale))
+
+            return {
+                level: {field: encode_field(field, level, source, low, high, scale)
+                        for field, (source, low, high, scale) in fields.items()}
+                for level, fields in requested.items()
+            }
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        encoded = list(pool.map(encode, ends))
+    times = [stamp(end) for end in ends]
+    model = {'run': stamp(run), 'interval': interval, 'grid': bounds,
+             'frames': [{'end': time} for time in times], 'levels': {}}
+    for level, specs in requested.items():
+        fields = {
+            field: base64.b64encode(zlib.compress(b''.join(data[level][field] for data in encoded), level=4)).decode('ascii')
+            for field in specs
+        }
+        raw = (json.dumps({'schema': 2, 'model': key, 'run': model['run'], 'ends': times,
+                           'level': level, 'fields': fields}, separators=(',', ':')) + '\n').encode()
+        ref = {'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}
+        name = bundle_name(ref, upper=True)
+        model['levels'][str(level)] = ref
+        (workspace / name).write_bytes(raw)
+    validate_upper(key, model)
+    return model
+
+
+def refresh_upper(key, previous, workspace, now):
+    try:
+        run, ends = upper_source(key, now)
+        if not previous or run > instant(previous[0]['run']):
+            updated = download_upper(key, run, ends, workspace)
+            return [updated, *previous[:HISTORY_LIMIT]]
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        print(f'{key.upper()} upper-air update was not ready ({type(error).__name__})')
+    return previous
 
 
 def main():
@@ -354,16 +532,19 @@ def main():
         with TemporaryDirectory(dir=args.output.parent) as temp:
             workspace = Path(temp)
             payload = refresh(old, workspace, datetime.now(timezone.utc))
+            now = datetime.now(timezone.utc)
+            payload['upper'] = {key: refresh_upper(key, old.get('upper', {}).get(key, []), workspace, now)
+                                for key in UPPER}
             if not args.force and payload == old and old_commit == args.commit:
                 return 0
             validate_payload(payload)
 
             def collect(reference):
-                key, model, name = reference
+                key, model, layer, name = reference
                 candidate = workspace / name
                 if not candidate.exists():
-                    candidate.write_bytes(get(f'{PUBLISHED}/data/{name}', BUNDLE_LIMIT))
-                validate_bundle(candidate.read_bytes(), key, model)
+                    candidate.write_bytes(get(f'{PUBLISHED}/data/{name}', bundle_limit(layer)))
+                validate_bundle(candidate.read_bytes(), key, model, layer)
                 return candidate
 
             with ThreadPoolExecutor(max_workers=4) as pool:

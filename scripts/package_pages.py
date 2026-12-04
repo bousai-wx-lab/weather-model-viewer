@@ -8,7 +8,7 @@ import re
 import sys
 import tarfile
 
-from forecast import BUNDLE_LIMIT, BUNDLE_REVISION, JSON_LIMIT, bundle_references, validate_bundle, validate_payload
+from forecast import BUNDLE_REVISION, JSON_LIMIT, bundle_limit, bundle_references, validate_bundle, validate_payload
 from privacy_gate import ROOT, scan_text, validate_binary_asset
 
 STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js', 'layers.js', 'overlays.js', 'boundaries.json', 'bousai-wx-lab-icon.png', '.nojekyll')
@@ -38,17 +38,19 @@ def package(forecast, output, commit):
     data = forecast.read_bytes()
     payload = json.loads(data)
     validate_payload(payload)
-    if payload['schema'] != 3:
-        raise ValueError('The viewer requires multivariable forecast layers')
+    if payload['schema'] != 4 or any(not runs for runs in payload['upper'].values()):
+        raise ValueError('Pages requires verified upper-air forecasts for both models')
+    if any(model['layers'].get('revision') != BUNDLE_REVISION for model in payload['models'].values()):
+        raise ValueError('Pages requires the current surface fields for both models')
     files['data/forecast.json'] = data
-    for key, model, name in bundle_references(payload):
-        if model['layers'].get('revision') != BUNDLE_REVISION:
+    for key, model, layer, name in bundle_references(payload):
+        if layer is None and model['layers'].get('revision', 1) < 2:
             raise ValueError('The viewer requires forecast humidity')
         path = forecast.parent / name
-        if path.is_symlink() or path.stat().st_size > BUNDLE_LIMIT:
+        if path.is_symlink() or path.stat().st_size > bundle_limit(layer):
             raise ValueError('Unexpected forecast layer file')
         raw = path.read_bytes()
-        validate_bundle(raw, key, model)
+        validate_bundle(raw, key, model, layer)
         files['data/' + name] = raw
     files['release.json'] = (json.dumps({
         'commit': commit,

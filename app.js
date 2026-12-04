@@ -1,11 +1,12 @@
 import { WeatherMap } from './map.js';
 import { ISOBAR_INTERVAL } from './overlays.js';
-import { ELEMENTS, cellIndex, colorFor, layerFile, rainGrid, reading } from './layers.js';
+import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading } from './layers.js';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
 const status = byId('status');
 const runControl = byId('run');
+const levelControl = byId('upper-level');
 const timeControl = byId('time');
 const timeline = byId('timeline');
 const play = byId('play');
@@ -26,7 +27,12 @@ const dayOnly = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month
 
 let forecasts;
 let modelKey = 'msm';
-const selectedRuns = { msm: '', gsm: '' };
+let mode = 'surface';
+const selectedRuns = { surface: {}, upper: {} };
+const selectedElements = { surface: 'rain', upper: 'height' };
+const DEFAULT_LEVEL = 500;
+let preferredLevel = DEFAULT_LEVEL;
+let level;
 let model;
 let index = 0;
 let requestedEnd;
@@ -37,7 +43,7 @@ let element = 'rain';
 let showPressure = false;
 let windMode = document.querySelector('input[name="wind-mode"]:checked').value;
 let activeDraw = 0;
-const fieldLoads = new WeakMap();
+const fieldLoads = new Map();
 const layerStatus = byId('layer-status');
 
 const map = new WeatherMap(canvas, byId('motion'), byId('scale'), {
@@ -45,8 +51,6 @@ const map = new WeatherMap(canvas, byId('motion'), byId('scale'), {
   select: selectPoint,
   reset: resetMap,
 });
-applyAppearance();
-updateLegend();
 
 async function loadJson(url) {
   const response = await fetch(url, { cache: 'no-cache' });
@@ -57,7 +61,15 @@ async function loadJson(url) {
 const jst = (value) => dateTime.format(new Date(value));
 const ft = (frame) => Math.round((Date.parse(frame.end) - Date.parse(model.run)) / HOUR);
 const coords = ([lon, lat]) => lat.toFixed(3) + '°N  ' + lon.toFixed(3) + '°E';
-const runOptions = (key) => [forecasts.models[key], ...(forecasts.history?.[key] ?? [])];
+const runOptions = (key) => mode === 'upper'
+  ? forecasts.upper?.[key] ?? []
+  : [forecasts.models[key], ...(forecasts.history?.[key] ?? [])];
+const pressureOverlay = () => mode === 'surface' && showPressure;
+const layerReference = () => level ? model?.levels[level] : model?.layers;
+const runSignature = (run) => [run.run, run.layers?.sha256].join('/');
+
+applyAppearance();
+updateLegend();
 
 function setStatus(message, warning = false) {
   if (status.textContent !== message) status.textContent = message;
@@ -66,15 +78,32 @@ function setStatus(message, warning = false) {
 
 function reconcileModel(preferred) {
   const available = runOptions(modelKey);
-  const remembered = selectedRuns[modelKey];
+  const remembered = selectedRuns[mode][modelKey];
   model = available.find((run) => run.run === remembered) ?? available[0];
-  if (remembered && model.run !== remembered) selectedRuns[modelKey] = '';
+  if (remembered && model?.run !== remembered) delete selectedRuns[mode][modelKey];
   for (const key of Object.keys(MODEL)) byId(key).setAttribute('aria-pressed', key === modelKey);
-  byId('model-info').textContent = MODEL[modelKey].grid;
+  byId('model-info').textContent = mode === 'upper' && modelKey === 'msm'
+    ? 'メソモデル · 0.1° × 0.125°格子' : MODEL[modelKey].grid;
+  updateElementControls();
   runControl.replaceChildren(...available.map((run, position) => new Option(
     jst(run.run) + ' JST' + (position === 0 ? ' ・ 最新' : ''), run.run,
   )));
   runControl.disabled = available.length < 2;
+  if (!model) {
+    ++activeDraw;
+    showHover(null);
+    timeControl.replaceChildren();
+    for (const control of [timeControl, timeline, play, byId('previous'), byId('next')]) control.disabled = true;
+    for (const id of ['ft', 'first-ft', 'last-ft', 'period']) byId(id).textContent = '—';
+    byId('caption-model').textContent = MODEL[modelKey].label + ' · Upper';
+    byId('window').textContent = '上層データなし';
+    pointPanel.hidden = true;
+    map.setFrame(undefined, '', element, {}, false, windMode, level);
+    updateLegend();
+    setStatus('上層データの配信待ち', true);
+    updateLayerStatus('このモデルの上層データはまだありません。', true);
+    return;
+  }
   runControl.value = model.run;
   showStatus();
   chooseTimes(preferred);
@@ -82,12 +111,46 @@ function reconcileModel(preferred) {
 
 function showStatus() {
   if (!model) return;
-  if (model.run !== forecasts.models[modelKey].run) {
+  if (model.run !== runOptions(modelKey)[0].run) {
     setStatus('過去の初期値を表示中');
   } else {
     const stale = Date.now() - Date.parse(model.run) > MODEL[modelKey].age * HOUR;
     setStatus(stale ? '新しい初期値の配信待ち' : '最新の配信版', stale);
   }
+}
+
+function updateElementControls() {
+  const upper = mode === 'upper';
+  byId('surface').setAttribute('aria-pressed', !upper);
+  byId('upper').setAttribute('aria-pressed', upper);
+  byId('upper-level-control').hidden = !upper;
+  byId('elements').hidden = upper;
+  byId('upper-elements').hidden = !upper;
+  byId('upper-elements').disabled = upper && !model;
+
+  const levels = Object.keys(model?.levels ?? {}).map(Number).sort((a, b) => b - a);
+  level = upper ? (levels.includes(preferredLevel) ? preferredLevel : DEFAULT_LEVEL) : undefined;
+  levelControl.replaceChildren(...levels.map((value) => new Option(value + ' hPa', value)));
+  levelControl.value = String(level ?? '');
+  levelControl.disabled = !levels.length;
+
+  const humidity = level >= 300;
+  byId('upper-humidity-option').hidden = !humidity;
+  byId('upper-humidity-option').firstElementChild.disabled = !humidity;
+  const hasSurfaceAdditions = !upper && model?.layers?.revision >= 3;
+  for (const label of byId('elements').querySelectorAll('[data-surface-addition]')) {
+    const input = label.firstElementChild;
+    const available = hasSurfaceAdditions && (input.value !== 'shortwave' || modelKey === 'msm');
+    label.hidden = input.disabled = !available;
+  }
+  element = selectedElements[mode];
+  const controls = byId(upper ? 'upper-elements' : 'elements');
+  if (controls.querySelector('input[value="' + element + '"]').disabled) {
+    element = upper ? 'height' : 'rain';
+  }
+  controls.querySelector('input[value="' + element + '"]').checked = true;
+  byId('wind-options').hidden = element !== 'wind';
+  byId('pressure-control').hidden = upper || element === 'pressure';
 }
 
 function chooseTimes(preferred) {
@@ -106,8 +169,8 @@ function chooseTimes(preferred) {
   play.disabled = frames.length < 2;
   byId('first-ft').textContent = 'FT' + ft(frames[0]);
   byId('last-ft').textContent = 'FT' + ft(frames[frames.length - 1]);
-  updateLegend();
   changeTime(timeIndex);
+  updateLegend();
   loadSelectedFields();
 }
 
@@ -129,10 +192,10 @@ function changeTime(position) {
   const start = new Date(Date.parse(frame.end) - model.interval * HOUR);
   const startLabel = dayOnly.format(start) === dayOnly.format(new Date(frame.end)) ? timeOnly.format(start) : jst(start);
   const spec = ELEMENTS[element];
-  byId('window').textContent = spec.accumulated
+  byId('window').textContent = level ? fieldLabel() : spec.accumulated
     ? startLabel + '〜' + timeOnly.format(new Date(frame.end)) + ' の' + fieldLabel()
-    : spec.detail + ' · ' + spec.name;
-  canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の' + spec.name + '地図 ' + label);
+    : [spec.detail, spec.name].filter(Boolean).join(' · ');
+  canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の' + fieldLabel() + '地図 ' + label);
   showHover(null);
   paintSelectedFrame();
   if (selectedPoint && pointValues[index] && pointTable.tHead.rows[0]?.cells[index + 1]) updatePointTime();
@@ -142,15 +205,17 @@ function fieldLabel() {
   if (element === 'rain') return model ? model.interval + '時間降水量' : '降水量';
   if (element === 'snow') return model ? model.interval + '時間降雪量（推定）' : ELEMENTS.snow.name;
   if (element === 'pressure') return ELEMENTS.pressure.detail;
-  return ELEMENTS[element].name;
+  return (level ? level + ' hPa · ' : '') + ELEMENTS[element].name;
 }
 
 function updateLegend() {
-  const { colors, limits, unit } = ELEMENTS[element];
+  const { colors, limits, unit } = elementScale(element, level);
   byId('legend').classList.toggle('dense-legend', element === 'wind');
   byId('unit').textContent = element === 'pressure' ? '等圧線（hPa）' : fieldLabel() + '（' + unit + '）';
   const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
-  byId('legend-detail').textContent = element === 'pressure' ? isobarLegend : showPressure ? '等圧線 ' + isobarLegend : '灰色　欠測';
+  const directions = { omega: '− 上昇 ／ ＋ 下降', u: '− 西向き ／ ＋ 東向き', v: '− 南向き ／ ＋ 北向き' };
+  byId('legend-detail').textContent = directions[element] ?? (
+    element === 'pressure' ? isobarLegend : pressureOverlay() ? '等圧線 ' + isobarLegend : '灰色　欠測');
   const bar = byId('legend-bar');
   const ticks = byId('legend-ticks');
   bar.hidden = ticks.hidden = !colors;
@@ -162,7 +227,8 @@ function updateLegend() {
   }));
   ticks.replaceChildren(...limits.map((limit, i) => {
     const tick = document.createElement('span');
-    tick.textContent = limit + (i === limits.length - 1 ? '+' : '');
+    const bounded = unit === '%' && limit === 100;
+    tick.textContent = limit + (i === limits.length - 1 && !bounded ? '+' : '');
     return tick;
   }));
 }
@@ -178,14 +244,14 @@ function applyAppearance() {
 
 function selectedFieldNames() {
   const names = element === 'wind' ? ['u', 'v'] : element === 'rain' ? [] : [element];
-  if (showPressure && element !== 'pressure') names.push('pressure');
+  if (pressureOverlay() && element !== 'pressure') names.push('pressure');
   return names;
 }
 
 function valuesFor(position) {
   const fields = {};
   if (element === 'rain') fields.rain = rainGrid(model.frames[position], model.grid);
-  const loaded = fieldLoads.get(model);
+  const loaded = fieldLoads.get(layerReference());
   if (!loaded) return fields;
   const gridSize = model.grid[4] * model.grid[5];
   for (const name of selectedFieldNames()) {
@@ -197,8 +263,8 @@ function valuesFor(position) {
 function paintSelectedFrame() {
   if (!model) return;
   const frame = model.frames[index];
-  const id = modelKey + '/' + model.run + '/' + frame.end + '/' + (model.layers?.sha256 ?? '');
-  map.setFrame(model.grid, id, element, valuesFor(index), showPressure, windMode);
+  const id = [mode, modelKey, model.run, frame.end, level, layerReference()?.sha256].join('/');
+  map.setFrame(model.grid, id, element, valuesFor(index), pressureOverlay(), windMode, level);
 }
 
 function updateLayerStatus(message, failed = false) {
@@ -214,9 +280,14 @@ async function loadSelectedFields() {
   if (!model) return;
   const expected = model;
   const key = modelKey;
+  const expectedLevel = level;
+  const ref = layerReference();
   const token = ++activeDraw;
-  if (!fieldLoads.has(expected)) fieldLoads.set(expected, new Map());
-  const loaded = fieldLoads.get(expected);
+  if (!fieldLoads.has(ref)) {
+    if (fieldLoads.size >= 3) fieldLoads.delete(fieldLoads.keys().next().value);
+    fieldLoads.set(ref, new Map());
+  }
+  const loaded = fieldLoads.get(ref);
   const needed = selectedFieldNames().filter((name) => !loaded.has(name));
   paintSelectedFrame();
   if (needed.length) updateLayerStatus('気象データを読み込み中');
@@ -226,7 +297,7 @@ async function loadSelectedFields() {
   }
   try {
     if (needed.length) {
-      const file = await layerFile(expected, key);
+      const file = await layerFile(expected, key, expectedLevel);
       const fields = await Promise.all(needed.map((name) => file.load(name)));
       needed.forEach((name, i) => loaded.set(name, fields[i]));
     }
@@ -320,7 +391,7 @@ function renderPoint() {
     const cellElement = document.createElement('td');
     const { label, value } = pointValues[position];
     cellElement.textContent = label;
-    const color = Number.isFinite(value) ? colorFor(element, value) : null;
+    const color = Number.isFinite(value) ? colorFor(element, value, level) : null;
     if (color) {
       const swatch = document.createElement('span');
       swatch.className = 'rain-value';
@@ -406,10 +477,25 @@ for (const key of Object.keys(MODEL)) {
     reconcileModel(requestedEnd);
   });
 }
+for (const choice of ['surface', 'upper']) {
+  byId(choice).addEventListener('click', () => {
+    if (!forecasts || choice === mode) return;
+    stopPlayback();
+    mode = choice;
+    reconcileModel(requestedEnd);
+  });
+}
 runControl.addEventListener('change', () => {
   stopPlayback();
-  selectedRuns[modelKey] = runControl.value === forecasts.models[modelKey].run ? '' : runControl.value;
+  selectedRuns[mode][modelKey] = runControl.value === runOptions(modelKey)[0].run ? '' : runControl.value;
   reconcileModel(requestedEnd);
+});
+levelControl.addEventListener('change', () => {
+  preferredLevel = Number(levelControl.value);
+  updateElementControls();
+  updateLegend();
+  changeTime(index);
+  loadSelectedFields();
 });
 timeControl.addEventListener('change', () => seek(timeControl.selectedIndex));
 timeline.addEventListener('input', () => seek(Number(timeline.value)));
@@ -429,15 +515,15 @@ byId('reset').addEventListener('click', resetMap);
 byId('zoom-in').addEventListener('click', () => map.zoom(1.45));
 byId('zoom-out').addEventListener('click', () => map.zoom(1 / 1.45));
 byId('layer-visible').addEventListener('change', applyAppearance);
-byId('elements').addEventListener('change', (event) => {
-  if (!Object.hasOwn(ELEMENTS, event.target.value)) return;
-  element = event.target.value;
-  byId('wind-options').hidden = element !== 'wind';
-  byId('pressure-control').hidden = element === 'pressure';
-  updateLegend();
-  changeTime(index);
-  loadSelectedFields();
-});
+for (const id of ['elements', 'upper-elements']) {
+  byId(id).addEventListener('change', (event) => {
+    selectedElements[mode] = event.target.value;
+    updateElementControls();
+    updateLegend();
+    changeTime(index);
+    loadSelectedFields();
+  });
+}
 byId('wind-options').addEventListener('change', (event) => {
   windMode = event.target.value;
   paintSelectedFrame();
@@ -470,10 +556,10 @@ async function updateForecast() {
   try {
     const latest = await loadJson('data/forecast.json');
     if (playback || document.hidden) return;
-    const changed = Object.keys(MODEL).some((key) =>
-      latest.models[key].run !== forecasts.models[key].run ||
-      latest.models[key].layers?.sha256 !== forecasts.models[key].layers?.sha256 ||
-      (latest.history?.[key] ?? []).map((item) => item.run).join() !== (forecasts.history?.[key] ?? []).map((item) => item.run).join(),
+    const changed = JSON.stringify(latest.upper) !== JSON.stringify(forecasts.upper) || Object.keys(MODEL).some((key) =>
+      runSignature(latest.models[key]) !== runSignature(forecasts.models[key]) ||
+      (latest.history?.[key] ?? []).map(runSignature).join() !==
+        (forecasts.history?.[key] ?? []).map(runSignature).join(),
     );
     if (changed) {
       forecasts = latest;
