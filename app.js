@@ -147,6 +147,7 @@ function fieldLabel() {
 
 function updateLegend() {
   const { colors, limits, unit } = ELEMENTS[element];
+  byId('legend').classList.toggle('dense-legend', element === 'wind');
   byId('unit').textContent = element === 'pressure' ? '等圧線（hPa）' : fieldLabel() + '（' + unit + '）';
   const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
   byId('legend-detail').textContent = element === 'pressure' ? isobarLegend : showPressure ? '等圧線 ' + isobarLegend : '灰色　欠測';

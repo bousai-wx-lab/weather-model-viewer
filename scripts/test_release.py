@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from unittest.mock import patch
 
-from forecast import LAYERS, grid_window, instant, refresh, stamp, validate_bundle, validate_model, validate_payload
+from forecast import BUNDLE_REVISION, LAYERS, grid_window, instant, refresh, stamp, validate_bundle, validate_model, validate_payload
 from privacy_gate import scan_text
 
 
@@ -43,7 +43,7 @@ class ForecastTests(unittest.TestCase):
             }])
 
         past = {key: [prior(key, offset), prior(key, 2 * offset)] for key, offset in [('msm', 3), ('gsm', 6)]}
-        ref = {'sha256': '0' * 64, 'bytes': 300}
+        ref = {'revision': BUNDLE_REVISION, 'sha256': '0' * 64, 'bytes': 300}
         for key, current_model in self.models.items():
             for model in [current_model, *past[key]]:
                 model['layers'] = ref
@@ -63,15 +63,22 @@ class ForecastTests(unittest.TestCase):
         bundle = {'schema': 1, 'model': 'gsm', 'run': model['run'],
                   'ends': [model['frames'][0]['end']], 'fields': dict.fromkeys(LAYERS, valid)}
 
-        def verify():
+        def verify(revision):
             raw = json.dumps(bundle).encode()
             model['layers'] = {'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}
+            if revision != 1:
+                model['layers']['revision'] = revision
             validate_bundle(raw, 'gsm', model)
 
-        verify()
+        verify(BUNDLE_REVISION)
+        del bundle['fields']['humidity']
+        with self.assertRaises(ValueError):
+            verify(BUNDLE_REVISION)
+        verify(1)
+        bundle['fields']['humidity'] = valid
         bundle['fields']['u'] = base64.b64encode(zlib.compress(bytes(size + 2))).decode()
         with self.assertRaises(ValueError):
-            verify()
+            verify(BUNDLE_REVISION)
 
     def test_private_paths_and_email_detected(self):
         self.assertTrue(scan_text('sample', '/' + 'Users' + '/example/sample', set(), set()))

@@ -27,8 +27,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 19244,
-      "sha256": "03a0eafc8463f24d1c69808ff6b8895f99dab5769504972a6eb9a075fb536b7b",
+      "bytes": 19315,
+      "sha256": "c6e7be2a9adafbd020505a7e284f92228ddf49571951fac312991e5a99a73a14",
       "mime_type": "text/javascript"
     },
     {
@@ -51,14 +51,14 @@
     },
     {
       "path": "index.html",
-      "bytes": 12981,
-      "sha256": "2c37a8fc3fc8a1cd2e2ecf45904fe680e2e8a813d7800a9a6ced79e513368938",
+      "bytes": 13216,
+      "sha256": "b3faf24c1a6fff245e57dc13d2c7c65480767fb0e1bb003fc29bfd45948eabca",
       "mime_type": "text/html"
     },
     {
       "path": "layers.js",
-      "bytes": 5952,
-      "sha256": "25ce87d865b26e26cfb6df78ac3daad0fe8617a2dad0c04a2d42d6121ed65857",
+      "bytes": 6505,
+      "sha256": "50f41d1975dc6911c399af6621d7b98ac6c9ba89c08b6f27966e0e37f124c32a",
       "mime_type": "text/javascript"
     },
     {
@@ -81,14 +81,14 @@
     },
     {
       "path": "scripts/forecast.py",
-      "bytes": 17063,
-      "sha256": "52553bf842cd6f6e69a38451f29cb8924d5ee8e14955801e73870edc10d705c4",
+      "bytes": 17502,
+      "sha256": "888a62a6c1d536b4d43147fdd2d5b58f5f8d8b03d7a2f752ba6aa90e69e58d05",
       "mime_type": "text/x-python"
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 4418,
-      "sha256": "da7d7be0a753f9df9f044875fc6c7cb7a9c81cec5ca162be3ba2fd28c8791f41",
+      "bytes": 4568,
+      "sha256": "1055fb1e1c7d75a72b6ff79c0ffc1e5556bf078b48cb63c650cf5d8b83bd4519",
       "mime_type": "text/x-python"
     },
     {
@@ -105,14 +105,14 @@
     },
     {
       "path": "scripts/test_release.py",
-      "bytes": 3785,
-      "sha256": "1e06060bd7bb2ef44c23596e9425c299a583269a5a360a8a6890ee1f94517c74",
+      "bytes": 4138,
+      "sha256": "5933d8650d0d128266e220e9ed968775236e6ae200fbd22e77f7e773fc2f67b5",
       "mime_type": "text/x-python"
     },
     {
       "path": "style.css",
-      "bytes": 14409,
-      "sha256": "bde2013dbbedf095d103d756b74cd60b95e9488c18823076bc8345e833066ac1",
+      "bytes": 15382,
+      "sha256": "ae6362e48c548233b05640636b4670dc0a8f3fafbfd30e50be99811cf39c1152",
       "mime_type": "text/css"
     }
   ]

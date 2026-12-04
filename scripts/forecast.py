@@ -26,9 +26,11 @@ MODELS = {
 JSON_LIMIT = 12_000_000
 HISTORY_LIMIT = 2
 BUNDLE_LIMIT = 12_000_000
+BUNDLE_REVISION = 2
 MISSING = -32768
 FIELDS = {
     'temperature': ('temperature_2m', -100, 75),
+    'humidity': ('relative_humidity_2m', 0, 100),
     'pressure': ('pressure_msl', 750, 1150),
     'u': ('wind_u_component_10m', -160, 160),
     'v': ('wind_v_component_10m', -160, 160),
@@ -135,7 +137,8 @@ def validate_payload(data):
 
 
 def bundle_name(record):
-    if (not isinstance(record, dict) or set(record) != {'sha256', 'bytes'}
+    if (not isinstance(record, dict) or set(record) - {'revision'} != {'sha256', 'bytes'}
+            or ('revision' in record and (type(record['revision']) is not int or record['revision'] != BUNDLE_REVISION))
             or type(record['bytes']) is not int or not 0 < record['bytes'] <= BUNDLE_LIMIT
             or not isinstance(record['sha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', record['sha256'])):
         raise ValueError('Invalid forecast layer reference')
@@ -154,10 +157,11 @@ def validate_bundle(raw, key, model):
     if len(raw) != record['bytes'] or sha256(raw).hexdigest() != record['sha256']:
         raise ValueError('Forecast layer fingerprint mismatch')
     bundle = json.loads(raw)
+    fields = set(LAYERS) if record.get('revision') == BUNDLE_REVISION else set(LAYERS) - {'humidity'}
     if (set(bundle) != {'schema', 'model', 'run', 'ends', 'fields'}
             or bundle['schema'] != 1 or bundle['model'] != key or bundle['run'] != model['run']
             or bundle['ends'] != [frame['end'] for frame in model['frames']]
-            or set(bundle['fields']) != set(LAYERS)):
+            or set(bundle['fields']) != fields):
         raise ValueError('Forecast layers do not match the forecast release')
     size = model['grid'][4] * model['grid'][5] * len(model['frames']) * 2
     for field in bundle['fields'].values():
@@ -283,26 +287,27 @@ def download_model(key, domain, run, ends, workspace):
         'schema': 1, 'model': key, 'run': model['run'], 'ends': [frame['end'] for frame in frames],
         'fields': fields,
     }, separators=(',', ':')) + '\n').encode()
-    model['layers'] = {'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}
+    model['layers'] = {'revision': BUNDLE_REVISION, 'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}
     validate_model(key, model)
     (workspace / bundle_name(model['layers'])).write_bytes(raw)
     return model
 
 
 def refresh_model(key, old, workspace, now):
+    can_reuse = old is not None and old.get('layers', {}).get('revision') == BUNDLE_REVISION
     try:
         domain, run, ends = source_frames(key)
         if not timedelta(0) <= now - run <= timedelta(hours=48):
             raise ValueError('Forecast is outside the accepted freshness window')
         if old is not None and run <= instant(old['run']):
-            if 'layers' in old:
+            if can_reuse:
                 return old
             if run < instant(old['run']):
                 domain, run, ends = source_frames(key, instant(old['run']))
         return download_model(key, domain, run, ends, workspace)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         print(f'{key.upper()} update was not ready ({type(error).__name__})')
-        if old is None or 'layers' not in old:
+        if not can_reuse:
             raise ValueError('No verified multivariable forecast to publish') from None
         return old
 
@@ -311,7 +316,7 @@ def refresh_history(key, latest, cached, workspace):
     latest_run = instant(latest['run'])
     cycle = timedelta(hours=3 if key == 'msm' else 6)
     history = {instant(model['run']): model for model in cached
-               if 'layers' in model and instant(model['run']) < latest_run}
+               if model.get('layers', {}).get('revision') == BUNDLE_REVISION and instant(model['run']) < latest_run}
     for offset in range(1, HISTORY_LIMIT + 1):
         expected = latest_run - offset * cycle
         if expected in history:

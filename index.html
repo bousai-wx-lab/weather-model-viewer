@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cyberjapandata.gsi.go.jp; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <meta name="description" content="気象庁のMSMとGSMの気温・降水・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
+  <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css">
@@ -19,11 +19,12 @@
     </div>
     <div class="masthead-forecast" role="group" aria-label="予報時刻の操作">
       <div class="forecast-time">
-        <label class="field" for="time">予報対象時刻 <small id="ft">FT —</small></label>
+        <label class="sr-only" for="time">予報対象時刻</label>
         <div class="time-row">
           <button id="previous" type="button" aria-label="前の予報時刻" disabled>‹</button>
-          <select id="time" disabled><option>読み込み中</option></select>
           <button id="next" type="button" aria-label="次の予報時刻" disabled>›</button>
+          <div class="time-picker"><select id="time" disabled><option>読み込み中</option></select></div>
+          <span id="ft">FT —</span>
         </div>
       </div>
       <div class="forecast-slider">
@@ -67,6 +68,7 @@
             <label><input type="radio" name="element" value="rain" checked><span>降水量</span></label>
             <label><input type="radio" name="element" value="temperature"><span>地上気温</span></label>
             <label><input type="radio" name="element" value="snow"><span>降雪量（推定）</span></label>
+            <label><input type="radio" name="element" value="humidity"><span>湿度</span></label>
             <label><input type="radio" name="element" value="wind"><span>風</span></label>
             <label><input type="radio" name="element" value="pressure"><span>等圧線</span></label>
           </div>
@@ -156,7 +158,7 @@
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。予報時刻はヘッダーのスライダーや左右キーで切り替えられます。地図をクリックまたはタップすると、選んだ気象要素を、最も近い格子の時系列で表示します。</p>
     <p>初期値はモデル計算の開始時刻です。FTは初期値からの経過時間で、表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
-    <p>等圧線は表示用に海面更正気圧を平滑化して2 hPa間隔で描きます。高気圧の中心は青のH、低気圧の中心は赤橙のLで、中心気圧（hPa）を添えます。地点の気圧は最寄りのモデル格子の値です。気温は地上2 m、風は地上10 mです。風の粒子は、選んだ時刻の風の流れを表します。</p>
+    <p>等圧線は表示用に海面更正気圧を平滑化して2 hPa間隔で描きます。高気圧の中心は青のH、低気圧の中心は赤橙のLで、中心気圧（hPa）を添えます。地点の気圧は最寄りのモデル格子の値です。気温と相対湿度は地上2 m、風は地上10 mです。風速は1 m/s刻みで色分けし、30 m/s以上は同じ色です。風の粒子は、選んだ時刻の風の流れを表します。</p>
     <p>降雪量（推定）は、対象時刻の地上気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算した値です。MSMは前1時間、GSMは前6時間の降水量を使います。雨と雪が混じる場合や積雪の変化は表せません。</p>
     <p>数値予報モデルの計算結果です。警報や防災情報は <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a> を確認してください。</p>
     <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。拡大時の地図 <a href="https://maps.gsi.go.jp/development/vt.html">国土地理院の最適化ベクトルタイル</a>（海岸線・水域・境界を表示）。詳細地図・地形・航空写真は <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院「地理院タイル」</a>（標準地図・色別標高図・陰影起伏図・写真）を使用しています。色別標高図の海域部は海上保安庁海洋情報部の資料を使用して作成しています。標準地図の小縮尺にはGEBCO、海上保安庁、VMAP0に由来する資料を含みます。写真にはLandsat 8画像（GSI、TSIC、GEO Grid/AIST、米国地質調査所）、GEBCOの海底地形、およびNASA LP DAAC・USGS EROSの世界衛星モザイク画像を含みます。GRUS画像（© Axelspace）。広域地図の海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。広域地図の県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>

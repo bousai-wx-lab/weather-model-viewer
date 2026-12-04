@@ -15,10 +15,23 @@ export const ELEMENTS = {
     colors: ['#6372a7', '#5587c2', '#529ec8', '#6ac3de', '#a2e1f3', '#eaf4ff', '#eac5fa'],
     limits: [0.1, 1, 2, 3, 5, 10, 20],
   },
+  humidity: {
+    name: '湿度', unit: '%', detail: '地上2 mの相対湿度',
+    colors: ['#a75239', '#d28044', '#dfb268', '#9aba91', '#59bfae', '#4594cc', '#7976d9'],
+    limits: [0, 20, 40, 60, 80, 90, 95],
+  },
   wind: {
     name: '風', unit: 'm/s', detail: '地上10 m',
-    colors: ['#283649', '#305b62', '#3c817e', '#6ca883', '#c1bf74', '#d48e68', '#c66f7e'],
-    limits: [0, 2, 5, 10, 15, 20, 30],
+    colors: [
+      '#283649', '#2b4255', '#2e4e62', '#2e5b6f', '#30687c',
+      '#327588', '#358294', '#388fa0', '#3e9ca4', '#46a7a1',
+      '#50af98', '#5bb68f', '#69bc85', '#78c27c', '#88c774',
+      '#9acc6e', '#aece69', '#c2ce64', '#d5cb60', '#e3c45c',
+      '#efb959', '#f4ab55', '#f69c52', '#f78d51', '#f77e52',
+      '#f46f54', '#ef5f5a', '#e75165', '#df4773', '#d33e84',
+      '#c83897',
+    ],
+    limits: Array.from({ length: 31 }, (_, speed) => speed),
   },
   pressure: { name: '等圧線', unit: 'hPa', detail: '海面更正気圧' },
 };

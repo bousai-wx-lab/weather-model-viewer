@@ -8,7 +8,7 @@ import re
 import sys
 import tarfile
 
-from forecast import BUNDLE_LIMIT, JSON_LIMIT, bundle_references, validate_bundle, validate_payload
+from forecast import BUNDLE_LIMIT, BUNDLE_REVISION, JSON_LIMIT, bundle_references, validate_bundle, validate_payload
 from privacy_gate import ROOT, scan_text, validate_binary_asset
 
 STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js', 'layers.js', 'overlays.js', 'boundaries.json', 'bousai-wx-lab-icon.png', '.nojekyll')
@@ -42,6 +42,8 @@ def package(forecast, output, commit):
         raise ValueError('The viewer requires multivariable forecast layers')
     files['data/forecast.json'] = data
     for key, model, name in bundle_references(payload):
+        if model['layers'].get('revision') != BUNDLE_REVISION:
+            raise ValueError('The viewer requires forecast humidity')
         path = forecast.parent / name
         if path.is_symlink() or path.stat().st_size > BUNDLE_LIMIT:
             raise ValueError('Unexpected forecast layer file')
