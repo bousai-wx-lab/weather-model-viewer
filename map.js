@@ -1,5 +1,6 @@
+import { BasemapTiles } from './basemap.js';
 import { colorFor, fieldAt } from './layers.js';
-import { isobars, paintIsobars, paintStreamlines, WindAnimation, windSampler } from './overlays.js';
+import { nearPressureCenter, paintIsobars, paintStreamlines, pressureFeatures, WindAnimation, windSampler } from './overlays.js';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const REGIONS = {
@@ -75,6 +76,7 @@ export class WeatherMap {
     this.pointers = new Map();
     this.images = new Map();
     this.contours = new Map();
+    this.basemap = new BasemapTiles(() => this.draw());
     this.windAnimation = new WindAnimation(motionCanvas, this);
     this.frameRequest = 0;
     this.opacity = 0.9;
@@ -281,12 +283,15 @@ export class WeatherMap {
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.fillStyle = '#131b25';
     context.fillRect(0, 0, width, height);
-    if (this.land) this.paintBorders(true);
+    const tiles = this.basemap.tilesFor(this);
+    if (this.land) this.paintBorders(true, []);
+    this.paintDetail(tiles, true);
     this.paintGraticule();
     const visible = this.layerVisible && this.opacity > 0 && this.frame;
     if (visible && this.element !== 'pressure') this.paintField();
-    if (this.land) this.paintBorders(false);
-    if (visible && (this.showPressure || this.element === 'pressure') && this.fields.pressure) this.paintPressure();
+    if (this.land) this.paintBorders(false, tiles);
+    this.paintDetail(tiles, false);
+    const pressureVisible = visible && (this.showPressure || this.element === 'pressure') && this.fields.pressure;
     if (visible && this.element === 'wind' && this.windMode === 'stream') {
       context.save();
       context.globalAlpha = this.opacity;
@@ -294,17 +299,64 @@ export class WeatherMap {
       context.restore();
     }
     const animate = visible && this.element === 'wind' && this.windMode === 'animate' && this.sampleWind;
-    if (animate || this.windAnimation.sample) this.windAnimation.reset(animate || null, this.opacity);
-    if (this.land) this.paintPlaces();
+    if (animate || this.windAnimation.sample) this.windAnimation.setView(animate || null, this.opacity, this.frame);
+    const centers = pressureVisible ? this.paintPressure() : [];
+    if (this.land) this.paintPlaces(centers);
     if (this.pin) this.paintPin();
     this.paintScale();
   }
 
-  paintBorders(land) {
+  tileRect(context, { west, north, east, south }) {
+    const [left, top] = this.pixel([west, north]);
+    const [right, bottom] = this.pixel([east, south]);
+    context.rect(left, top, right - left, bottom - top);
+  }
+
+  paintDetail(tiles, land) {
+    const c = this.context;
+    const [originX, originY] = this.pixel([0, 0]);
+    const { scale } = this.view;
+    for (const tile of tiles) {
+      c.save();
+      c.beginPath();
+      this.tileRect(c, tile);
+      c.clip();
+      if (land) {
+        c.fillStyle = '#262f38';
+        c.fillRect(0, 0, this.width, this.height);
+      }
+      c.translate(originX, originY);
+      c.scale(scale * LON_SCALE, -scale);
+      if (land) {
+        c.fillStyle = '#131b25';
+        c.fill(tile.water);
+      } else {
+        const coast = tile.hasCoast ? tile.coast : tile.waterEdges;
+        c.lineWidth = 2 / scale;
+        c.strokeStyle = '#182530da';
+        c.stroke(coast);
+        c.lineWidth = 1.05 / scale;
+        c.strokeStyle = '#c4d3df';
+        c.stroke(coast);
+        c.lineWidth = .77 / scale;
+        c.strokeStyle = '#677e90';
+        c.stroke(tile.boundaries);
+      }
+      c.restore();
+    }
+  }
+
+  paintBorders(land, tiles) {
     const c = this.context;
     const [originX, originY] = this.pixel([0, 0]);
     const { scale } = this.view;
     c.save();
+    if (tiles.length) {
+      c.beginPath();
+      c.rect(0, 0, this.width, this.height);
+      for (const tile of tiles) this.tileRect(c, tile);
+      c.clip('evenodd');
+    }
     c.translate(originX, originY);
     c.scale(scale * LON_SCALE, -scale);
     if (land) {
@@ -365,16 +417,17 @@ export class WeatherMap {
     const key = this.frame;
     if (!this.contours.has(key)) {
       if (this.contours.size >= 6) this.contours.delete(this.contours.keys().next().value);
-      this.contours.set(key, isobars(this.grid, this.fields.pressure));
+      this.contours.set(key, pressureFeatures(this.grid, this.fields.pressure));
     }
     const c = this.context;
     c.save();
     c.globalAlpha = this.opacity;
-    paintIsobars(c, this.contours.get(key), this, this.element === 'pressure');
+    const centers = paintIsobars(c, this.contours.get(key), this);
     c.restore();
+    return centers;
   }
 
-  paintPlaces() {
+  paintPlaces(centers) {
     const c = this.context;
     const occupied = [];
     c.font = (this.width < 600 ? '10' : '11') + 'px system-ui';
@@ -387,6 +440,7 @@ export class WeatherMap {
       const labelWidth = c.measureText(label).width;
       if (x < 5 || x + labelWidth + 8 > this.width || y < 10 || y > this.height - 5) continue;
       if (occupied.some(([px, py, w]) => Math.abs(py - y) < 13 && px - 4 < x + labelWidth && x - 4 < px + w)) continue;
+      if (centers.some((center) => nearPressureCenter(center, x + labelWidth / 2, y - 2))) continue;
       occupied.push([x, y, labelWidth]);
       c.beginPath();
       c.arc(x, y, 1.8, 0, 2 * Math.PI);

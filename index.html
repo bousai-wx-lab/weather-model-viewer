@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cyberjapandata.gsi.go.jp; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
@@ -111,7 +111,7 @@
             <div class="legend-bar" id="legend-bar" aria-hidden="true"></div>
             <div class="legend-ticks" id="legend-ticks" aria-hidden="true"></div>
           </aside>
-          <div class="map-foot"><div id="scale" class="map-scale"></div><button id="map-help" type="button" aria-haspopup="dialog">出典 ⓘ</button></div>
+          <div class="map-foot"><div id="scale" class="map-scale"></div><button id="map-help" type="button" aria-haspopup="dialog">地理院ほか ⓘ</button></div>
         </div>
       </div>
       <section class="point-panel" id="point" aria-labelledby="point-title" hidden>
@@ -131,10 +131,10 @@
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。地図をクリックまたはタップすると、選んだ気象要素を、最も近い格子の時系列で表示します。</p>
     <p>初期値はモデル計算の開始時刻です。FTは初期値からの経過時間で、表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
-    <p>等圧線は表示用に海面更正気圧を平滑化して4 hPa間隔で描きます。地点の気圧は最寄りのモデル格子の値です。気温は地上2 m、風は地上10 mです。風の粒子は、選んだ時刻の風の流れを表します。</p>
+    <p>等圧線は表示用に海面更正気圧を平滑化して2 hPa間隔で描きます。高気圧の中心は青のH、低気圧の中心は赤橙のLで、中心気圧（hPa）を添えます。地点の気圧は最寄りのモデル格子の値です。気温は地上2 m、風は地上10 mです。風の粒子は、選んだ時刻の風の流れを表します。</p>
     <p>降雪量（推定）は、対象時刻の地上気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算した値です。MSMは前1時間、GSMは前6時間の降水量を使います。雨と雪が混じる場合や積雪の変化は表せません。</p>
     <p>数値予報モデルの計算結果です。警報や防災情報は <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a> を確認してください。</p>
-    <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>
+    <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。拡大時の地図 <a href="https://maps.gsi.go.jp/development/vt.html">国土地理院の最適化ベクトルタイル</a>（海岸線・水域・境界を表示）。広域地図の海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。広域地図の県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>
   </dialog>
 </body>
 </html>

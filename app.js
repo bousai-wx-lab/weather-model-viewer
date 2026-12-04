@@ -1,4 +1,5 @@
 import { WeatherMap } from './map.js';
+import { ISOBAR_INTERVAL } from './overlays.js';
 import { ELEMENTS, cellIndex, colorFor, layerFile, rainGrid, reading } from './layers.js';
 
 const byId = (id) => document.getElementById(id);
@@ -148,7 +149,8 @@ function fieldLabel() {
 function updateLegend() {
   const { colors, limits, unit } = ELEMENTS[element];
   byId('unit').textContent = element === 'pressure' ? '等圧線（hPa）' : fieldLabel() + '（' + unit + '）';
-  byId('legend-detail').textContent = element === 'pressure' ? '4 hPa間隔' : showPressure ? '等圧線 4 hPa間隔' : '灰色　欠測';
+  const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
+  byId('legend-detail').textContent = element === 'pressure' ? isobarLegend : showPressure ? '等圧線 ' + isobarLegend : '灰色　欠測';
   const bar = byId('legend-bar');
   const ticks = byId('legend-ticks');
   bar.hidden = ticks.hidden = !colors;

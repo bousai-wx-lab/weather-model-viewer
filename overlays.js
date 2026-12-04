@@ -1,6 +1,10 @@
 import { fieldAt, MISSING } from './layers.js';
 
-const PRESSURE_STEP = 40;
+export const ISOBAR_INTERVAL = 2;
+const PRESSURE_STEP = ISOBAR_INTERVAL * 10;
+const CENTER_CONTRAST = 8; // 0.8 hPa above a saddle or below a ridge
+const CENTER_COLORS = { H: '#83cfff', L: '#ff9b79' };
+const WIND_TIME_SCALE = 1 / 3;
 const PRESSURE_SMOOTHING_KM = 55;
 const KM_PER_DEGREE = 111.32;
 const pairsByCase = [
@@ -86,9 +90,15 @@ function traceContours(nodes) {
   return paths;
 }
 
-export function isobars(grid, values) {
-  const [west, south, dx, dy, width, height] = grid;
+export function pressureFeatures(grid, values) {
   const smoothed = smoothPressure(grid, values);
+  const bands = isobars(grid, smoothed);
+  const centers = pressureCenters(grid, smoothed);
+  return { bands, centers, labels: contourLabels(bands, centers) };
+}
+
+function isobars(grid, smoothed) {
+  const [west, south, dx, dy, width, height] = grid;
   const bands = new Map();
   for (let row = 0; row < height - 1; row += 1) {
     for (let col = 0; col < width - 1; col += 1) {
@@ -138,6 +148,97 @@ export function isobars(grid, values) {
   return new Map([...bands].map(([level, nodes]) => [level, traceContours(nodes)]));
 }
 
+function pressureCenters(grid, values) {
+  const [west, south, dx, dy, width, height] = grid;
+  const offsets = [-width - 1, -width, -width + 1, -1, 1, width - 1, width, width + 1];
+  const visited = new Int32Array(values.length);
+  const basin = new Int32Array(values.length);
+  let visit = 0;
+  const centers = [];
+  for (const [type, sign] of [['H', 1], ['L', -1]]) {
+    const candidates = [];
+    for (let row = 1; row < height - 1; row += 1) {
+      for (let col = 1; col < width - 1; col += 1) {
+        const i = row * width + col;
+        const value = values[i] * sign;
+        if (!Number.isFinite(value)) continue;
+        let peak = false;
+        for (const offset of offsets) {
+          const other = values[i + offset] * sign;
+          if (!Number.isFinite(other) || other > value + 1e-7) {
+            peak = false;
+            break;
+          }
+          if (other < value - 1e-7) peak = true;
+        }
+        if (peak) candidates.push(i);
+      }
+    }
+    candidates.sort((a, b) => sign * (values[b] - values[a]));
+    const represented = new Uint8Array(values.length);
+    for (const candidate of candidates) {
+      if (represented[candidate]) continue;
+      const extreme = values[candidate] * sign;
+      const floor = extreme - CENTER_CONTRAST;
+      let size = 1;
+      let boxed = true;
+      visit += 1;
+      basin[0] = candidate;
+      visited[candidate] = visit;
+      for (let cursor = 0; cursor < size && boxed; cursor += 1) {
+        const i = basin[cursor];
+        const col = i % width;
+        if (col === 0 || col === width - 1 || i < width || i >= values.length - width) {
+          boxed = false;
+          break;
+        }
+        for (const offset of offsets) {
+          const neighbor = i + offset;
+          if (visited[neighbor] === visit) continue;
+          const other = values[neighbor] * sign;
+          if (!Number.isFinite(other) || other > extreme + 1e-7) {
+            boxed = false;
+            break;
+          }
+          visited[neighbor] = visit;
+          if (other >= floor) basin[size++] = neighbor;
+        }
+      }
+      if (!boxed) continue;
+      let x = 0;
+      let y = 0;
+      let equal = 0;
+      for (let k = 0; k < size; k += 1) {
+        const i = basin[k];
+        represented[i] = 1;
+        if (Math.abs(values[i] * sign - extreme) <= 1e-7) {
+          x += i % width;
+          y += Math.floor(i / width);
+          equal += 1;
+        }
+      }
+      x /= equal;
+      y /= equal;
+      let nearest = candidate;
+      let distance = Infinity;
+      for (let k = 0; equal > 1 && k < size; k += 1) {
+        const i = basin[k];
+        if (Math.abs(values[i] * sign - extreme) > 1e-7) continue;
+        const separation = (i % width - x) ** 2 + (Math.floor(i / width) - y) ** 2;
+        if (separation < distance) {
+          nearest = i;
+          distance = separation;
+        }
+      }
+      centers.push({
+        type, pressure: Math.round(values[nearest] / 10),
+        point: [west + (nearest % width) * dx, south + Math.floor(nearest / width) * dy],
+      });
+    }
+  }
+  return centers;
+}
+
 function midpoint(a, b) {
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 }
@@ -160,30 +261,80 @@ function drawContour(context, pixels, closed) {
   context.lineTo(...pixels[last]);
 }
 
-function labelContour(pixels, map, spacing, level, labels) {
-  let visibleLength = 0;
-  let nextLabel = 38;
-  for (let i = 1; i < pixels.length; i += 1) {
-    const [x, y] = midpoint(pixels[i - 1], pixels[i]);
-    if (x < 30 || x > map.width - 35 || y < 48 || y > map.height - 37) {
-      visibleLength = 0;
-      nextLabel = 38;
-      continue;
+function contourLabels(bands, centers) {
+  const labels = [];
+  const ordered = [...bands].sort((a, b) => Number(b[0] % 200 === 0) - Number(a[0] % 200 === 0));
+  function crowded([lon, lat]) {
+    const near = ({ point: [x, y] }) => Math.abs(x - lon) < 0.65 && Math.abs(y - lat) < 0.40;
+    return centers.some(near) || labels.some(near);
+  }
+  for (const [level, contours] of ordered) {
+    for (const { points, closed } of contours) {
+      const length = closed ? points.length : points.length - 1;
+      const distances = [];
+      let total = 0;
+      for (let i = 0; i < length; i += 1) {
+        const [x, y] = points[i];
+        const [nextX, nextY] = points[(i + 1) % points.length];
+        const distance = Math.hypot((nextX - x) * .81, nextY - y);
+        distances.push({ i, at: total + distance / 2 });
+        total += distance;
+      }
+      if (total < 0.35) continue;
+      // Use one map-coordinate anchor per connected contour, favoring its middle.
+      let best;
+      let bestDistance = Infinity;
+      for (const { i, at } of distances) {
+        const offset = Math.abs(at - total / 2);
+        if (offset > total * .30 || offset >= bestDistance) continue;
+        const point = midpoint(points[i], points[(i + 1) % points.length]);
+        if (crowded(point)) continue;
+        best = point;
+        bestDistance = offset;
+      }
+      if (best) labels.push({ point: best, level: level / 10 });
     }
-    visibleLength += Math.hypot(pixels[i][0] - pixels[i - 1][0], pixels[i][1] - pixels[i - 1][1]);
-    if (visibleLength < nextLabel) continue;
-    const overlaps = labels.some(([labelX, labelY, value]) =>
-      Math.abs(labelX - x) < (value === level ? spacing * .8 : 58) && Math.abs(labelY - y) < 32);
-    if (!overlaps) {
-      labels.push([x, y, level]);
-      nextLabel = visibleLength + spacing;
-    }
+  }
+  return labels;
+}
+
+export function nearPressureCenter(marker, x, y) {
+  return Math.abs(marker.x - x) < 37 && Math.abs(marker.y - y) < 32;
+}
+
+function visibleCenters(centers, map) {
+  const markers = [];
+  for (const center of centers) {
+    const [x, y] = map.pixel(center.point);
+    if (x < 26 || x > map.width - 27 || y < 27 || y > map.height - 30) continue;
+    if (markers.some((marker) => nearPressureCenter(marker, x, y))) continue;
+    markers.push({ x, y, ...center });
+  }
+  return markers;
+}
+
+function paintPressureCenters(context, markers) {
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  for (const { x, y, type, pressure } of markers) {
+    context.strokeStyle = '#141b25';
+    context.fillStyle = CENTER_COLORS[type];
+    context.lineWidth = 4;
+    context.font = '750 22px system-ui';
+    context.strokeText(type, x, y - 10);
+    context.fillText(type, x, y - 10);
+    context.beginPath();
+    context.arc(x, y + 3, 2.2, 0, 2 * Math.PI);
+    context.stroke();
+    context.fill();
+    context.font = '670 12px system-ui';
+    context.strokeText(pressure, x, y + 15);
+    context.fillText(pressure, x, y + 15);
   }
 }
 
-export function paintIsobars(context, bands, map, standalone) {
-  const spacing = standalone ? 175 : 210;
-  const labels = [];
+export function paintIsobars(context, { bands, centers, labels }, map) {
+  const markers = visibleCenters(centers, map);
   context.save();
   context.lineJoin = 'round';
   context.lineCap = 'round';
@@ -194,7 +345,6 @@ export function paintIsobars(context, bands, map, standalone) {
     for (const { points, closed } of contours) {
       const pixels = points.map((point) => map.pixel(point));
       drawContour(context, pixels, closed);
-      labelContour(pixels, map, spacing, level / 10, labels);
     }
     context.lineWidth = major ? 2.5 : 2;
     context.strokeStyle = '#111922ce';
@@ -209,11 +359,16 @@ export function paintIsobars(context, bands, map, standalone) {
   context.lineWidth = 4;
   context.strokeStyle = '#141b25';
   context.fillStyle = '#fff1d1';
-  for (const [x, y, value] of labels) {
-    context.strokeText(value, x, y);
-    context.fillText(value, x, y);
+  for (const { point, level } of labels) {
+    const [x, y] = map.pixel(point);
+    if (x < 20 || x > map.width - 20 || y < 11 || y > map.height - 10) continue;
+    if (markers.some((marker) => nearPressureCenter(marker, x, y))) continue;
+    context.strokeText(level, x, y);
+    context.fillText(level, x, y);
   }
+  paintPressureCenters(context, markers);
   context.restore();
+  return markers;
 }
 
 export function windSampler(grid, u, v) {
@@ -254,13 +409,18 @@ function visible(map, [x, y]) {
 export function paintStreamlines(context, map, sample) {
   if (!sample) return;
   const spacing = map.width < 560 ? 39 : 47;
+  const [west, north] = map.coordinates([-spacing, -spacing]);
+  const [east, south] = map.coordinates([map.width + spacing, map.height + spacing]);
+  // A nested geographic lattice keeps the same streamlines in place as the view pans.
+  const longitudeStep = 2 ** Math.round(Math.log2((east - west) * spacing / (map.width + 2 * spacing)));
+  const latitudeStep = 2 ** Math.round(Math.log2((north - south) * spacing / (map.height + 2 * spacing)));
   context.save();
   context.strokeStyle = '#e8fbf0c9';
   context.lineWidth = 1;
   context.beginPath();
-  for (let y = spacing / 2; y < map.height; y += spacing) {
-    for (let x = spacing / 2; x < map.width; x += spacing) {
-      let point = [x, y];
+  for (let lat = Math.ceil(south / latitudeStep) * latitudeStep; lat <= north; lat += latitudeStep) {
+    for (let lon = Math.ceil(west / longitudeStep) * longitudeStep; lon <= east; lon += longitudeStep) {
+      let point = map.pixel([lon, lat]);
       let ux = 0;
       let uy = 0;
       let moves = 0;
@@ -273,7 +433,6 @@ export function paintStreamlines(context, map, sample) {
         uy = vector[1] / speed;
         const length = Math.min(4.6, 2.3 + speed / 6);
         const next = [point[0] + ux * length, point[1] + uy * length];
-        if (!visible(map, next)) break;
         if (moves === 0) context.moveTo(...point);
         context.lineTo(...next);
         point = next;
@@ -305,16 +464,25 @@ export class WindAnimation {
     });
   }
 
-  reset(sample, opacity) {
+  setView(sample, opacity, frame) {
+    const { lon, lat, scale } = this.map.view;
+    const view = [lon, lat, scale, this.map.canvas.width, this.map.canvas.height].join('/');
+    const newField = frame !== this.frame || Boolean(sample) !== Boolean(this.sample);
     this.sample = sample;
     this.opacity = opacity;
-    this.stopFrame();
-    this.canvas.width = this.map.canvas.width;
-    this.canvas.height = this.map.canvas.height;
+    this.frame = frame;
+    if (newField || view !== this.view) {
+      this.canvas.width = this.map.canvas.width;
+      this.canvas.height = this.map.canvas.height;
+      this.view = view;
+    }
+    if (newField) {
+      this.particles = [];
+      this.last = 0;
+    }
     this.canvas.hidden = !sample;
-    this.particles = [];
-    this.last = 0;
-    this.schedule();
+    if (sample) this.schedule();
+    else this.stopFrame();
   }
 
   schedule() {
@@ -328,7 +496,7 @@ export class WindAnimation {
 
   seed() {
     return {
-      point: [Math.random() * this.map.width, Math.random() * this.map.height],
+      point: this.map.coordinates([Math.random() * this.map.width, Math.random() * this.map.height]),
       age: Math.random() * 32,
     };
   }
@@ -338,13 +506,13 @@ export class WindAnimation {
     if (document.hidden || !this.sample) return;
     const map = this.map;
     const context = this.context;
-    const elapsed = this.last ? Math.min(2, (time - this.last) / 16.7) : 1;
+    const elapsed = (this.last ? Math.min(2, (time - this.last) / 16.7) : 1) * WIND_TIME_SCALE;
     this.last = time;
     const quantity = Math.min(800, Math.max(75, Math.round(map.width * map.height / 1500)));
     while (this.particles.length < quantity) this.particles.push(this.seed());
     context.setTransform(map.ratio, 0, 0, map.ratio, 0, 0);
     context.globalCompositeOperation = 'destination-in';
-    context.fillStyle = 'rgba(0, 0, 0, 0.87)';
+    context.fillStyle = 'rgba(0, 0, 0, ' + .87 ** elapsed + ')';
     context.fillRect(0, 0, map.width, map.height);
     context.globalCompositeOperation = 'source-over';
     context.globalAlpha = this.opacity;
@@ -353,20 +521,21 @@ export class WindAnimation {
     context.beginPath();
     for (let i = 0; i < this.particles.length; i += 1) {
       const particle = this.particles[i];
-      const vector = screenWind(map, this.sample, particle.point);
+      const pixel = map.pixel(particle.point);
+      const vector = visible(map, pixel) ? screenWind(map, this.sample, pixel) : null;
       if (!vector || particle.age > 43) {
         this.particles[i] = this.seed();
         continue;
       }
       const factor = elapsed * .21;
-      const next = [particle.point[0] + vector[0] * factor, particle.point[1] + vector[1] * factor];
+      const next = [pixel[0] + vector[0] * factor, pixel[1] + vector[1] * factor];
       if (!visible(map, next)) {
         this.particles[i] = this.seed();
         continue;
       }
-      context.moveTo(...particle.point);
+      context.moveTo(...pixel);
       context.lineTo(...next);
-      particle.point = next;
+      particle.point = map.coordinates(next);
       particle.age += elapsed;
     }
     context.stroke();

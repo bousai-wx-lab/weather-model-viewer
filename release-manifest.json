@@ -21,14 +21,20 @@
     },
     {
       "path": "README.md",
-      "bytes": 3608,
-      "sha256": "e56c66658ec639b732d7b43cc8f78ab8d3ebab9fcd960686a0a4bca8eea8b886",
+      "bytes": 3910,
+      "sha256": "13d939b8a01d9f32a08b805d2f5f096529cf07053936e17468e60a1a2bac0359",
       "mime_type": "text/markdown"
     },
     {
       "path": "app.js",
-      "bytes": 18065,
-      "sha256": "b0512e474bc8beb2abc1267f2662883ae8774d13d52d92528643ed426f0cf086",
+      "bytes": 18172,
+      "sha256": "1418da06c6b33f02b6a44ad262ccecdc38f8b2f7634c2a17f2aa94edfde5a0ff",
+      "mime_type": "text/javascript"
+    },
+    {
+      "path": "basemap.js",
+      "bytes": 13785,
+      "sha256": "98042bdba014496db9d41e4a892f559deb91c5952aa9fece3aa332e9c2bb0bc6",
       "mime_type": "text/javascript"
     },
     {
@@ -39,8 +45,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 10150,
-      "sha256": "9146c7facd132e44f680053d25fde78783f53174b57f4ab450418f1ebcf0fd95",
+      "bytes": 10498,
+      "sha256": "e829e5f372dee31930537dbfe18dca0706006c610c3ecc43454db9330289ffff",
       "mime_type": "text/html"
     },
     {
@@ -51,20 +57,20 @@
     },
     {
       "path": "map.js",
-      "bytes": 16056,
-      "sha256": "bc55ff0072e3991dac9faf1237528eabbf58d97e1e55c98b4fba9b0b2d6ae458",
+      "bytes": 17868,
+      "sha256": "f65ed626ed1f3dc813a9910b371d2b2b1626587ad83802dd16173f4b0ecb3870",
       "mime_type": "text/javascript"
     },
     {
       "path": "overlays.js",
-      "bytes": 13201,
-      "sha256": "9c74860bf3e8428286c8ae8ccb235d7c077673a81b6fe02d3b6153b563ab6cf7",
+      "bytes": 19722,
+      "sha256": "b30711216c678c3007db6ca69405c8affb21ed38667d8042178c18dd552bc444",
       "mime_type": "text/javascript"
     },
     {
       "path": "release-allowlist.json",
-      "bytes": 1417,
-      "sha256": "7cfd17beb2beb72aacd6ee6abae1cdf84e42072dfe11a42b0b200b91afdde568",
+      "bytes": 1489,
+      "sha256": "5acbd453507b4d9b9e60b8e812239118fab34bf49634b95947eeeb75ba5afb4a",
       "mime_type": "application/json"
     },
     {
@@ -75,8 +81,8 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 4109,
-      "sha256": "3847beb3adae210c2fdd336c4252d0141827608bbbb037842b7a8b1db1cdbad7",
+      "bytes": 4123,
+      "sha256": "a898f3f887aa517f6c6d7a61a99bf699063d4dd8b8ec4a8c0e86136a2366fe5d",
       "mime_type": "text/x-python"
     },
     {

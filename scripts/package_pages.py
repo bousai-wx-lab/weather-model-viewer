@@ -11,7 +11,7 @@ import tarfile
 from forecast import BUNDLE_LIMIT, JSON_LIMIT, bundle_references, validate_bundle, validate_payload
 from privacy_gate import ROOT, scan_text
 
-STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'layers.js', 'overlays.js', 'boundaries.json', '.nojekyll')
+STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js', 'layers.js', 'overlays.js', 'boundaries.json', '.nojekyll')
 
 
 def record(data):

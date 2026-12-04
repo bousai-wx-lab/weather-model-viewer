@@ -7,6 +7,7 @@
     "404.html",
     "README.md",
     "app.js",
+    "basemap.js",
     "boundaries.json",
     "index.html",
     "layers.js",
@@ -24,7 +25,9 @@
   "allowed_external_hosts": [
     "bousai-wx-lab.github.io",
     "creativecommons.org",
+    "cyberjapandata.gsi.go.jp",
     "github.com",
+    "maps.gsi.go.jp",
     "media.githubusercontent.com",
     "opendatacommons.org",
     "openmeteo.s3.amazonaws.com",
