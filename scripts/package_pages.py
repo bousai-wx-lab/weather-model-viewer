@@ -41,8 +41,14 @@ def package(forecast, output, commit):
         'commit': commit,
         'files': {name: record(bytes_) for name, bytes_ in files.items()},
     }, sort_keys=True, separators=(',', ':')) + '\n').encode()
+    directories = {'.', './data'}
     with tarfile.open(output, 'w', format=tarfile.USTAR_FORMAT) as archive:
-        for name, value in files.items():
+        for name in sorted(directories):
+            item = tarfile.TarInfo(name)
+            item.type = tarfile.DIRTYPE
+            item.mode = 0o755
+            archive.addfile(item)
+        for name, value in sorted(files.items()):
             item = tarfile.TarInfo('./' + name)
             item.mode = 0o644
             item.size = len(value)
@@ -50,11 +56,18 @@ def package(forecast, output, commit):
 
     with tarfile.open(output, 'r:') as archive:
         members = archive.getmembers()
-        if sorted(item.name for item in members) != sorted('./' + name for name in files):
+        wanted = directories | {'./' + name for name in files}
+        if sorted(item.name for item in members) != sorted(wanted):
             raise ValueError('Archive contents differ from the approved file set')
         for item in members:
-            if not item.isfile() or item.uid or item.gid or item.uname or item.gname or item.pax_headers:
+            if item.uid or item.gid or item.uname or item.gname or item.pax_headers or item.mtime:
                 raise ValueError('Unexpected archive metadata')
+            if item.name in directories:
+                if not item.isdir() or item.mode != 0o755:
+                    raise ValueError('Unexpected archive directory')
+                continue
+            if not item.isfile() or item.mode != 0o644:
+                raise ValueError('Unexpected archive file type')
             name = item.name.removeprefix('./')
             content = archive.extractfile(item).read()
             if content != files[name] or scan_text(name, content.decode(), set(), set(rules['allowed_external_hosts'])):
