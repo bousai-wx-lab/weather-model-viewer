@@ -243,6 +243,19 @@ async function loadSelectedFields() {
   }
 }
 
+function updateBasemapLayers() {
+  const layers = [];
+  for (const id of ['aerial', 'terrain', 'detail']) {
+    const checked = byId(id + '-visible').checked;
+    const opacity = byId(id + '-opacity').valueAsNumber;
+    byId(id + '-settings').hidden = !checked;
+    byId(id + '-opacity-value').textContent = opacity + '%';
+    const source = id === 'terrain' ? byId('terrain-style').value : id;
+    if (checked && opacity > 0) layers.push([source, opacity / 100]);
+  }
+  map.setRasterLayers(layers);
+}
+
 function resetMap() {
   map.resetView();
 }
@@ -434,6 +447,12 @@ byId('pressure-overlay').addEventListener('change', (event) => {
   applyAppearance();
   loadSelectedFields();
 });
+for (const id of ['detail', 'terrain', 'aerial']) {
+  byId(id + '-visible').addEventListener('change', updateBasemapLayers);
+  byId(id + '-opacity').addEventListener('input', updateBasemapLayers);
+}
+byId('terrain-style').addEventListener('change', updateBasemapLayers);
+updateBasemapLayers();
 byId('opacity').addEventListener('input', applyAppearance);
 byId('inspect').addEventListener('change', () => {
   if (!byId('inspect').checked) {

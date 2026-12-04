@@ -292,63 +292,76 @@ export function decodeBasemap(buffer, tile) {
   return coverage ? paths : null;
 }
 
-export class BasemapTiles {
-  constructor(onChange) {
+const RASTER_ROOT = 'https://cyberjapandata.gsi.go.jp/xyz/';
+const RASTER_STYLES = {
+  detail: { path: 'std', format: 'png', min: 2, max: 18 },
+  terrain: { path: 'relief', format: 'png', min: 5, max: 15 },
+  shade: { path: 'hillshademap', format: 'png', min: 2, max: 16 },
+  aerial: { path: 'seamlessphoto', format: 'jpg', min: 2, max: 18 },
+};
+
+function visibleTiles(map, z) {
+  const count = 2 ** z;
+  const [west, north] = map.coordinates([0, 0]);
+  const [east, south] = map.coordinates([map.width, map.height]);
+  const startX = Math.max(0, Math.floor(xIndex(west, count)));
+  const endX = Math.min(count - 1, Math.floor(xIndex(east, count)));
+  const startY = Math.max(0, Math.floor(yIndex(north, count)));
+  const endY = Math.min(count - 1, Math.floor(yIndex(south, count)));
+  const tiles = [];
+  for (let y = startY; y <= endY; y += 1) {
+    for (let x = startX; x <= endX; x += 1) {
+      tiles.push({
+        key: z + '/' + x + '/' + y, x, y, count, z,
+        west: longitude(x, count), east: longitude(x + 1, count),
+        north: latitude(y, count), south: latitude(y + 1, count),
+      });
+    }
+  }
+  const middleX = (startX + endX) / 2;
+  const middleY = (startY + endY) / 2;
+  const distance = ({ x, y }) => (x - middleX) ** 2 + (y - middleY) ** 2;
+  return tiles.sort((a, b) => distance(a) - distance(b));
+}
+
+class TileCache {
+  constructor(onChange, { min, max, parallel, cap, load, dispose }) {
     this.onChange = onChange;
+    this.min = min;
+    this.max = max;
+    this.parallel = parallel;
+    this.cap = cap;
+    this.load = load;
+    this.dispose = dispose;
     this.cache = new Map();
-    this.archive = new MapArchive();
     this.wanted = [];
     this.pending = 0;
   }
 
-  tilesFor(map) {
-    if (!map.width || !map.height) return [];
-    const zh = Math.round(Math.log2((360 * map.view.scale) / 256));
-    if (zh < 7) {
+  tilesFor(map, allowBelowMin = false) {
+    const ideal = Math.round(Math.log2(360 * map.view.scale / 256));
+    if (!map.width || !map.height || (!allowBelowMin && ideal < this.min)) {
       this.wanted = [];
       return [];
     }
-    const z = Math.min(13, zh);
-    const count = 2 ** z;
-    const [west, north] = map.coordinates([0, 0]);
-    const [east, south] = map.coordinates([map.width, map.height]);
-    const startX = Math.max(0, Math.floor(xIndex(west, count)));
-    const endX = Math.min(count - 1, Math.floor(xIndex(east, count)));
-    const startY = Math.max(0, Math.floor(yIndex(north, count)));
-    const endY = Math.min(count - 1, Math.floor(yIndex(south, count)));
-    const tiles = [];
-    for (let y = startY; y <= endY; y += 1) {
-      for (let x = startX; x <= endX; x += 1) {
-        const key = z + '/' + x + '/' + y;
-        tiles.push({
-          key, x, y, count, z,
-          west: longitude(x, count), east: longitude(x + 1, count),
-          north: latitude(y, count), south: latitude(y + 1, count),
-        });
-      }
-    }
-    const midpointX = (startX + endX) / 2;
-    const midpointY = (startY + endY) / 2;
-    this.wanted = tiles.sort((a, b) => distanceFrom(a) - distanceFrom(b));
-    function distanceFrom(tile) {
-      return (tile.x - midpointX) ** 2 + (tile.y - midpointY) ** 2;
-    }
+    const zoom = Math.min(this.max, Math.max(this.min, ideal));
+    this.wanted = visibleTiles(map, zoom);
     this.schedule();
     const available = [];
-    for (const tile of tiles) {
+    for (const tile of this.wanted) {
       const entry = this.cache.get(tile.key);
-      if (entry?.paths) {
+      if (entry?.data) {
         this.cache.delete(tile.key);
         this.cache.set(tile.key, entry);
-        available.push({ ...tile, ...entry.paths });
+        available.push({ ...tile, ...entry.data });
         continue;
       }
-      // Keep painting the previous zoom's parent tile while its detailed child arrives.
-      for (let zParent = tile.z - 1; zParent >= 7; zParent -= 1) {
-        const shrink = 2 ** (tile.z - zParent);
-        const parent = this.cache.get(zParent + '/' + Math.floor(tile.x / shrink) + '/' + Math.floor(tile.y / shrink));
-        if (parent?.paths) {
-          available.push({ ...tile, ...parent.paths });
+      // Retain a cached parent only for the visible child's bounds while the child loads.
+      for (let level = tile.z - 1; level >= this.min; level -= 1) {
+        const shrink = 2 ** (tile.z - level);
+        const parent = this.cache.get(level + '/' + Math.floor(tile.x / shrink) + '/' + Math.floor(tile.y / shrink));
+        if (parent?.data) {
+          available.push({ ...tile, ...parent.data });
           break;
         }
       }
@@ -358,33 +371,124 @@ export class BasemapTiles {
 
   schedule() {
     for (const tile of this.wanted) {
-      if (this.pending >= 6) break;
+      if (this.pending >= this.parallel) break;
       if (this.cache.has(tile.key)) continue;
       this.cache.set(tile.key, { pending: true });
       this.pending += 1;
-      this.load(tile);
+      this.receive(tile);
     }
   }
 
-  async load(tile) {
-    let paths;
+  async receive(tile) {
+    let data;
     try {
-      const bytes = await this.archive.tile(tile);
-      if (bytes) paths = decodeBasemap(bytes, tile);
+      data = await this.load(tile);
     } catch {
-      // The bundled basemap remains visible when the detailed tile is unavailable.
+      // The underlying map stays visible when the source is not available.
     } finally {
-      this.cache.set(tile.key, { paths });
+      this.cache.set(tile.key, { data });
       this.pending -= 1;
-      if (this.cache.size > MAX_CACHE) {
+      if (this.cache.size > this.cap) {
         const wanted = new Set(this.wanted.map(({ key }) => key));
         for (const [key, entry] of this.cache) {
-          if (this.cache.size <= MAX_CACHE) break;
-          if (!entry.pending && !wanted.has(key)) this.cache.delete(key);
+          if (this.cache.size <= this.cap) break;
+          if (entry.pending || wanted.has(key)) continue;
+          this.dispose?.(entry.data);
+          this.cache.delete(key);
         }
       }
-      if (paths) this.onChange();
+      if (data && this.wanted.some((item) => item.key === tile.key)) this.onChange();
       this.schedule();
     }
+  }
+}
+
+export class BasemapTiles extends TileCache {
+  constructor(onChange) {
+    const archive = new MapArchive();
+    super(onChange, {
+      min: 7, max: 16, parallel: 6, cap: MAX_CACHE,
+      load: async (tile) => {
+        const bytes = await archive.tile(tile);
+        return bytes ? decodeBasemap(bytes, tile) : null;
+      },
+    });
+  }
+}
+
+function rasterCache(style, onChange) {
+  return new TileCache(onChange, {
+    min: style.min, max: style.max, parallel: 5, cap: 72,
+    load: async (tile) => {
+      const response = await fetch(RASTER_ROOT + style.path + '/' + tile.key + '.' + style.format, {
+        credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) return null;
+      const image = await createImageBitmap(await response.blob());
+      if (image.width !== 256 || image.height !== 256) {
+        image.close();
+        return null;
+      }
+      return { image, source: tile };
+    },
+    dispose: (data) => data?.image.close(),
+  });
+}
+
+function drawRasterTile(context, map, tile) {
+  const { image, source } = tile;
+  const scale = source.count / tile.count;
+  const sx = (tile.x * scale - source.x) * image.width;
+  const sy = (tile.y * scale - source.y) * image.height;
+  const size = image.width * scale;
+  const [left] = map.pixel([tile.west, tile.north]);
+  const [right] = map.pixel([tile.east, tile.north]);
+  const round = (value) => Math.round(value * map.ratio) / map.ratio;
+  const width = round(right) - round(left);
+  // Geographic display uses linear latitude; transform short strips from Mercator.
+  const strips = Math.max(1, Math.min(16, Math.ceil(size / 20)));
+  for (let i = 0; i < strips; i += 1) {
+    const y1 = latitude(tile.y + i / strips, tile.count);
+    const y2 = latitude(tile.y + (i + 1) / strips, tile.count);
+    const top = round(map.pixel([tile.west, y1])[1]);
+    const bottom = round(map.pixel([tile.west, y2])[1]);
+    if (bottom <= 0 || top >= map.height || bottom === top) continue;
+    context.drawImage(image, sx, sy + i * size / strips, size, size / strips,
+      round(left), top, width, bottom - top);
+  }
+}
+
+export class RasterBasemap {
+  constructor(onChange) {
+    this.surface = document.createElement('canvas');
+    this.context = this.surface.getContext('2d');
+    this.caches = Object.fromEntries(Object.entries(RASTER_STYLES).map(([name, style]) =>
+      [name, rasterCache(style, onChange)]));
+  }
+
+  paint(context, map, layers) {
+    let detailTiles = [];
+    const visible = new Map(layers);
+    for (const [name, cache] of Object.entries(this.caches)) {
+      if (!visible.get(name)) cache.wanted = [];
+    }
+    for (const [name, opacity] of layers) {
+      const tiles = this.caches[name].tilesFor(map, true);
+      if (!tiles.length) continue;
+      if (name === 'detail' && opacity >= .5) detailTiles = tiles;
+      const { surface, context: buffer } = this;
+      if (surface.width !== map.canvas.width || surface.height !== map.canvas.height) {
+        surface.width = map.canvas.width;
+        surface.height = map.canvas.height;
+      }
+      buffer.setTransform(map.ratio, 0, 0, map.ratio, 0, 0);
+      buffer.clearRect(0, 0, map.width, map.height);
+      for (const tile of tiles) drawRasterTile(buffer, map, tile);
+      context.save();
+      context.globalAlpha = opacity;
+      context.drawImage(surface, 0, 0, map.width, map.height);
+      context.restore();
+    }
+    return detailTiles;
   }
 }

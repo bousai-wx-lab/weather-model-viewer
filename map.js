@@ -1,8 +1,9 @@
-import { BasemapTiles } from './basemap.js';
+import { BasemapTiles, RasterBasemap } from './basemap.js';
 import { colorFor, fieldAt } from './layers.js';
 import { nearPressureCenter, paintIsobars, paintStreamlines, pressureFeatures, WindAnimation, windSampler } from './overlays.js';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
+const MAX_MAP_SCALE = 18_000;
 const JAPAN_BOUNDS = [125, 147, 25, 46];
 const PLACES = [
   [141.35, 43.06, '札幌', 0], [140.74, 41.77, '函館', 42], [140.74, 40.82, '青森', 40],
@@ -73,6 +74,8 @@ export class WeatherMap {
     this.images = new Map();
     this.contours = new Map();
     this.basemap = new BasemapTiles(() => this.draw());
+    this.rasterBasemap = new RasterBasemap(() => this.draw());
+    this.rasterLayers = [];
     this.windAnimation = new WindAnimation(motionCanvas, this);
     this.frameRequest = 0;
     this.opacity = 0.9;
@@ -110,6 +113,11 @@ export class WeatherMap {
     this.showPressure = showPressure;
     this.windMode = windMode;
     this.sampleWind = element === 'wind' && fields.u && fields.v ? windSampler(grid, fields.u, fields.v) : null;
+    this.draw();
+  }
+
+  setRasterLayers(layers) {
+    this.rasterLayers = layers;
     this.draw();
   }
 
@@ -186,7 +194,7 @@ export class WeatherMap {
 
   zoomAt(anchor, factor, target = anchor) {
     const min = Math.max(1, Math.min(this.width / 45, this.height / 40));
-    this.place(this.coordinates(anchor), target, clamp(this.view.scale * factor, min, 1200));
+    this.place(this.coordinates(anchor), target, clamp(this.view.scale * factor, min, MAX_MAP_SCALE));
   }
 
   zoom(factor) {
@@ -277,6 +285,7 @@ export class WeatherMap {
     const tiles = this.basemap.tilesFor(this);
     if (this.land) this.paintBorders(true, []);
     this.paintDetail(tiles, true);
+    const detailTiles = this.rasterBasemap.paint(context, this, this.rasterLayers);
     this.paintGraticule();
     const visible = this.layerVisible && this.opacity > 0 && this.frame;
     if (visible && this.element !== 'pressure') this.paintField();
@@ -292,7 +301,7 @@ export class WeatherMap {
     const animate = visible && this.element === 'wind' && this.windMode === 'animate' && this.sampleWind;
     if (animate || this.windAnimation.sample) this.windAnimation.setView(animate || null, this.opacity, this.frame);
     const centers = pressureVisible ? this.paintPressure() : [];
-    if (this.land) this.paintPlaces(centers);
+    if (this.land) this.paintPlaces(centers, detailTiles);
     if (this.pin) this.paintPin();
     this.paintScale();
   }
@@ -418,7 +427,7 @@ export class WeatherMap {
     return centers;
   }
 
-  paintPlaces(centers) {
+  paintPlaces(centers, detailTiles) {
     const c = this.context;
     const occupied = [];
     c.font = (this.width < 600 ? '10' : '11') + 'px system-ui';
@@ -427,6 +436,8 @@ export class WeatherMap {
     c.fillStyle = '#eef3f6';
     for (const [lon, lat, label, minScale] of PLACES) {
       if (this.view.scale < minScale) continue;
+      if (detailTiles.some(({ west, east, south, north }) =>
+        lon >= west && lon <= east && lat >= south && lat <= north)) continue;
       const [x, y] = this.pixel([lon, lat]);
       const labelWidth = c.measureText(label).width;
       if (x < 5 || x + labelWidth + 8 > this.width || y < 10 || y > this.height - 5) continue;
