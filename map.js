@@ -3,11 +3,13 @@ import { elementScale, fieldAt, paletteColor } from './layers.js?v=vorticity-com
 import {
   heightFeatures, nearPressureCenter, paintHeightContours, paintIsobars, paintStreamlines, paintWindBarbs,
   pressureFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=wind-overlays';
+} from './overlays.js?v=offshore-height-labels';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
 const JAPAN_BOUNDS = [125, 147, 25, 46];
+const LAND_COLORS = { land: '#262f38', water: '#131b25' };
+const MASK_COLORS = { land: '#fff', water: '#000' };
 const PLACES = [
   [141.35, 43.06, '札幌', 0], [140.74, 41.77, '函館', 42], [140.74, 40.82, '青森', 40],
   [141.15, 39.70, '盛岡', 62], [140.87, 38.27, '仙台', 0], [140.47, 37.76, '福島', 64],
@@ -119,6 +121,7 @@ export class WeatherMap {
   setGeometry(geometry) {
     this.land = makePath(geometry.coast, true);
     this.borders = makePath(geometry.prefectures, false);
+    this.contourLand = null;
     this.draw();
   }
 
@@ -329,7 +332,7 @@ export class WeatherMap {
     const animate = visible && (this.showWindAnimation || (this.element === 'wind' && this.windMode === 'animate'))
       && this.sampleWind;
     if (animate || this.windAnimation.sample) this.windAnimation.setView(animate || null, this.opacity, this.frame);
-    const centers = visible && contour && this.fields[contour] ? this.paintContours(contour) : [];
+    const centers = visible && contour && this.fields[contour] ? this.paintContours(contour, tiles) : [];
     this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.annotationContext.clearRect(0, 0, width, height);
     if (visible && this.barbSpacing && this.fields.u && this.fields.v) {
@@ -349,8 +352,7 @@ export class WeatherMap {
     context.rect(left, top, right - left, bottom - top);
   }
 
-  paintDetail(tiles, land) {
-    const c = this.context;
+  paintDetail(tiles, land, c = this.context, colors = LAND_COLORS) {
     const [originX, originY] = this.pixel([0, 0]);
     const { scale } = this.view;
     for (const tile of tiles) {
@@ -359,13 +361,13 @@ export class WeatherMap {
       this.tileRect(c, tile);
       c.clip();
       if (land) {
-        c.fillStyle = '#262f38';
+        c.fillStyle = colors.land;
         c.fillRect(0, 0, this.width, this.height);
       }
       c.translate(originX, originY);
       c.scale(scale * LON_SCALE, -scale);
       if (land) {
-        c.fillStyle = '#131b25';
+        c.fillStyle = colors.water;
         c.fill(tile.water);
       } else {
         c.lineWidth = .77 / scale;
@@ -384,8 +386,7 @@ export class WeatherMap {
     context.clip('evenodd');
   }
 
-  paintBorders(land, tiles) {
-    const c = this.context;
+  paintBorders(land, tiles, c = this.context, colors = LAND_COLORS) {
     const [originX, originY] = this.pixel([0, 0]);
     const { scale } = this.view;
     c.save();
@@ -393,7 +394,7 @@ export class WeatherMap {
     c.translate(originX, originY);
     c.scale(scale * LON_SCALE, -scale);
     if (land) {
-      c.fillStyle = '#262f38';
+      c.fillStyle = colors.land;
       c.fill(this.land, 'evenodd');
     } else {
       c.lineWidth = .55 / scale;
@@ -466,7 +467,29 @@ export class WeatherMap {
     c.restore();
   }
 
-  paintContours(type) {
+  contourLandMask(tiles) {
+    if (!this.land) return null;
+    const { width, height, view } = this;
+    const cached = this.contourLand;
+    if (cached?.view === view && cached.width === width && cached.height === height &&
+        cached.tiles.length === tiles.length &&
+        tiles.every((tile, i) => tile.key === cached.tiles[i].key && tile.water === cached.tiles[i].water)) {
+      return cached.pixels;
+    }
+    this.contourLandContext ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const c = this.contourLandContext;
+    if (c.canvas.width !== width) c.canvas.width = width;
+    if (c.canvas.height !== height) c.canvas.height = height;
+    c.clearRect(0, 0, width, height);
+    this.paintDetail(tiles, true, c, MASK_COLORS);
+    // The broad land polygons also keep labels out of inland water.
+    this.paintBorders(true, [], c, MASK_COLORS);
+    const pixels = c.getImageData(0, 0, width, height).data;
+    this.contourLand = { view, width, height, tiles, pixels };
+    return pixels;
+  }
+
+  paintContours(type, tiles) {
     const key = type + '/' + this.frame;
     const isPressure = type === 'pressure';
     if (!this.contours.has(key)) {
@@ -478,8 +501,9 @@ export class WeatherMap {
     const c = this.context;
     c.save();
     c.globalAlpha = this.opacity;
-    const paint = isPressure ? paintIsobars : paintHeightContours;
-    const centers = paint(c, this.contours.get(key), this) ?? [];
+    const features = this.contours.get(key);
+    const centers = isPressure ? paintIsobars(c, features, this) : [];
+    if (!isPressure) paintHeightContours(c, features, this, this.contourLandMask(tiles));
     c.restore();
     return centers;
   }

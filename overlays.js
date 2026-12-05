@@ -110,8 +110,9 @@ export function heightFeatures(grid, values, level) {
   const bands = gridContours(grid, heights, heightContourInterval(level));
   const isMajor = (value) => level === 500 && (value === 5400 || value === 5700);
   // Label a subset so the closely spaced contours stay readable.
-  const labelledBands = [...bands].filter(([value]) => value % 60 === 0);
-  return { bands, isMajor, labels: contourLabels(labelledBands, [], isMajor, 1) };
+  const labelledBands = [...bands].filter(([value]) => value % 60 === 0)
+    .sort((a, b) => Number(isMajor(b[0])) - Number(isMajor(a[0])));
+  return { bands, isMajor, labelledBands };
 }
 
 function gridContours(grid, values, step) {
@@ -396,18 +397,76 @@ export function paintIsobars(context, { bands, centers, labels }, map) {
   return markers;
 }
 
-export function paintHeightContours(context, { bands, isMajor, labels }, map) {
+function visibleContourAnchors({ points, closed }, map, halfWidth, halfHeight) {
+  const pixels = points.map((point) => map.pixel(point));
+  const last = pixels.length - 1;
+  const loop = closed && last > 1;
+  const right = map.width - halfWidth;
+  const bottom = map.height - halfHeight;
+  const candidates = [];
+  let length = 0;
+
+  function sample([x0, y0], [x1, y1], [x2, y2]) {
+    const span = Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1);
+    length += span;
+    if (Math.max(x0, x1, x2) < halfWidth || Math.min(x0, x1, x2) > right ||
+        Math.max(y0, y1, y2) < halfHeight || Math.min(y0, y1, y2) > bottom) return;
+    const steps = Math.max(1, Math.ceil(span / 10));
+    for (let i = 0; i < steps; i += 1) {
+      const t = (i + .5) / steps;
+      const u = 1 - t;
+      const x = u * u * x0 + 2 * u * t * x1 + t * t * x2;
+      const y = u * u * y0 + 2 * u * t * y1 + t * t * y2;
+      if (x < halfWidth || x > right || y < halfHeight || y > bottom) continue;
+      const distance = (x - map.width / 2) ** 2 + (y - map.height / 2) ** 2;
+      candidates.push({ x, y, distance });
+    }
+  }
+
+  // Follow the same quadratic segments used to draw the contour.
+  let start = loop ? midpoint(pixels[last], pixels[0]) : pixels[0];
+  for (let i = loop ? 0 : 1; i < (loop ? pixels.length : last); i += 1) {
+    const end = midpoint(pixels[i], pixels[(i + 1) % pixels.length]);
+    sample(start, pixels[i], end);
+    start = end;
+  }
+  if (!loop) sample(start, midpoint(start, pixels[last]), pixels[last]);
+  return length >= halfWidth * 2 ? candidates.sort((a, b) => a.distance - b.distance) : [];
+}
+
+function clearOfLand(mask, width, x, y, halfWidth, halfHeight) {
+  const left = Math.floor(x - halfWidth);
+  const right = Math.ceil(x + halfWidth);
+  const bottom = Math.ceil(y + halfHeight);
+  for (let row = Math.floor(y - halfHeight); row < bottom; row += 1) {
+    for (let offset = 4 * (row * width + left), end = 4 * (row * width + right); offset < end; offset += 4) {
+      if (mask[offset]) return false;
+    }
+  }
+  return true;
+}
+
+export function paintHeightContours(context, { bands, isMajor, labelledBands }, map, landMask) {
   context.save();
   paintContourLines(context, bands, map, isMajor, { outline: 1.35, width: .65 });
-  prepareContourLabels(context);
-  const placed = [];
-  for (const { point, level } of labels) {
-    const [x, y] = map.pixel(point);
-    if (x < 20 || x > map.width - 20 || y < 11 || y > map.height - 10) continue;
-    if (placed.some(([px, py]) => Math.abs(px - x) < 40 && Math.abs(py - y) < 14)) continue;
-    context.strokeText(level, x, y);
-    context.fillText(level, x, y);
-    placed.push([x, y]);
+  if (landMask) {
+    prepareContourLabels(context);
+    const placed = [];
+    const halfHeight = 19;
+    for (const [level, contours] of labelledBands) {
+      const halfWidth = Math.ceil(context.measureText(level).width / 2) + 12;
+      for (const contour of contours) {
+        const candidates = visibleContourAnchors(contour, map, halfWidth, halfHeight);
+        const anchor = candidates.find(({ x, y }) =>
+          !placed.some(([px, py]) => Math.abs(px - x) < 43 && Math.abs(py - y) < 17) &&
+          clearOfLand(landMask, map.width, x, y, halfWidth, halfHeight));
+        if (!anchor) continue;
+        const { x, y } = anchor;
+        context.strokeText(level, x, y);
+        context.fillText(level, x, y);
+        placed.push([x, y]);
+      }
+    }
   }
   context.restore();
 }
