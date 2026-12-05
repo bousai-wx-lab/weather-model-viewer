@@ -38,7 +38,7 @@ def package(forecast, output, commit):
         raise ValueError('Forecast exceeds size limit')
     data = forecast.read_bytes()
     payload = json.loads(data)
-    validate_payload(payload)
+    validate_payload(payload, require_msm_pairs=True)
     if payload['schema'] != 4 or any(not runs for runs in payload['upper'].values()):
         raise ValueError('Pages requires verified upper-air forecasts for both models')
     if any(model['layers'].get('revision') != BUNDLE_REVISION for model in payload['models'].values()):

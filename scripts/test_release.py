@@ -4,11 +4,11 @@ import unittest
 import zlib
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from forecast import (
     BUNDLE_REVISION, UPPER, grid_window, instant,
-    refresh_history, refresh_model, refresh_upper, stamp, surface_fields,
+    refresh_history, refresh_model, refresh_msm, refresh_upper, stamp, surface_fields,
     upper_fields, upper_hours, validate_bundle, validate_model, validate_payload, validate_upper,
 )
 from privacy_gate import scan_text
@@ -170,6 +170,86 @@ class ForecastTests(unittest.TestCase):
 
         with patch('forecast.upper_source', side_effect=OSError):
             self.assertEqual(refresh_upper('msm', [model], None, run), [model])
+
+    def msm_pair(self, run):
+        ref = {'sha256': '0' * 64, 'bytes': 300}
+        old_surface = self.models['msm']
+        surface = dict(old_surface, run=stamp(run), layers=dict(ref, revision=BUNDLE_REVISION), frames=[{
+            'end': stamp(run + timedelta(hours=1)), 'cells': old_surface['frames'][0]['cells'],
+        }])
+        upper = {'run': stamp(run), 'interval': 3, 'grid': grid_window('msm', upper=True)[0],
+                 'frames': [{'end': stamp(run + timedelta(hours=hour))} for hour in upper_hours('msm', run)],
+                 'levels': {str(level): ref for level in UPPER['msm'][3]}}
+        return surface, upper
+
+    def test_msm_retains_previous_pair_if_either_side_arrives_early(self):
+        old_run = instant('2026-06-01T03:00Z')
+        new_run = instant('2026-06-01T06:00Z')
+        now = new_run + timedelta(hours=4)
+        old_surface, old_upper = self.msm_pair(old_run)
+        new_surface, new_upper = self.msm_pair(new_run)
+        previous = {'models': {'msm': old_surface}, 'upper': {'msm': [old_upper]}}
+        surface_ends = [new_run + timedelta(hours=1)]
+        upper_ends = [new_run]
+        for surface_run, upper_run in [(old_run, new_run), (new_run, old_run), (new_run, new_run)]:
+            with self.subTest(surface=surface_run, upper=upper_run):
+                with (patch('forecast.source_frames', return_value=('jma_msm', surface_run, surface_ends)),
+                      patch('forecast.upper_source', return_value=(upper_run, upper_ends)),
+                      patch('forecast.download_model', return_value=new_surface) as download_surface,
+                      patch('forecast.download_upper', return_value=new_upper) as download_upper):
+                    result = refresh_msm(previous, None, now)
+                    if surface_run == upper_run:
+                        self.assertEqual(result, (new_surface, [old_surface], [new_upper, old_upper]))
+                        download_surface.assert_called_once_with('msm', 'jma_msm', new_run, surface_ends, None)
+                        download_upper.assert_called_once_with('msm', new_run, upper_ends, None)
+                    else:
+                        self.assertEqual(result, (old_surface, [], [old_upper]))
+                        download_surface.assert_not_called()
+                        download_upper.assert_not_called()
+
+    def test_msm_uses_the_newest_shared_cycle_when_a_cycle_was_missed(self):
+        old_run = instant('2026-06-01T03:00Z')
+        shared_run = instant('2026-06-01T06:00Z')
+        newer_run = instant('2026-06-01T09:00Z')
+        now = newer_run + timedelta(hours=4)
+        old_surface, old_upper = self.msm_pair(old_run)
+        surface, upper = self.msm_pair(shared_run)
+        previous = {'models': {'msm': old_surface}, 'upper': {'msm': [old_upper]}}
+        with (patch('forecast.source_frames', return_value=('jma_msm', shared_run, [shared_run])),
+              patch('forecast.upper_source', side_effect=[(newer_run, [newer_run]), (shared_run, [shared_run])]) as source,
+              patch('forecast.download_model', return_value=surface),
+              patch('forecast.download_upper', return_value=upper) as download_upper):
+            self.assertEqual(refresh_msm(previous, None, now), (surface, [old_surface], [upper, old_upper]))
+            self.assertEqual(source.call_args_list, [call('msm', now), call('msm', now, shared_run)])
+            download_upper.assert_called_once_with('msm', shared_run, [shared_run], None)
+
+    def test_msm_migrates_a_split_release_and_keeps_the_pair_if_a_download_fails(self):
+        old_run = instant('2026-06-01T03:00Z')
+        new_run = instant('2026-06-01T06:00Z')
+        now = new_run + timedelta(hours=4)
+        old_surface, old_upper = self.msm_pair(old_run)
+        new_surface, new_upper = self.msm_pair(new_run)
+        gsm = dict(self.models['gsm'], layers=old_surface['layers'])
+        previous = {'schema': 4, 'models': {'msm': old_surface, 'gsm': gsm},
+                    'history': {'msm': [], 'gsm': []}, 'upper': {'msm': [new_upper, old_upper], 'gsm': []}}
+        validate_payload(previous)
+        with self.assertRaisesRegex(ValueError, 'MSM Surface and Upper'):
+            validate_payload(previous, require_msm_pairs=True)
+
+        with (patch('forecast.source_frames', return_value=('jma_msm', new_run, [new_run])),
+              patch('forecast.upper_source', return_value=(new_run, [new_run])),
+              patch('forecast.download_model', side_effect=OSError),
+              patch('forecast.download_upper') as download_upper):
+            self.assertEqual(refresh_msm(previous, None, now), (old_surface, [], [old_upper]))
+            download_upper.assert_not_called()
+
+        paired = dict(previous, upper={'msm': [old_upper], 'gsm': []})
+        validate_payload(paired, require_msm_pairs=True)
+        with (patch('forecast.source_frames', return_value=('jma_msm', new_run, [new_run])),
+              patch('forecast.upper_source', return_value=(new_run, [new_run])),
+              patch('forecast.download_model', return_value=new_surface),
+              patch('forecast.download_upper', side_effect=OSError)):
+            self.assertEqual(refresh_msm(paired, None, now), (old_surface, [], [old_upper]))
 
 
 if __name__ == '__main__':

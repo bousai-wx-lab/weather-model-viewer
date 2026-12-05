@@ -87,14 +87,14 @@
     },
     {
       "path": "scripts/forecast.py",
-      "bytes": 37136,
-      "sha256": "78384dd0d89c7592f06ac9ae71b8ee0850bc5b663ac21c3683fef29c0bb23b32",
+      "bytes": 39854,
+      "sha256": "9b030ca0f500aa0adea30b9183ebd93cc0424305ae9b4e349b4548f65480cee0",
       "mime_type": "text/x-python"
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 4878,
-      "sha256": "03f22b8d2e1ccc638e91e654ab00363259dae7cacc44186125b3c04fd3b44ffa",
+      "bytes": 4902,
+      "sha256": "f2b410eff5f3f91e6807b99ff934ab5be909121d90c51a22225ee78bef8225b1",
       "mime_type": "text/x-python"
     },
     {
@@ -111,8 +111,8 @@
     },
     {
       "path": "scripts/test_release.py",
-      "bytes": 8457,
-      "sha256": "7ba33bfadc194357625f7a76b855af25c49dd3dc95951b1dfd36423c52a0392a",
+      "bytes": 13729,
+      "sha256": "6dbf8aabba507e2e95dafc461c643863abffe52ee470fccbd59f6c6010e9eee9",
       "mime_type": "text/x-python"
     },
     {

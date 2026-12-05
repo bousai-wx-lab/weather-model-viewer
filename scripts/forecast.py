@@ -170,7 +170,7 @@ def validate_upper(key, model):
         bundle_name(ref, upper=True)
 
 
-def validate_payload(data):
+def validate_payload(data, *, require_msm_pairs=False):
     if not isinstance(data, dict) or type(data.get('schema')) is not int:
         raise ValueError('Invalid forecast release')
     schema = data['schema']
@@ -216,6 +216,10 @@ def validate_payload(data):
             times = [instant(model['run']) for model in runs]
             if times != sorted(set(times), reverse=True):
                 raise ValueError('Upper-air history is duplicated or out of order')
+        if require_msm_pairs:
+            msm_surface = [data['models']['msm'], *history['msm']]
+            if [model['run'] for model in msm_surface] != [model['run'] for model in data['upper']['msm']]:
+                raise ValueError('MSM Surface and Upper must have the same initialization cycles')
 
 
 def bundle_limit(layer):
@@ -663,26 +667,33 @@ def refresh_history(key, latest, cached, workspace):
 
 
 def refresh(previous, workspace, now):
-    models, history = {}, {}
-    for key in MODELS:
-        old = previous.get('models', {}).get(key)
-        cached = previous.get('history', {}).get(key, [])
-        if old is not None:
-            cached = [old, *cached]
-        models[key] = refresh_model(key, old, workspace, now)
-        history[key] = refresh_history(key, models[key], cached, workspace)
-    return {'schema': 4, 'models': models, 'history': history}
+    msm, msm_history, msm_upper = refresh_msm(previous, workspace, now)
+    old_gsm = previous.get('models', {}).get('gsm')
+    cached_gsm = previous.get('history', {}).get('gsm', [])
+    if old_gsm is not None:
+        cached_gsm = [old_gsm, *cached_gsm]
+    gsm = refresh_model('gsm', old_gsm, workspace, now)
+    gsm_history = refresh_history('gsm', gsm, cached_gsm, workspace)
+    gsm_upper = refresh_upper('gsm', previous.get('upper', {}).get('gsm', []), workspace, now)
+    return {
+        'schema': 4, 'models': {'msm': msm, 'gsm': gsm},
+        'history': {'msm': msm_history, 'gsm': gsm_history},
+        'upper': {'msm': msm_upper, 'gsm': gsm_upper},
+    }
 
 
-def upper_source(key, now):
+def upper_source(key, now, expected=None):
     domain, _, _, levels = UPPER[key]
-    metadata = json.loads(get(f'{SOURCE}/{domain}/latest.json', 150_000))
+    path = 'latest.json' if expected is None else f'{expected:%Y/%m/%d/%H%MZ}/meta.json'
+    metadata = json.loads(get(f'{SOURCE}/{domain}/{path}', 150_000))
     run = instant(metadata['reference_time'])
     if metadata['completed'] is not True or not timedelta(0) <= now - run <= timedelta(hours=48):
         raise ValueError('No current, complete upper-air forecast')
+    if expected is not None and run != expected:
+        raise ValueError('Unexpected upper-air initialization')
     ends = [run + timedelta(hours=hour) for hour in upper_hours(key, run)]
-    expected = {f'{name}_{level}hPa' for level in levels for name, *_ in upper_fields(level).values()}
-    if not expected <= set(metadata['variables']) or not set(ends) <= {instant(t) for t in metadata['valid_times']}:
+    required = {f'{name}_{level}hPa' for level in levels for name, *_ in upper_fields(level).values()}
+    if not required <= set(metadata['variables']) or not set(ends) <= {instant(t) for t in metadata['valid_times']}:
         raise ValueError('Upper-air forecast variables or times are incomplete')
     return run, ends
 
@@ -739,6 +750,43 @@ def refresh_upper(key, previous, workspace, now):
     return previous
 
 
+def refresh_msm(previous, workspace, now):
+    cached_surface = previous.get('history', {}).get('msm', [])
+    if (latest_surface := previous.get('models', {}).get('msm')) is not None:
+        cached_surface = [latest_surface, *cached_surface]
+    surface = {instant(model['run']): model for model in cached_surface}
+    upper = {instant(model['run']): model for model in previous.get('upper', {}).get('msm', [])}
+    latest_pair = max(surface.keys() & upper.keys(), default=None)
+
+    try:
+        domain, surface_run, surface_ends = source_frames('msm')
+        upper_run, upper_ends = upper_source('msm', now)
+        run = min(surface_run, upper_run)
+        if latest_pair is None or run > latest_pair:
+            if not timedelta(0) <= now - run <= timedelta(hours=48):
+                raise ValueError('MSM initialization is outside the accepted freshness window')
+            next_surface = surface.get(run)
+            next_upper = upper.get(run)
+            if next_surface is None or next_surface['layers'].get('revision') != BUNDLE_REVISION:
+                if run != surface_run:
+                    domain, _, surface_ends = source_frames('msm', run)
+                next_surface = download_model('msm', domain, run, surface_ends, workspace)
+            if next_upper is None:
+                if run != upper_run:
+                    _, upper_ends = upper_source('msm', now, run)
+                next_upper = download_upper('msm', run, upper_ends, workspace)
+            # Keep the published pair together if either download or validation fails.
+            surface[run], upper[run] = next_surface, next_upper
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        print(f'MSM pair update was not ready ({type(error).__name__})')
+
+    paired = sorted(surface.keys() & upper.keys(), reverse=True)[:HISTORY_LIMIT + 1]
+    if not paired:
+        raise ValueError('No verified MSM Surface and Upper pair to publish')
+    latest, *history = paired
+    return surface[latest], [surface[run] for run in history], [upper[run] for run in paired]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', type=Path, required=True)
@@ -752,9 +800,6 @@ def main():
         with TemporaryDirectory(dir=args.output.parent) as temp:
             workspace = Path(temp)
             payload = refresh(old, workspace, datetime.now(timezone.utc))
-            now = datetime.now(timezone.utc)
-            payload['upper'] = {key: refresh_upper(key, old.get('upper', {}).get(key, []), workspace, now)
-                                for key in UPPER}
             with ThreadPoolExecutor(max_workers=4) as pool:
                 for key in MODELS:
                     models = [payload['models'][key], *payload['history'][key]]
@@ -762,7 +807,7 @@ def main():
                     payload['models'][key], payload['history'][key] = current, history
             if not args.force and payload == old and old_commit == args.commit:
                 return 0
-            validate_payload(payload)
+            validate_payload(payload, require_msm_pairs=True)
 
             def collect(reference):
                 key, model, layer, name = reference
@@ -775,7 +820,7 @@ def main():
             with ThreadPoolExecutor(max_workers=4) as pool:
                 bundles = list(pool.map(collect, bundle_references(payload)))
             bundles.extend(add_pw_series(payload, workspace))
-            validate_payload(payload)
+            validate_payload(payload, require_msm_pairs=True)
             for bundle in bundles:
                 bundle.replace(args.output.parent / bundle.name)
             args.output.write_text(json.dumps(payload, separators=(',', ':')) + '\n', encoding='utf-8')
