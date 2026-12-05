@@ -5,6 +5,42 @@ const CLOUD_PALETTE = {
   limits: [0, 10, 20, 35, 50, 65, 80, 90, 100],
 };
 
+// Weather Chart Analysis Master: colors of the 850 hPa equivalent potential temperature scale.
+const THETA_E_STOPS = [260, 280, 300, 315, 330, 350, 370];
+const THETA_E_COLORS = ['#173f8a', '#3485d4', '#7acbef', '#eef4d3', '#ffd166', '#ef7046', '#991b1b'];
+
+// Match the Master's isotherm colors at each supported pressure level.
+const COLD_ISOTHERM_COLORS = ['#4c1d95', '#7460cb', '#558ee0', '#74b9ef', '#a0d8fa'];
+const WARM_AND_COLD_ISOTHERM_COLORS = [
+  '#173f8a', '#2c64b7', '#3485d4', '#7acbef', '#b8b8b8', '#f4d35e', '#f89c3c', '#e63946', '#991b1b',
+];
+const STRATOSPHERIC_ISOTHERMS = {
+  colors: ['#4c1d95', '#a0d8fa'],
+  limits: [-66, -42],
+  gradientTicks: [-66, -60, -54, -48, -42],
+};
+const MASTER_TEMPERATURE_SCALES = {
+  200: STRATOSPHERIC_ISOTHERMS,
+  250: STRATOSPHERIC_ISOTHERMS,
+  300: { colors: COLD_ISOTHERM_COLORS, limits: [-51, -45, -39, -33, -27], nearest: true },
+  400: { colors: COLD_ISOTHERM_COLORS, limits: [-39, -33, -27, -21, -15], nearest: true },
+  500: {
+    colors: ['#4c1d95', '#5932a4', '#6847b3', '#6d5dc4', '#6071ce', '#5485d7', '#5799df', '#6aafe8', '#85c5f1', '#a0d8fa'],
+    limits: [-30, -27, -24, -21, -18, -15, -12, -9, -6, -3],
+    nearest: true,
+  },
+  700: {
+    colors: WARM_AND_COLD_ISOTHERM_COLORS,
+    limits: [-36, -27, -18, -9, 0, 3.75, 7.5, 11.25, 15],
+    gradientTicks: [-36, -27, -18, -9, 0, 6, 15],
+  },
+  850: {
+    colors: WARM_AND_COLD_ISOTHERM_COLORS,
+    limits: [-24, -18, -12, -6, 0, 6, 12, 18, 24],
+    gradientTicks: [-24, -18, -12, -6, 0, 6, 12, 18, 24],
+  },
+};
+
 export const ELEMENTS = {
   rain: {
     name: '降水量', unit: 'mm', accumulated: true,
@@ -55,8 +91,7 @@ export const ELEMENTS = {
   },
   theta_e: {
     name: '相当温位', unit: 'K', scale: 1, extendsBelow: true,
-    colors: ['#42346a', '#475392', '#4f78ab', '#66a4b5', '#94b791', '#c6be75', '#ebad64', '#df7c55', '#ac4847'],
-    limits: [240, 258, 276, 294, 312, 330, 348, 366, 384],
+    colors: THETA_E_COLORS, limits: THETA_E_STOPS, gradientTicks: THETA_E_STOPS,
   },
   omega: {
     name: '鉛直速度', unit: 'Pa/s', scale: 100, digits: 2, extendsBelow: true,
@@ -71,7 +106,7 @@ export const ELEMENTS = {
   },
 };
 
-ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温' };
+ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温', scale: 10 };
 ELEMENTS.upper_humidity = { ...ELEMENTS.humidity, name: '相対湿度' };
 ELEMENTS.curvature_vorticity = { ...ELEMENTS.vorticity, name: '曲率渦度' };
 ELEMENTS.shear_vorticity = { ...ELEMENTS.vorticity, name: 'シアー渦度' };
@@ -85,6 +120,8 @@ export function elementScale(element, level) {
     limits = Array.from({ length: spec.colors.length }, (_, i) => mid + (i - 4) * 120);
   }
   if (element === 'upper_temperature') {
+    const master = MASTER_TEMPERATURE_SCALES[level];
+    if (master) return { ...spec, ...master };
     const altitude = Math.min(11000, 44330 * (1 - (level / 1013.25) ** .1903));
     const mid = Math.round((15 - .0065 * altitude) / 10) * 10;
     limits = Array.from({ length: spec.colors.length }, (_, i) => mid + (i - 4) * 10);
@@ -110,10 +147,12 @@ function blendColor(from, to, fraction) {
   return '#' + rgb.toString(16).padStart(6, '0');
 }
 
-export function paletteColor({ colors, limits, extendsBelow, gradientTicks }, value) {
+export function paletteColor({ colors, limits, extendsBelow, gradientTicks, nearest }, value) {
   if (!Number.isFinite(value)) return '#7f8893';
   if (!colors) return null;
-  const level = limits.findLastIndex((limit) => value >= limit);
+  // When equally close to two isotherms, use the colder one, as the Master does.
+  const level = nearest ? limits.findLastIndex((limit, index) => value > (limits[index - 1] + limit) / 2)
+    : limits.findLastIndex((limit) => value >= limit);
   if (gradientTicks && level >= 0 && level < limits.length - 1) {
     const fraction = (value - limits[level]) / (limits[level + 1] - limits[level]);
     return blendColor(colors[level], colors[level + 1], fraction);

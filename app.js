@@ -1,8 +1,8 @@
-import { WeatherMap } from './map.js?v=theta-e';
-import { heightContourInterval, ISOBAR_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=theta-e';
+import { WeatherMap } from './map.js?v=thermal-scales';
+import { heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=thermal-scales';
 import {
   ELEMENTS, cellIndex, colorFor, elementScale, equivalentPotentialTemperature, layerFile, rainGrid, reading, relativeVorticity,
-} from './layers.js?v=theta-e';
+} from './layers.js?v=thermal-scales';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -228,7 +228,7 @@ function fieldLabel() {
 }
 
 function updateLegend() {
-  const { colors, limits, unit, gradientTicks } = elementScale(element, level);
+  const { colors, limits, unit, gradientTicks, nearest } = elementScale(element, level);
   const legend = byId('legend');
   legend.classList.toggle('dense-legend', element === 'wind');
   legend.classList.toggle('gradient-legend', Boolean(gradientTicks));
@@ -240,9 +240,10 @@ function updateLegend() {
   const heightLegend = byId('height-legend');
   heightLegend.hidden = contourOverlay() !== 'height';
   heightLegend.textContent = '等高度線 ' + heightContourInterval(level) + ' m間隔';
-  const thetaLegend = byId('theta-e-legend');
-  thetaLegend.hidden = element !== 'theta_e';
-  thetaLegend.textContent = '相当温位線 ' + THETA_E_INTERVAL + ' K間隔';
+  const thermalLegend = byId('thermal-contour-legend');
+  thermalLegend.hidden = element !== 'theta_e' && element !== 'upper_temperature';
+  thermalLegend.textContent = element === 'theta_e' ? '相当温位線 ' + THETA_E_INTERVAL + ' K間隔'
+    : '等温線 ' + TEMPERATURE_INTERVAL + ' ℃間隔';
   byId('wind-barb-legend').hidden = byId('wind-barb-settings').hidden = !windBarbOverlay();
   byId('wind-animation-legend').hidden = !windAnimationOverlay();
   const bar = byId('legend-bar');
@@ -258,7 +259,8 @@ function updateLegend() {
     ticks.replaceChildren(...gradientTicks.map((value) => {
       const tick = document.createElement('span');
       tick.style.left = offset(value);
-      tick.textContent = value < 0 ? '−' + Math.abs(value) : value > 0 ? '＋' + value : '0';
+      tick.textContent = value < 0 ? '−' + Math.abs(value)
+        : value > 0 && vorticityElements.has(element) ? '＋' + value : String(value);
       return tick;
     }));
     return;
@@ -272,7 +274,8 @@ function updateLegend() {
   ticks.replaceChildren(...limits.map((limit, i) => {
     const tick = document.createElement('span');
     const bounded = unit === '%' && limit === 100;
-    tick.textContent = limit + (i === limits.length - 1 && !bounded ? '+' : '');
+    tick.textContent = nearest ? String(limit).replace('-', '−')
+      : limit + (i === limits.length - 1 && !bounded ? '+' : '');
     return tick;
   }));
 }

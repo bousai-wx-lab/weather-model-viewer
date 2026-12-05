@@ -27,8 +27,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 27069,
-      "sha256": "abb6f86fae3cb968ea2eb072441b8a0ce503358138daff286fa16a5324d3d098",
+      "bytes": 27355,
+      "sha256": "028396560b51559475545c40378c1cf8d55163871427651b90ac0e6ae3c64ff8",
       "mime_type": "text/javascript"
     },
     {
@@ -51,26 +51,26 @@
     },
     {
       "path": "index.html",
-      "bytes": 18972,
-      "sha256": "9333413296cd40d77878e4531dc3929a1ead07cb0deb1d37c5edad70d8c0ad93",
+      "bytes": 19199,
+      "sha256": "8f1ab2ab1507380794a11fc5eb0526af9c4a0bdd3f1b703888f53fe24ee45a6f",
       "mime_type": "text/html"
     },
     {
       "path": "layers.js",
-      "bytes": 13795,
-      "sha256": "c23cc783278d999e2ea0118abfeaebce8055256956c62ba4b64cda34311d15d3",
+      "bytes": 15534,
+      "sha256": "54e6a2d5bc4adcad45c688e92ae1ef51f133ed96ad4bdb8fdb50d399cefcb460",
       "mime_type": "text/javascript"
     },
     {
       "path": "map.js",
-      "bytes": 21421,
-      "sha256": "3782846462d09eb8dbfffbee9953bf9bfb08bbd983274a1222e68482d0801800",
+      "bytes": 21746,
+      "sha256": "2127df37778621a3144c498ecdeec07922217eb3074aa927e78bea5fb0a9d5d3",
       "mime_type": "text/javascript"
     },
     {
       "path": "overlays.js",
-      "bytes": 27579,
-      "sha256": "a26b3ef4cee457b388894aa44af2469dadbf5a51d2afde9eb254177d93ff41a9",
+      "bytes": 27986,
+      "sha256": "33c28accfdd2ee0838637de07a7d505426d066ccd352de6b23537b53267bdd97",
       "mime_type": "text/javascript"
     },
     {

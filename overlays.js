@@ -1,7 +1,8 @@
-import { fieldAt, MISSING } from './layers.js?v=theta-e';
+import { fieldAt, MISSING } from './layers.js?v=thermal-scales';
 
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;
+export const TEMPERATURE_INTERVAL = 3;
 export const heightContourInterval = (level) => level <= 500 ? 30 : 10;
 const PRESSURE_STEP = ISOBAR_INTERVAL * 10;
 const CENTER_CONTRAST = 8; // 0.8 hPa above a saddle or below a ridge
@@ -9,6 +10,7 @@ const CENTER_COLORS = { H: '#83cfff', L: '#ff9b79' };
 const WIND_TIME_SCALE = 1 / 3;
 const PRESSURE_SMOOTHING_KM = 55;
 const HEIGHT_SMOOTHING_KM = 20;
+const THERMAL_SMOOTHING_KM = 20;
 const KM_PER_DEGREE = 111.32;
 const pairsByCase = [
   [], [[3, 0]], [[0, 1]], [[3, 1]], [[1, 2]], null, [[0, 2]], [[3, 2]],
@@ -53,9 +55,9 @@ function smoothAxis(source, width, height, horizontal, rowWeights) {
   return output;
 }
 
-function smoothGrid(grid, values, smoothingKm) {
+function smoothGrid(grid, values, smoothingKm, scale = 1) {
   const [, south, dx, dy, width, height] = grid;
-  const native = Float64Array.from(values, (value) => value === MISSING ? NaN : value);
+  const native = Float64Array.from(values, (value) => value === MISSING ? NaN : value / scale);
   const zonal = smoothAxis(native, width, height, true, (row) => {
     const latitude = (south + row * dy) * Math.PI / 180;
     return gaussianWeights(smoothingKm / (dx * KM_PER_DEGREE * Math.cos(latitude)));
@@ -113,11 +115,18 @@ export function heightFeatures(grid, values, level) {
   return upperContourFeatures(bands, isMajor, 60);
 }
 
-export function thetaEFeatures(grid, values) {
-  const bands = gridContours(grid, values, THETA_E_INTERVAL);
-  const isMajor = (value) => value % (4 * THETA_E_INTERVAL) === 0;
-  const style = { lineColor: '#9ce5e6', majorColor: '#bdf3f1', labelColor: '#c5fffa' };
-  return upperContourFeatures(bands, isMajor, 2 * THETA_E_INTERVAL, style);
+export function smoothThermalGrid(grid, values, scale) {
+  return smoothGrid(grid, values, THERMAL_SMOOTHING_KM, scale);
+}
+
+export function thermalContourFeatures(grid, values, element) {
+  const theta = element === 'theta_e';
+  const interval = theta ? THETA_E_INTERVAL : TEMPERATURE_INTERVAL;
+  const bands = gridContours(grid, values, interval);
+  const isMajor = (value) => value % (4 * interval) === 0;
+  const style = theta ? { lineColor: '#9ce5e6', majorColor: '#bdf3f1', labelColor: '#c5fffa' }
+    : { lineColor: '#f2d9b9', majorColor: '#ffe8c8', labelColor: '#ffebd8' };
+  return upperContourFeatures(bands, isMajor, 2 * interval, style);
 }
 
 function upperContourFeatures(bands, isMajor, labelInterval, style = {}) {

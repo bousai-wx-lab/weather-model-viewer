@@ -1,9 +1,9 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
-import { elementScale, fieldAt, paletteColor } from './layers.js?v=theta-e';
+import { elementScale, fieldAt, paletteColor } from './layers.js?v=thermal-scales';
 import {
   heightFeatures, nearPressureCenter, paintIsobars, paintStreamlines, paintUpperContours, paintWindBarbs,
-  pressureFeatures, thetaEFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=theta-e';
+  pressureFeatures, smoothThermalGrid, thermalContourFeatures, WindAnimation, windSampler,
+} from './overlays.js?v=thermal-scales';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -46,7 +46,7 @@ function strokeCoastline(context, path, scale) {
   context.stroke(path);
 }
 
-function rasterize(grid, element, fields, level) {
+function rasterize(grid, element, fields, spec, thermal) {
   const [, , , , width, height] = grid;
   const raster = document.createElement('canvas');
   raster.width = width;
@@ -54,13 +54,12 @@ function rasterize(grid, element, fields, level) {
   const context = raster.getContext('2d');
   const pixels = context.createImageData(width, height);
   const palette = new Map();
-  const spec = elementScale(element, level);
   for (let y = 0; y < height; y += 1) {
     const rowOffset = (height - 1 - y) * width;
     for (let x = 0; x < width; x += 1) {
       const source = rowOffset + x;
       const value = element === 'wind' ? Math.round(Math.hypot(fieldAt(fields.u, source), fieldAt(fields.v, source)) * 10) / 10
-        : fieldAt(fields[element], source, spec.scale);
+        : thermal?.[source] ?? fieldAt(fields[element], source, spec.scale);
       if (!palette.has(value)) {
         const color = paletteColor(spec, value);
         palette.set(value, color ? Number.parseInt(color.slice(1), 16) : null);
@@ -319,7 +318,7 @@ export class WeatherMap {
     const detailTiles = this.rasterBasemap.paint(context, this, this.rasterLayers);
     this.paintGraticule();
     const visible = this.layerVisible && this.opacity > 0 && this.frame;
-    if (visible && this.element !== 'pressure') this.paintField();
+    const thermal = visible && this.element !== 'pressure' ? this.paintField() : null;
     if (this.land) this.paintBorders(false, tiles);
     this.paintDetail(tiles, false);
     const contour = this.element === 'pressure' ? 'pressure' : this.overlay;
@@ -333,7 +332,7 @@ export class WeatherMap {
       && this.sampleWind;
     if (animate || this.windAnimation.sample) this.windAnimation.setView(animate || null, this.opacity, this.frame);
     const placedLabels = [];
-    if (visible && this.element === 'theta_e' && this.fields.theta_e) this.paintContours('theta_e', tiles, placedLabels);
+    if (thermal) this.paintContours(this.element, tiles, placedLabels, thermal);
     const centers = visible && contour && this.fields[contour] ? this.paintContours(contour, tiles, placedLabels) : [];
     this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.annotationContext.clearRect(0, 0, width, height);
@@ -460,13 +459,19 @@ export class WeatherMap {
     const key = element + '/' + this.frame;
     if (!this.images.has(key)) {
       if (this.images.size >= 18) this.images.delete(this.images.keys().next().value);
-      this.images.set(key, rasterize(this.grid, element, fields, this.level));
+      const spec = elementScale(element, this.level);
+      const thermal = element === 'theta_e' || element === 'upper_temperature'
+        ? smoothThermalGrid(this.grid, fields[element], spec.scale) : null;
+      const image = rasterize(this.grid, element, fields, spec, thermal);
+      this.images.set(key, { image, thermal });
     }
+    const { image, thermal } = this.images.get(key);
     c.save();
     c.globalAlpha = this.opacity * (element === 'wind' ? .72 : 1);
-    c.imageSmoothingEnabled = false;
-    c.drawImage(this.images.get(key), x1, y1, x2 - x1, y2 - y1);
+    c.imageSmoothingEnabled = Boolean(thermal);
+    c.drawImage(image, x1, y1, x2 - x1, y2 - y1);
     c.restore();
+    return thermal;
   }
 
   contourLandMask(tiles) {
@@ -491,13 +496,13 @@ export class WeatherMap {
     return pixels;
   }
 
-  paintContours(type, tiles, placedLabels) {
+  paintContours(type, tiles, placedLabels, thermal) {
     const key = type + '/' + this.frame;
     const isPressure = type === 'pressure';
     if (!this.contours.has(key)) {
       if (this.contours.size >= 6) this.contours.delete(this.contours.keys().next().value);
       const features = isPressure ? pressureFeatures(this.grid, this.fields.pressure)
-        : type === 'theta_e' ? thetaEFeatures(this.grid, this.fields.theta_e)
+        : thermal ? thermalContourFeatures(this.grid, thermal, type)
         : heightFeatures(this.grid, this.fields.height, this.level);
       this.contours.set(key, features);
     }
