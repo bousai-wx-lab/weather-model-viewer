@@ -1,5 +1,5 @@
-import { WeatherMap } from './map.js?v=thermal-scales';
-import { heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=thermal-scales';
+import { WeatherMap } from './map.js?v=pressure-center-stamps';
+import { heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=pressure-center-stamps';
 import {
   ELEMENTS, cellIndex, colorFor, elementScale, equivalentPotentialTemperature, layerFile, rainGrid, reading, relativeVorticity,
 } from './layers.js?v=thermal-scales';

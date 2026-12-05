@@ -3,7 +3,7 @@ import { elementScale, fieldAt, paletteColor } from './layers.js?v=thermal-scale
 import {
   heightFeatures, nearPressureCenter, paintIsobars, paintStreamlines, paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, thermalContourFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=thermal-scales';
+} from './overlays.js?v=pressure-center-stamps';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;

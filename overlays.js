@@ -360,15 +360,11 @@ function paintPressureCenters(context, markers) {
     context.fillStyle = CENTER_COLORS[type];
     context.lineWidth = 4;
     context.font = '750 22px system-ui';
-    context.strokeText(type, x, y - 10);
-    context.fillText(type, x, y - 10);
-    context.beginPath();
-    context.arc(x, y + 3, 2.2, 0, 2 * Math.PI);
-    context.stroke();
-    context.fill();
+    context.strokeText(type, x, y);
+    context.fillText(type, x, y);
     context.font = '670 12px system-ui';
-    context.strokeText(pressure, x, y + 15);
-    context.fillText(pressure, x, y + 15);
+    context.strokeText(pressure, x, y + 19);
+    context.fillText(pressure, x, y + 19);
   }
 }
 
