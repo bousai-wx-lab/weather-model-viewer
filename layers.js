@@ -58,6 +58,11 @@ export const ELEMENTS = {
     colors: ['#3455a0', '#487ccc', '#6aaddc', '#a4d0e1', '#e5e4e1', '#e5b894', '#d98963', '#c3614f', '#a54248'],
     limits: [-3, -2, -1, -.5, -.2, .2, .5, 1, 2],
   },
+  vorticity: {
+    name: '相対渦度', unit: '10⁻⁶ s⁻¹', scale: 1, digits: 0, extendsBelow: true,
+    colors: ['#344d9c', '#4e74be', '#73a5d0', '#b2d1e1', '#ebe8de', '#efc0a3', '#e79870', '#ca5b53', '#983747'],
+    limits: [-80, -60, -40, -20, -10, 10, 20, 40, 60],
+  },
 };
 
 ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温' };
@@ -119,6 +124,35 @@ export function rainGrid(frame, grid) {
 export function fieldAt(values, index, scale = 10) {
   const value = values?.[index];
   return value === undefined || value === MISSING ? NaN : value / scale;
+}
+
+export function relativeVorticity(grid, u, v) {
+  const [, south, dx, dy, width, height] = grid;
+  const radians = Math.PI / 180;
+  const radius = 6_371_000;
+  const gridSize = width * height;
+  const result = new Float32Array(u.length).fill(NaN);
+  const cosine = Array.from({ length: height }, (_, row) => Math.cos((south + row * dy) * radians));
+  const across = 1 / (2 * dx * radians);
+  const along = 1 / (2 * dy * radians);
+
+  // Upward curl on a sphere: [dv/dλ − d(u cosφ)/dφ] / (R cosφ).
+  // Rows run from south to north. Central differences need both neighbors.
+  for (let frame = 0; frame < result.length; frame += gridSize) {
+    for (let row = 1; row < height - 1; row += 1) {
+      const base = frame + row * width;
+      const toDisplayUnits = 1e6 / (radius * cosine[row]);
+      for (let col = 1; col < width - 1; col += 1) {
+        const index = base + col;
+        if (u[index] === MISSING || v[index] === MISSING) continue;
+        const dv = (fieldAt(v, index + 1) - fieldAt(v, index - 1)) * across;
+        const du = (fieldAt(u, index + width) * cosine[row + 1] -
+                    fieldAt(u, index - width) * cosine[row - 1]) * along;
+        result[index] = Math.round((dv - du) * toDisplayUnits);
+      }
+    }
+  }
+  return result;
 }
 
 export function reading(element, fields, cell) {

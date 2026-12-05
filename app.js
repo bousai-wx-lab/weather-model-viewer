@@ -1,6 +1,6 @@
 import { WeatherMap } from './map.js';
 import { ISOBAR_INTERVAL } from './overlays.js';
-import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading } from './layers.js';
+import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading, relativeVorticity } from './layers.js';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -137,6 +137,9 @@ function updateElementControls() {
   const humidity = level >= 300;
   byId('upper-humidity-option').hidden = !humidity;
   byId('upper-humidity-option').firstElementChild.disabled = !humidity;
+  const vorticity = upper && level === 500 && levels.includes(500);
+  byId('upper-vorticity-option').hidden = !vorticity;
+  byId('upper-vorticity-option').firstElementChild.disabled = !vorticity;
   const hasSurfaceAdditions = !upper && model?.layers?.revision >= 3;
   for (const label of byId('elements').querySelectorAll('[data-surface-addition]')) {
     const input = label.firstElementChild;
@@ -214,6 +217,7 @@ function updateLegend() {
   byId('unit').textContent = element === 'pressure' ? '等圧線（hPa）' : fieldLabel() + '（' + unit + '）';
   const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
   byId('legend-detail').textContent = element === 'omega' ? '− 上昇 ／ ＋ 下降'
+    : element === 'vorticity' ? '青は負 ／ 赤は正'
     : element === 'pressure' ? isobarLegend : pressureOverlay() ? '等圧線 ' + isobarLegend : '灰色　欠測';
   const bar = byId('legend-bar');
   const ticks = byId('legend-ticks');
@@ -242,7 +246,7 @@ function applyAppearance() {
 }
 
 function selectedFieldNames() {
-  const names = element === 'wind' ? ['u', 'v'] : element === 'rain' ? [] : [element];
+  const names = element === 'wind' || element === 'vorticity' ? ['u', 'v'] : element === 'rain' ? [] : [element];
   if (pressureOverlay() && element !== 'pressure') names.push('pressure');
   return names;
 }
@@ -253,7 +257,7 @@ function valuesFor(position) {
   const loaded = fieldLoads.get(layerReference());
   if (!loaded) return fields;
   const gridSize = model.grid[4] * model.grid[5];
-  for (const name of selectedFieldNames()) {
+  for (const name of element === 'vorticity' ? ['vorticity'] : selectedFieldNames()) {
     if (loaded.has(name)) fields[name] = loaded.get(name).subarray(position * gridSize, (position + 1) * gridSize);
   }
   return fields;
@@ -288,6 +292,7 @@ async function loadSelectedFields() {
   }
   const loaded = fieldLoads.get(ref);
   const needed = selectedFieldNames().filter((name) => !loaded.has(name));
+  const deriveVorticity = element === 'vorticity' && !loaded.has('vorticity');
   paintSelectedFrame();
   if (needed.length) updateLayerStatus('気象データを読み込み中');
   if (selectedPoint) {
@@ -301,9 +306,12 @@ async function loadSelectedFields() {
       needed.forEach((name, i) => loaded.set(name, fields[i]));
     }
     if (token !== activeDraw || expected !== model) return;
+    if (deriveVorticity) {
+      loaded.set('vorticity', relativeVorticity(expected.grid, loaded.get('u'), loaded.get('v')));
+    }
     updateLayerStatus('');
     paintSelectedFrame();
-    if (selectedPoint && needed.length) {
+    if (selectedPoint && (needed.length || deriveVorticity)) {
       renderPoint();
       updatePointTime();
     }
