@@ -1,12 +1,14 @@
-import { WeatherMap } from './map.js?v=upper-500';
-import { heightContourInterval, ISOBAR_INTERVAL } from './overlays.js?v=upper-500';
-import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading, relativeVorticity } from './layers.js?v=upper-500';
+import { WeatherMap } from './map.js?v=vorticity-components';
+import { heightContourInterval, ISOBAR_INTERVAL } from './overlays.js?v=vorticity-components';
+import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading, relativeVorticity } from './layers.js?v=vorticity-components';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
 const status = byId('status');
 const runControl = byId('run');
 const levelControl = byId('upper-level');
+const vorticityOptions = Array.from(document.querySelectorAll('[data-vorticity]'));
+const vorticityElements = new Set(vorticityOptions.map((label) => label.firstElementChild.value));
 const timeControl = byId('time');
 const timeline = byId('timeline');
 const play = byId('play');
@@ -141,8 +143,7 @@ function updateElementControls() {
   byId('upper-humidity-option').hidden = !humidity;
   byId('upper-humidity-option').firstElementChild.disabled = !humidity;
   const vorticity = upper && level === 500 && levels.includes(500);
-  byId('upper-vorticity-option').hidden = !vorticity;
-  byId('upper-vorticity-option').firstElementChild.disabled = !vorticity;
+  for (const label of vorticityOptions) label.hidden = label.firstElementChild.disabled = !vorticity;
   const hasSurfaceAdditions = !upper && model?.layers?.revision >= 3;
   for (const label of byId('elements').querySelectorAll('[data-surface-addition]')) {
     const input = label.firstElementChild;
@@ -224,7 +225,7 @@ function updateLegend() {
   byId('unit').textContent = element === 'pressure' ? '等圧線（hPa）' : fieldLabel() + '（' + unit + '）';
   const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
   byId('legend-detail').textContent = element === 'omega' ? '− 上昇 ／ ＋ 下降'
-    : element === 'vorticity' ? '青は負 ／ 赤は正'
+    : vorticityElements.has(element) ? '青は負 ／ 赤は正'
     : element === 'pressure' ? isobarLegend : contourOverlay() === 'pressure' ? '等圧線 ' + isobarLegend : '灰色　欠測';
   const heightLegend = byId('height-legend');
   heightLegend.hidden = contourOverlay() !== 'height';
@@ -271,7 +272,7 @@ function applyAppearance() {
 }
 
 function selectedFieldNames() {
-  const names = element === 'wind' || element === 'vorticity' ? ['u', 'v'] : element === 'rain' ? [] : [element];
+  const names = element === 'wind' || vorticityElements.has(element) ? ['u', 'v'] : element === 'rain' ? [] : [element];
   const overlay = contourOverlay();
   if (overlay && overlay !== element) names.push(overlay);
   return names;
@@ -284,7 +285,7 @@ function valuesFor(position) {
   if (!loaded) return fields;
   const gridSize = model.grid[4] * model.grid[5];
   const names = selectedFieldNames();
-  if (element === 'vorticity') names.push('vorticity');
+  if (vorticityElements.has(element)) names.push(element);
   for (const name of names) {
     if (loaded.has(name)) fields[name] = loaded.get(name).subarray(position * gridSize, (position + 1) * gridSize);
   }
@@ -320,7 +321,7 @@ async function loadSelectedFields() {
   }
   const loaded = fieldLoads.get(ref);
   const needed = selectedFieldNames().filter((name) => !loaded.has(name));
-  const deriveVorticity = element === 'vorticity' && !loaded.has('vorticity');
+  const vorticity = vorticityElements.has(element) && !loaded.has(element) ? element : null;
   paintSelectedFrame();
   if (needed.length) updateLayerStatus('気象データを読み込み中');
   if (selectedPoint) {
@@ -334,12 +335,12 @@ async function loadSelectedFields() {
       needed.forEach((name, i) => loaded.set(name, fields[i]));
     }
     if (token !== activeDraw || expected !== model) return;
-    if (deriveVorticity) {
-      loaded.set('vorticity', relativeVorticity(expected.grid, loaded.get('u'), loaded.get('v')));
+    if (vorticity) {
+      loaded.set(vorticity, relativeVorticity(expected.grid, loaded.get('u'), loaded.get('v'), vorticity));
     }
     updateLayerStatus('');
     paintSelectedFrame();
-    if (selectedPoint && (needed.length || deriveVorticity)) {
+    if (selectedPoint && (needed.length || vorticity)) {
       renderPoint();
       updatePointTime();
     }

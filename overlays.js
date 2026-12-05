@@ -1,4 +1,4 @@
-import { fieldAt, MISSING } from './layers.js?v=upper-500';
+import { fieldAt, MISSING } from './layers.js?v=vorticity-components';
 
 export const ISOBAR_INTERVAL = 2;
 export const heightContourInterval = (level) => level < 500 ? 30 : 10;

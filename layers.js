@@ -68,6 +68,8 @@ export const ELEMENTS = {
 
 ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温' };
 ELEMENTS.upper_humidity = { ...ELEMENTS.humidity, name: '相対湿度' };
+ELEMENTS.curvature_vorticity = { ...ELEMENTS.vorticity, name: '曲率渦度' };
+ELEMENTS.shear_vorticity = { ...ELEMENTS.vorticity, name: 'シアー渦度' };
 
 export function elementScale(element, level) {
   const spec = ELEMENTS[element];
@@ -143,7 +145,7 @@ export function fieldAt(values, index, scale = 10) {
   return value === undefined || value === MISSING ? NaN : value / scale;
 }
 
-export function relativeVorticity(grid, u, v) {
+export function relativeVorticity(grid, u, v, component = 'vorticity') {
   const [, south, dx, dy, width, height] = grid;
   const radians = Math.PI / 180;
   const radius = 6_371_000;
@@ -152,20 +154,41 @@ export function relativeVorticity(grid, u, v) {
   const cosine = Array.from({ length: height }, (_, row) => Math.cos((south + row * dy) * radians));
   const across = 1 / (2 * dx * radians);
   const along = 1 / (2 * dy * radians);
+  const totalOnly = component === 'vorticity';
 
   // Upward curl on a sphere: [dv/dλ − d(u cosφ)/dφ] / (R cosφ).
   // Rows run from south to north. Central differences need both neighbors.
   for (let frame = 0; frame < result.length; frame += gridSize) {
     for (let row = 1; row < height - 1; row += 1) {
       const base = frame + row * width;
-      const toDisplayUnits = 1e6 / (radius * cosine[row]);
+      const zonalRadius = radius * cosine[row];
+      const toDisplayUnits = 1e6 / zonalRadius;
       for (let col = 1; col < width - 1; col += 1) {
         const index = base + col;
         if (u[index] === MISSING || v[index] === MISSING) continue;
         const dv = (fieldAt(v, index + 1) - fieldAt(v, index - 1)) * across;
-        const du = (fieldAt(u, index + width) * cosine[row + 1] -
-                    fieldAt(u, index - width) * cosine[row - 1]) * along;
-        result[index] = Math.round((dv - du) * toDisplayUnits);
+        const northU = fieldAt(u, index + width);
+        const southU = fieldAt(u, index - width);
+        const du = (northU * cosine[row + 1] - southU * cosine[row - 1]) * along;
+        const total = Math.round((dv - du) * toDisplayUnits);
+        if (totalOnly) {
+          result[index] = total;
+          continue;
+        }
+
+        const eastward = fieldAt(u, index);
+        const northward = fieldAt(v, index);
+        const speedSquared = eastward ** 2 + northward ** 2;
+        if (speedSquared === 0) continue;
+        const ux = (fieldAt(u, index + 1) - fieldAt(u, index - 1)) * across / zonalRadius;
+        const vx = dv / zonalRadius;
+        const uy = (northU - southU) * along / radius;
+        const vy = (fieldAt(v, index + width) - fieldAt(v, index - width)) * along / radius;
+        // Shear is minus the speed gradient across the flow, toward its left.
+        const speedTimesDx = eastward * ux + northward * vx;
+        const speedTimesDy = eastward * uy + northward * vy;
+        const shear = Math.round(1e6 * (northward * speedTimesDx - eastward * speedTimesDy) / speedSquared);
+        result[index] = component === 'shear_vorticity' ? shear : total - shear;
       }
     }
   }
