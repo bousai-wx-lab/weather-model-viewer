@@ -450,11 +450,11 @@ function addWindBarb(stems, flags, x, y, east, north) {
   }
 }
 
-export function paintWindBarbs(context, map, grid, u, v) {
+export function paintWindBarbs(context, map, grid, u, v, spacingFactor = 1) {
   const [west, south, dx, dy, width, height] = grid;
   const [originX, originY] = map.pixel([west, south]);
   const [nextX, nextY] = map.pixel([west + dx, south + dy]);
-  const spacing = map.width < 560 ? 48 : 60;
+  const spacing = (map.width < 560 ? 48 : 60) * spacingFactor;
   const strideX = Math.max(1, Math.round(spacing / Math.abs(nextX - originX)));
   const strideY = Math.max(1, Math.round(spacing / Math.abs(nextY - originY)));
   const [left, top] = map.coordinates([-25, -25]);

@@ -1,5 +1,5 @@
-import { WeatherMap } from './map.js?v=wind-barbs';
-import { heightContourInterval, ISOBAR_INTERVAL } from './overlays.js?v=wind-barbs';
+import { WeatherMap } from './map.js?v=wind-overlays';
+import { heightContourInterval, ISOBAR_INTERVAL } from './overlays.js?v=wind-overlays';
 import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading, relativeVorticity } from './layers.js?v=vorticity-components';
 
 const byId = (id) => document.getElementById(id);
@@ -8,6 +8,8 @@ const status = byId('status');
 const runControl = byId('run');
 const levelControl = byId('upper-level');
 const windBarbs = byId('wind-barb-overlay');
+const windAnimation = byId('wind-animation-overlay');
+const windBarbDensity = byId('wind-barb-density');
 const vorticityOptions = Array.from(document.querySelectorAll('[data-vorticity]'));
 const vorticityElements = new Set(vorticityOptions.map((label) => label.firstElementChild.value));
 const timeControl = byId('time');
@@ -73,6 +75,7 @@ const contourOverlay = () => mode === 'upper'
   : (showPressure ? 'pressure' : null);
 const layerReference = () => level ? model?.levels[level] : model?.layers;
 const windBarbOverlay = () => windBarbs.checked && !windBarbs.disabled;
+const windAnimationOverlay = () => windAnimation.checked && !windAnimation.disabled;
 const runSignature = (run) => [run.run, run.layers?.sha256].join('/');
 
 applyAppearance();
@@ -162,7 +165,7 @@ function updateElementControls() {
   byId('pressure-control').hidden = upper || element === 'pressure';
   byId('height-control').hidden = !upper;
   byId('height-overlay').disabled = !model?.levels?.[level];
-  windBarbs.disabled = !layerReference();
+  windBarbs.disabled = windAnimation.disabled = !layerReference();
 }
 
 function chooseTimes(preferred) {
@@ -233,7 +236,8 @@ function updateLegend() {
   const heightLegend = byId('height-legend');
   heightLegend.hidden = contourOverlay() !== 'height';
   heightLegend.textContent = '等高度線 ' + heightContourInterval(level) + ' m間隔';
-  byId('wind-barb-legend').hidden = !windBarbOverlay();
+  byId('wind-barb-legend').hidden = byId('wind-barb-settings').hidden = !windBarbOverlay();
+  byId('wind-animation-legend').hidden = !windAnimationOverlay();
   const bar = byId('legend-bar');
   const ticks = byId('legend-ticks');
   bar.hidden = ticks.hidden = !colors;
@@ -278,7 +282,7 @@ function applyAppearance() {
 function selectedFieldNames() {
   const usesWind = element === 'wind' || vorticityElements.has(element);
   const names = usesWind ? ['u', 'v'] : element === 'rain' ? [] : [element];
-  if (!usesWind && windBarbOverlay()) names.push('u', 'v');
+  if (!usesWind && (windBarbOverlay() || windAnimationOverlay())) names.push('u', 'v');
   const overlay = contourOverlay();
   if (overlay && overlay !== element) names.push(overlay);
   return names;
@@ -302,7 +306,10 @@ function paintSelectedFrame() {
   if (!model) return;
   const frame = model.frames[index];
   const id = [mode, modelKey, model.run, frame.end, level, layerReference()?.sha256].join('/');
-  map.setFrame(model.grid, id, element, valuesFor(index), contourOverlay(), windMode, level, windBarbOverlay());
+  map.setFrame(model.grid, id, element, valuesFor(index), contourOverlay(), windMode, level, {
+    barbSpacing: windBarbOverlay() ? Number(windBarbDensity.value) : 0,
+    animation: windAnimationOverlay(),
+  });
 }
 
 function updateLayerStatus(message, failed = false) {
@@ -581,10 +588,13 @@ byId('height-overlay').addEventListener('change', (event) => {
   updateLegend();
   loadSelectedFields();
 });
-windBarbs.addEventListener('change', () => {
-  updateLegend();
-  loadSelectedFields();
-});
+for (const control of [windBarbs, windAnimation]) {
+  control.addEventListener('change', () => {
+    updateLegend();
+    loadSelectedFields();
+  });
+}
+windBarbDensity.addEventListener('change', paintSelectedFrame);
 for (const id of ['detail', 'terrain', 'aerial']) {
   byId(id + '-visible').addEventListener('change', updateBasemapLayers);
   byId(id + '-opacity').addEventListener('input', updateBasemapLayers);

@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=upper-500">
-  <script src="app.js?v=wind-barbs" type="module"></script>
+  <script src="app.js?v=wind-overlays" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -102,6 +102,11 @@
         <label class="check" id="pressure-control"><input id="pressure-overlay" type="checkbox"> 等圧線を重ねる</label>
         <label class="check" id="height-control" hidden><input id="height-overlay" type="checkbox" disabled> 等高度線を重ねる</label>
         <label class="check"><input id="wind-barb-overlay" type="checkbox" disabled> 風の矢羽根を重ねる</label>
+        <div id="wind-barb-settings" hidden>
+          <label class="field subfield" for="wind-barb-density">矢羽根の密度</label>
+          <select id="wind-barb-density"><option value="1.45">疎</option><option value="1" selected>標準</option><option value="0.68">密</option></select>
+        </div>
+        <label class="check"><input id="wind-animation-overlay" type="checkbox" disabled> 風のアニメーションを重ねる</label>
         <fieldset class="element-group wind-options" id="wind-options" hidden>
           <legend class="field">風の表示</legend>
           <div class="element-options">
@@ -169,6 +174,7 @@
             <div class="legend-ticks" id="legend-ticks" aria-hidden="true"></div>
             <div class="legend-label" id="height-legend" hidden></div>
             <div class="legend-label" id="wind-barb-legend" hidden>矢羽根（kt） 短5・長10・旗50</div>
+            <div class="legend-label" id="wind-animation-legend" hidden>風のアニメーション</div>
           </aside>
           <div class="map-foot"><div id="scale" class="map-scale"></div><button id="map-help" type="button" aria-haspopup="dialog">地理院ほか ⓘ</button></div>
         </div>
@@ -195,7 +201,7 @@
     <p>Upperでは、選んだ気圧面の高度、気温、風、鉛直速度、相対湿度を表示します。高度はジオポテンシャル高度（m）、鉛直速度は気圧座標での値（Pa/s）で、負が上昇、正が下降です。相対湿度は1000〜300 hPaの配信面で選べます。上層の風速は2 m/s刻みで、60 m/s以上は同じ色です。風の粒子は、選んだ時刻の風の流れを表します。</p>
     <p>500 hPaでは相対渦度、曲率渦度、シアー渦度を切り替えられます。風が曲がることによる曲率渦度と、流れを横切る風速差によるシアー渦度を足すと相対渦度になります。単位は10⁻⁶ s⁻¹です。3種類とも負は青、正は赤で、−500〜＋500の範囲を超える値は両端の色で表示します。灰色は計算できない格子です。</p>
     <p>「等高度線を重ねる」を選ぶと、500 hPaとそれより上空は30 m間隔、500 hPaより下層は10 m間隔の等高度線を表示します。線は周囲の格子を使って滑らかに描きます。500 hPaでは5400 m線と5700 m線を太く表示します。</p>
-    <p>「風の矢羽根を重ねる」を選ぶと、Surfaceは地上10 m、Upperは選んだ気圧面の風を矢羽根で表示します。軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。拡大すると、より近い間隔の格子点に矢羽根を表示します。</p>
+    <p>風の矢羽根とアニメーションは、Surfaceでは地上10 m、Upperでは選んだ気圧面の風を重ねます。矢羽根の軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。矢羽根の間隔は地図の拡大率と密度設定に応じて変わります。</p>
     <p>降雪量（推定）は、対象時刻の地上2 m気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算した値です。MSMは前1時間、GSMは前6時間の降水量を使います。雨と雪が混じる場合や積雪の変化は表せません。</p>
     <p>数値予報モデルの計算結果です。警報や防災情報は <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a> を確認してください。</p>
     <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。拡大時の地図 <a href="https://maps.gsi.go.jp/development/vt.html">国土地理院の最適化ベクトルタイル</a>（海岸線・水域・境界を表示）。詳細地図・地形・航空写真は <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院「地理院タイル」</a>（標準地図・色別標高図・陰影起伏図・写真）を使用しています。色別標高図の海域部は海上保安庁海洋情報部の資料を使用して作成しています。標準地図の小縮尺にはGEBCO、海上保安庁、VMAP0に由来する資料を含みます。写真にはLandsat 8画像（GSI、TSIC、GEO Grid/AIST、米国地質調査所）、GEBCOの海底地形、およびNASA LP DAAC・USGS EROSの世界衛星モザイク画像を含みます。GRUS画像（© Axelspace）。広域地図の海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。広域地図の県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>
