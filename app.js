@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=500hpa-overlays';
-import { createLayerStack } from './layer-stack.js?v=layer-drag';
-import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=500hpa-overlays';
+import { WeatherMap } from './map.js?v=upper-isotachs';
+import { createLayerStack } from './layer-stack.js?v=upper-isotachs';
+import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=upper-isotachs';
 import {
-  ELEMENTS, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
-} from './layers.js?v=complete-overlays';
+  ELEMENTS, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
+} from './layers.js?v=upper-isotachs';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -250,7 +250,7 @@ function updateLegend() {
   const spec = elementScale(element, level);
   const { unit, gradientTicks } = spec;
   const legend = byId('legend');
-  legend.classList.toggle('dense-legend', element === 'wind');
+  legend.classList.toggle('dense-legend', element === 'wind' && unit !== 'kt');
   legend.classList.toggle('gradient-legend', Boolean(gradientTicks));
   byId('unit').textContent = element === 'pressure' ? '等圧線（hPa）' : fieldLabel() + '（' + unit + '）';
   const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
@@ -258,7 +258,8 @@ function updateLegend() {
     : element === 'wet_area' ? 'T−Td < 3 ℃ · 露点に近いほど白'
     : element === 'pw' ? '地表〜300 hPa · 推定'
     : vorticityElements.has(element) ? '青は負 ／ 赤は正'
-    : element === 'pressure' ? isobarLegend : '灰色　欠測';
+    : element === 'pressure' ? isobarLegend
+    : unit === 'kt' ? '等風速線 ' + ISOTACH_INTERVAL + ' kt間隔' : '灰色　欠測';
   const thermalLegend = byId('thermal-contour-legend');
   thermalLegend.hidden = element !== 'theta_e' && element !== 'upper_temperature';
   thermalLegend.textContent = element === 'theta_e' ? '相当温位線 ' + THETA_E_INTERVAL + ' K間隔'
@@ -479,7 +480,7 @@ function showHover(point, pixels) {
     return;
   }
   const cell = cellIndex(primaryGrid(), point);
-  hover.textContent = reading(element, valuesFor(index), cell).label;
+  hover.textContent = reading(element, valuesFor(index), cell, level).label;
   hover.hidden = false;
   const x = Math.max(4, Math.min(pixels[0] + 15, canvas.clientWidth - hover.offsetWidth - 4));
   const y = Math.max(4, Math.min(pixels[1] + 17, canvas.clientHeight - hover.offsetHeight - 4));
@@ -510,7 +511,7 @@ function renderPoint() {
   pointScroll.hidden = element === 'rain_total';
   pointPanel.hidden = false;
   if (element === 'rain_total') return;
-  pointValues = model.frames.map((_, i) => reading(element, valuesFor(i), cell));
+  pointValues = model.frames.map((_, i) => reading(element, valuesFor(i), cell, level));
   const heading = document.createElement('tr');
   const timeHead = document.createElement('th');
   timeHead.scope = 'col';
@@ -553,7 +554,7 @@ function renderPoint() {
 function updatePointTime() {
   if (element === 'rain_total') {
     const cell = cellIndex(model.grid, selectedPoint);
-    byId('point-current').textContent = fieldLabel() + '  ' + reading(element, valuesFor(index), cell).label;
+    byId('point-current').textContent = fieldLabel() + '  ' + reading(element, valuesFor(index), cell, level).label;
     return;
   }
   const columns = pointTable.tHead.rows[0].cells;

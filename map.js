@@ -1,11 +1,11 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
-import { elementScale, fieldAt, paletteColor, WET_AREA_LIMIT } from './layers.js?v=complete-overlays';
+import { elementScale, fieldAt, ISOTACH_LEVELS, paletteColor, WET_AREA_LIMIT } from './layers.js?v=upper-isotachs';
 import {
-  coldIsothermFeatures, heightFeatures, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
+  coldIsothermFeatures, heightFeatures, isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
   paintStreamlines,
   paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, thermalContourFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=500hpa-overlays';
+} from './overlays.js?v=upper-isotachs';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -87,6 +87,33 @@ function rasterize(grid, element, fields, spec, thermal, hideMissing) {
   return raster;
 }
 
+function rasterizeIsotachs(grid, speed, spec) {
+  const [, , dx, dy, width, height] = grid;
+  const samples = Math.max(4, Math.round(16 * Math.max(dx, dy)));
+  const raster = document.createElement('canvas');
+  raster.width = (width - 1) * samples;
+  raster.height = (height - 1) * samples;
+  const context = raster.getContext('2d');
+  const image = context.createImageData(raster.width, raster.height);
+  const colors = spec.colors.map((color) => Number.parseInt(color.slice(1), 16));
+  for (let y = 0; y < raster.height; y += 1) {
+    const row = height - 1 - (y + .5) / samples;
+    for (let x = 0; x < raster.width; x += 1) {
+      const speedKt = isotachSpeedAt(grid, speed, (x + .5) / samples, row);
+      const band = spec.limits.findLastIndex((limit) => speedKt >= limit);
+      if (band < 0) continue;
+      const rgb = colors[band];
+      const i = 4 * (y * raster.width + x);
+      image.data[i] = rgb >> 16;
+      image.data[i + 1] = (rgb >> 8) & 255;
+      image.data[i + 2] = rgb & 255;
+      image.data[i + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  return raster;
+}
+
 export class WeatherMap {
   constructor(canvas, motionCanvas, annotationCanvas, scaleLabel, callbacks) {
     this.canvas = canvas;
@@ -101,7 +128,7 @@ export class WeatherMap {
     this.pointers = new Map();
     this.images = new Map();
     this.contours = new Map();
-    this.jetAxes = new Map();
+    this.isotachs = new Map();
     this.basemap = new BasemapTiles(() => this.draw());
     this.rasterBasemap = new RasterBasemap(() => this.draw());
     this.rasterLayers = [];
@@ -387,6 +414,8 @@ export class WeatherMap {
         if (layer.kind === 'primary') {
           if (this.element === 'pressure' && this.fields.pressure) {
             centers.push(...this.paintContours(this, tiles, placed, this.opacity));
+          } else if (this.element === 'wind' && ISOTACH_LEVELS.includes(this.level)) {
+            this.paintIsotachs(this, placed);
           } else {
             const thermal = this.paintField(this, this.opacity);
             if (thermal) this.paintContours(this, tiles, placed, this.opacity, thermal);
@@ -399,7 +428,8 @@ export class WeatherMap {
             this.context.restore();
           }
         } else if (layer.kind === 'raster') {
-          this.paintField(layer, layer.opacity);
+          if (layer.element === 'wind' && ISOTACH_LEVELS.includes(layer.level)) this.paintIsotachs(layer, placed);
+          else this.paintField(layer, layer.opacity);
         } else if (['streamlines', 'barbs', 'jet-axis'].includes(layer.kind)) {
           this.paintWindOverlay(layer, placed);
         } else {
@@ -470,12 +500,34 @@ export class WeatherMap {
     return { mask: this.contourLandMask(tiles), blocked, centers, reserved };
   }
 
-  jetFeatures(layer) {
-    if (!this.jetAxes.has(layer.frame)) {
-      if (this.jetAxes.size >= 12) this.jetAxes.delete(this.jetAxes.keys().next().value);
-      this.jetAxes.set(layer.frame, jetAxisFeatures(layer.grid, layer.fields.u, layer.fields.v));
+  windAnalysis({ frame, grid, fields: { u, v } }) {
+    if (!this.isotachs.has(frame)) {
+      if (this.isotachs.size >= 8) this.isotachs.delete(this.isotachs.keys().next().value);
+      this.isotachs.set(frame, isotachFeatures(grid, u, v));
     }
-    return this.jetAxes.get(layer.frame);
+    return this.isotachs.get(frame);
+  }
+
+  jetFeatures(layer) {
+    const analysis = this.windAnalysis(layer);
+    analysis.axes ??= jetAxisFeatures(layer.grid, analysis);
+    return analysis.axes;
+  }
+
+  paintIsotachs(layer, placed) {
+    if (!layer.fields.u || !layer.fields.v) return;
+    const analysis = this.windAnalysis(layer);
+    const [west, south, dx, dy, width, height] = layer.grid;
+    analysis.fill ??= rasterizeIsotachs(layer.grid, analysis.speed, elementScale('wind', layer.level));
+    const [left, top] = this.pixel([west, south + dy * (height - 1)]);
+    const [right, bottom] = this.pixel([west + dx * (width - 1), south]);
+    const c = this.context;
+    c.save();
+    c.globalAlpha = layer.opacity;
+    c.imageSmoothingEnabled = true;
+    c.drawImage(analysis.fill, left, top, right - left, bottom - top);
+    paintUpperContours(c, analysis, this, null, placed);
+    c.restore();
   }
 
   paintWindOverlay(layer, placedLabels) {
@@ -483,7 +535,7 @@ export class WeatherMap {
     const { grid, fields: { u, v } } = layer;
     c.save();
     c.globalAlpha = layer.opacity;
-    if (layer.kind === 'jet-axis') paintJetAxes(c, this.jetFeatures(layer), this, layer.level, placedLabels);
+    if (layer.kind === 'jet-axis') paintJetAxes(c, this.jetFeatures(layer), this, placedLabels);
     else if (layer.kind === 'barbs') paintWindBarbs(c, this, grid, u, v, layer.spacing);
     else paintStreamlines(c, this, windSampler(grid, u, v));
     c.restore();

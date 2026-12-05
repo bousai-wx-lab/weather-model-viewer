@@ -21,14 +21,14 @@
     },
     {
       "path": "README.md",
-      "bytes": 7779,
-      "sha256": "661a7a1810e495a3281a832e0dd79fcb60d6d30433c7bb1174ac899feb5c0faf",
+      "bytes": 8726,
+      "sha256": "f94f95a36fb552b75669417343e9582595d72a3e619cb058d48a4b05f49532eb",
       "mime_type": "text/markdown"
     },
     {
       "path": "app.js",
-      "bytes": 30400,
-      "sha256": "7f99b2f4f7860ca2637607820ff94f94d5faa03b0ad1864785b0a7716a2586b4",
+      "bytes": 30526,
+      "sha256": "2a6c4ab033ae3e19d523b54d384ee4373676a22ec0a1492dc150554594e6f6ce",
       "mime_type": "text/javascript"
     },
     {
@@ -51,32 +51,32 @@
     },
     {
       "path": "index.html",
-      "bytes": 27233,
-      "sha256": "6b1021f3c2001069062ab099d14f86e6456ae5b753e7f73b9040222af8f13386",
+      "bytes": 27422,
+      "sha256": "f027ff76df0f33197ac46127f3acb2463a92d9c8f0782b6ae8a00a6ee1ffce38",
       "mime_type": "text/html"
     },
     {
       "path": "layer-stack.js",
       "mime_type": "text/javascript",
-      "bytes": 26114,
-      "sha256": "c682adc3248c43abac307a39f107727ed5ff7486459deedf0096a0afe504c58d"
+      "bytes": 26400,
+      "sha256": "1bbc7e49648a76dea68a6cb2be0780111e7132a32e4297976e29f2b0b450f494"
     },
     {
       "path": "layers.js",
-      "bytes": 21631,
-      "sha256": "44078574c0dabe3c2701b532f242e86fcda8115074e4bc4f143f362b00c5806d",
+      "bytes": 22173,
+      "sha256": "8a1df74c8cdb11120cf5dd40bc97db1a8d7f970f42401407cffe43289b0e0ebc",
       "mime_type": "text/javascript"
     },
     {
       "path": "map.js",
-      "bytes": 29437,
-      "sha256": "b373fbc3fe01a0b487184d7092bdda509ee56d311628445661dfe8279bf2132c",
+      "bytes": 31673,
+      "sha256": "a2e3b08097049747c9d7a7990fe56c988bed7b680129c25adb32f7aa809a87d0",
       "mime_type": "text/javascript"
     },
     {
       "path": "overlays.js",
-      "bytes": 36879,
-      "sha256": "909fda19ade78b5af574cf5ea4bc86066601169935dfbb56924c3a26dfbb20ea",
+      "bytes": 48716,
+      "sha256": "751f3479d80337bdc331b870627d37b0587ffc82fc9f5d09c153c459ed08f94c",
       "mime_type": "text/javascript"
     },
     {

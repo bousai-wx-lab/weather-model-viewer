@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=layer-drag">
-  <script src="app.js?v=layer-drag" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=upper-isotachs">
+  <script src="app.js?v=upper-isotachs" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -141,6 +141,8 @@
             <div class="quick-grid quick-grid-levels" id="quick-upper"></div>
             <h5 id="quick-theta-label">相当温位</h5>
             <div class="quick-grid quick-grid-levels" id="quick-theta" role="group" aria-labelledby="quick-theta-label"></div>
+            <h5 id="quick-isotach-label">風速・等風速線</h5>
+            <div class="quick-grid" id="quick-isotach" role="group" aria-labelledby="quick-isotach-label"></div>
             <h5 id="quick-jet-label">強風軸</h5>
             <div class="quick-grid" id="quick-jet" role="group" aria-labelledby="quick-jet-label"></div>
             <h5 id="quick-cold-label">寒気の等温線</h5>

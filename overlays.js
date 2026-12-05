@@ -1,11 +1,10 @@
-import { fieldAt, MISSING } from './layers.js?v=complete-overlays';
+import { fieldAt, ISOTACH_INTERVAL, KNOTS_PER_MPS, MISSING } from './layers.js?v=upper-isotachs';
 
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;
 export const TEMPERATURE_INTERVAL = 3;
 export const WIND_PARTICLE_COLOR = '#e2fff2';
-export const JET_AXIS_LEVELS = [300, 250];
-export const JET_AXIS_MIN_SPEED = 35;
+export const JET_AXIS_MIN_KNOTS = 60;
 const COLD_ISOTHERM_COLORS = {
   500: {
     '-27': '#c3e5ff', '-30': '#a9d3ff', '-33': '#8cbaff', '-36': '#729fff',
@@ -154,6 +153,31 @@ export function coldIsothermFeatures(grid, values, pressure) {
     outline: 4.5, width: 2.5, dash: [5, 5],
   };
   return upperContourFeatures(bands, () => false, TEMPERATURE_INTERVAL, style);
+}
+
+export function isotachFeatures(grid, u, v) {
+  // Smooth at the same physical scale on both grids, then use one speed field for fill, lines and axes.
+  const east = smoothGrid(grid, u, 26);
+  const north = smoothGrid(grid, v, 26);
+  const speed = Float64Array.from(east, (value, i) => Math.hypot(value, north[i]) * KNOTS_PER_MPS / 10);
+  const bands = gridContours(grid, speed, ISOTACH_INTERVAL, ISOTACH_INTERVAL);
+  const style = {
+    outline: 2.35, outlineColor: '#e7f9ebd0', width: 1.05, lineColor: '#182d27',
+    labelColor: '#f1fff1', dash: [4, 3], linearly: true, labelOverLand: true,
+  };
+  return { ...upperContourFeatures(bands, () => false, ISOTACH_INTERVAL, style),
+    speed, direction: windSampler(grid, east, north) };
+}
+
+export function isotachSpeedAt([, , , , width, height], speed, x, y) {
+  if (x < 0 || x > width - 1 || y < 0 || y > height - 1) return NaN;
+  const col = Math.min(width - 2, Math.floor(x));
+  const row = Math.min(height - 2, Math.floor(y));
+  const i = row * width + col;
+  const east = x - col;
+  const north = y - row;
+  return (speed[i] * (1 - east) + speed[i + 1] * east) * (1 - north) +
+    (speed[i + width] * (1 - east) + speed[i + width + 1] * east) * north;
 }
 
 function upperContourFeatures(bands, isMajor, labelInterval, style = {}) {
@@ -406,7 +430,7 @@ export function paintPressureStamps(context, { centers }, map) {
 }
 
 function paintContourLines(context, bands, map, isMajor, {
-  outline, width, majorColor = '#fff2c7', lineColor = '#e1e6ec', levelColor, dash = [],
+  outline, width, outlineColor = '#111922ce', linearly = false, majorColor = '#fff2c7', lineColor = '#e1e6ec', levelColor, dash = [],
 }) {
   context.lineJoin = 'round';
   context.lineCap = 'round';
@@ -417,10 +441,14 @@ function paintContourLines(context, bands, map, isMajor, {
     context.beginPath();
     for (const { points, closed } of contours) {
       const pixels = points.map((point) => map.pixel(point));
-      drawContour(context, pixels, closed);
+      if (linearly) {
+        context.moveTo(...pixels[0]);
+        for (const point of pixels.slice(1)) context.lineTo(...point);
+        if (closed) context.closePath();
+      } else drawContour(context, pixels, closed);
     }
     context.lineWidth = major ? 2.5 : outline;
-    context.strokeStyle = '#111922ce';
+    context.strokeStyle = outlineColor;
     context.stroke();
     context.lineWidth = major ? 1.25 : width;
     context.strokeStyle = levelColor?.(level) ?? (major ? majorColor : lineColor);
@@ -507,7 +535,7 @@ function clearOfLand(mask, width, x, y, halfWidth, halfHeight) {
 export function paintUpperContours(context, { bands, isMajor, labelledBands, style }, map, landMask, placed) {
   context.save();
   paintContourLines(context, bands, map, isMajor, { outline: 1.35, width: .65, ...style });
-  if (landMask) {
+  if (landMask || style.labelOverLand) {
     prepareContourLabels(context);
     if (style.labelColor) context.fillStyle = style.labelColor;
     const halfHeight = 19;
@@ -517,7 +545,7 @@ export function paintUpperContours(context, { bands, isMajor, labelledBands, sty
         const candidates = visibleContourAnchors(contour, map, halfWidth, halfHeight);
         const anchor = candidates.find(({ x, y }) =>
           !placed.some(([px, py]) => Math.abs(px - x) < 43 && Math.abs(py - y) < 17) &&
-          clearOfLand(landMask, map.width, x, y, halfWidth, halfHeight));
+          (style.labelOverLand || clearOfLand(landMask, map.width, x, y, halfWidth, halfHeight)));
         if (!anchor) continue;
         const { x, y } = anchor;
         context.strokeText(level, x, y);
@@ -572,7 +600,7 @@ export function paintColdIsothermLabels(context, features, map, landMask, placed
 
 function addWindBarb(stems, flags, x, y, east, north) {
   const speed = Math.hypot(east, north);
-  const knots = Math.round(speed * 3600 / (1852 * 5)) * 5;
+  const knots = Math.round(speed * KNOTS_PER_MPS / 5) * 5;
   if (knots === 0) {
     stems.moveTo(x + 2.4, y);
     stems.arc(x, y, 2.4, 0, 2 * Math.PI);
@@ -669,11 +697,11 @@ export function windSampler(grid, u, v) {
   };
 }
 
-// The axis follows successive wind-speed crests across the local flow.
-// Distances are in km so both model grids are treated on comparable scales.
-const JET_STEP_KM = 65;
-const JET_SCAN_KM = 40;
-const JET_MIN_LENGTH_KM = 260;
+const JET_STEP_KM = 44;
+const JET_MIN_LENGTH_KM = 145;
+const JET_INSET_KT = .15;
+const JET_DUPLICATE_KM = 110;
+const JET_SADDLE_RISE_KT = 2.5;
 
 function jetOffset([lon, lat], [east, north], km) {
   return [lon + km * east / (KM_PER_DEGREE * Math.cos(lat * Math.PI / 180)), lat + km * north / KM_PER_DEGREE];
@@ -684,118 +712,352 @@ function jetDistance(a, b) {
   return KM_PER_DEGREE * Math.hypot((a[0] - b[0]) * cosine, a[1] - b[1]);
 }
 
-function flowAt(sample, point) {
-  const wind = sample(point);
-  if (!wind) return null;
-  const [east, down] = wind;
-  const speed = Math.hypot(east, down);
-  return speed >= JET_AXIS_MIN_SPEED ? { direction: [east / speed, -down / speed], speed } : null;
+function jetPoint(a, b, fraction) {
+  return [a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction];
 }
 
-function jetCore(sample, point, [east, north], prominence) {
-  const across = [-north, east];
-  const offsets = [-2, -1, 0, 1, 2].map((step) => step * JET_SCAN_KM);
-  const speeds = offsets.map((km) => {
-    const wind = sample(jetOffset(point, across, km));
-    return wind ? Math.hypot(...wind) : NaN;
-  });
-  if (!speeds.every(Number.isFinite)) return null;
-  const fastest = speeds.indexOf(Math.max(...speeds));
-  if (fastest === 0 || fastest === speeds.length - 1 ||
-      speeds[fastest] - Math.max(speeds[0], speeds.at(-1)) < prominence) return null;
-  const [left, peak, right] = speeds.slice(fastest - 1, fastest + 2);
-  const delta = (left - right) / (2 * (left - 2 * peak + right));
-  const core = jetOffset(point, across, offsets[fastest] + (Number.isFinite(delta) ? delta * JET_SCAN_KM : 0));
-  const flow = flowAt(sample, core);
-  return flow ? { point: core, ...flow } : null;
-}
-
-function followsWind(sample, a, b) {
-  for (const fraction of [.25, .5, .75, 1]) {
-    const point = [a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction];
-    const flow = flowAt(sample, point);
-    if (!flow || flow.direction[0] * (b[0] - a[0]) * Math.cos(point[1] * Math.PI / 180) +
-      flow.direction[1] * (b[1] - a[1]) < jetDistance(a, b) / KM_PER_DEGREE * .7) return false;
+function insideJetContour(points, [x, y]) {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [ax, ay] = points[i];
+    const [bx, by] = points[j];
+    if ((ay > y) !== (by > y) && x < ax + (bx - ax) * (y - ay) / (by - ay)) inside = !inside;
   }
-  return true;
+  return inside;
 }
 
-export function jetAxisFeatures(grid, u, v) {
-  const sample = windSampler(grid, smoothGrid(grid, u, 35), smoothGrid(grid, v, 35));
+function closedJetRegion(points, level, grid, sample) {
+  const [west, south, dx, dy] = grid;
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  let area = 0;
+  const edges = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    area += (a[0] - west) * (b[1] - south) - (b[0] - west) * (a[1] - south);
+    const x = (b[0] - a[0]) / dx;
+    const y = (b[1] - a[1]) / dy;
+    const length = Math.hypot(x, y);
+    if (length > .3) edges.push({ center: midpoint(a, b), x, y, length });
+    box[0] = Math.min(box[0], a[0]);
+    box[1] = Math.min(box[1], a[1]);
+    box[2] = Math.max(box[2], a[0]);
+    box[3] = Math.max(box[3], a[1]);
+  }
+  // A closed contour can also be the edge of a weak-wind hole.
+  const interior = Math.sign(area);
+  const probes = edges.sort((a, b) => b.length - a.length).slice(0, 9);
+  const vote = probes.reduce((total, { center: [lon, lat], x, y, length }) => {
+    const offset = .2 * interior / length;
+    const inner = sample([lon - y * dx * offset, lat + x * dy * offset]);
+    const outer = sample([lon + y * dx * offset, lat - x * dy * offset]);
+    return total + (Number.isFinite(inner - outer) ? Math.sign(inner - outer) : 0);
+  }, 0);
+  if (vote <= 0) return null;
+  return { level, points, contains: (point) => point[0] >= box[0] && point[0] <= box[2] &&
+    point[1] >= box[1] && point[1] <= box[3] && insideJetContour(points, point) };
+}
+
+function jetCrest(sample, point, [east, north], interval, prominence) {
+  const across = [-north, east];
+  const speeds = Array.from({ length: 9 }, (_, i) => sample(jetOffset(point, across, (i - 4) * interval)));
+  let best;
+  for (let i = 2; i <= 6; i += 1) {
+    const [left, center, right] = speeds.slice(i - 1, i + 2);
+    const shoulders = Math.max(Math.min(...speeds.slice(i - 2, i)), Math.min(...speeds.slice(i + 1, i + 3)));
+    if (center < JET_AXIS_MIN_KNOTS || !(center >= left && center >= right && center - shoulders >= prominence)) continue;
+    const delta = (left - right) / (2 * (left - 2 * center + right));
+    const offset = (i - 4 + (Number.isFinite(delta) ? delta : 0)) * interval;
+    // Prefer the continuation of this crest over a stronger parallel jet.
+    if (!best || Math.abs(offset) < Math.abs(best.offset)) best = { offset };
+  }
+  return best ? jetOffset(point, across, best.offset) : null;
+}
+
+export function jetAxisFeatures(grid, { bands, speed, direction }) {
   const [west, south, dx, dy, width, height] = grid;
-  const seeds = [];
+  const sample = ([lon, lat]) => isotachSpeedAt(grid, speed, (lon - west) / dx, (lat - south) / dy);
+  const flow = (point) => {
+    const vector = direction(point);
+    if (!vector) return null;
+    const length = Math.hypot(...vector);
+    return length > 0 ? [vector[0] / length, -vector[1] / length] : null;
+  };
+  const peaks = [];
+  const openSeeds = [];
+  const interval = Math.max(25, KM_PER_DEGREE * Math.max(dx * .8, dy) * .75);
   const rowStep = Math.max(1, Math.round(JET_STEP_KM / (KM_PER_DEGREE * dy)));
   const colStep = Math.max(1, Math.round(JET_STEP_KM / (KM_PER_DEGREE * dx * .8)));
-  for (let row = 1; row < height - 1; row += rowStep) {
-    for (let col = 1; col < width - 1; col += colStep) {
+  for (let row = 1; row < height - 1; row += 1) {
+    for (let col = 1; col < width - 1; col += 1) {
+      const i = row * width + col;
+      const value = speed[i];
+      if (!(value >= JET_AXIS_MIN_KNOTS)) continue;
       const point = [west + col * dx, south + row * dy];
-      const flow = flowAt(sample, point);
-      if (!flow) continue;
-      const core = jetCore(sample, point, flow.direction, 2);
-      if (core) seeds.push(core);
+      if ([-width - 1, -width, -width + 1, -1, 1, width - 1, width, width + 1]
+        .every((offset) => value >= speed[i + offset])) peaks.push({ point, value });
+      if ((row - 1) % rowStep || (col - 1) % colStep) continue;
+      const heading = flow(point);
+      const crest = heading && jetCrest(sample, point, heading, interval, 2);
+      if (!crest) continue;
+      const valueAtCrest = sample(crest);
+      const across = [-heading[1], heading[0]];
+      const shoulders = [-1, 1].map((sign) => {
+        const outer = sample(jetOffset(crest, across, sign * Math.max(125, 3 * interval)));
+        const inner = sample(jetOffset(crest, across, sign * 2 * interval));
+        return Number.isFinite(outer) ? outer : inner;
+      });
+      if (shoulders.every((shoulder) => valueAtCrest - shoulder >= 4)) openSeeds.push({ point: crest, value: valueAtCrest });
     }
   }
-  seeds.sort((a, b) => b.speed - a.speed);
+  peaks.sort((a, b) => b.value - a.value);
+  openSeeds.sort((a, b) => b.value - a.value);
+  const cores = [];
+  // Read the nested contours from the strongest outwards. Separate inner islands
+  // keep their own outline at a saddle instead of acquiring a common long axis.
+  const levels = [...bands.keys()].filter((level) => level >= JET_AXIS_MIN_KNOTS).sort((a, b) => b - a);
+  for (const level of levels) {
+    for (const { points, closed } of bands.get(level)) {
+      const region = closed && closedJetRegion(points, level, grid, sample);
+      if (!region) continue;
+      const nested = cores.filter(({ point }) => region.contains(point));
+      if (nested.length > 1) {
+        for (const core of nested) core.basin = region;
+      } else if (nested.length === 1) {
+        if (!nested[0].basin) nested[0].region = region;
+      } else {
+        const peak = peaks.find(({ point, value }) => value > level && region.contains(point));
+        if (peak) cores.push({ ...peak, region });
+      }
+    }
+  }
+
   const axes = [];
-  const covered = (point) => axes.some((axis) => axis.some((other) => jetDistance(point, other) < 105));
-  function trace(seed, sign) {
+  const covered = (point) => axes.some((axis) => axis.some((other, index) => {
+    if (!index) return jetDistance(point, other) < JET_DUPLICATE_KM;
+    const start = axis[index - 1];
+    const cosine = Math.cos(point[1] * Math.PI / 180);
+    const east = (other[0] - start[0]) * cosine;
+    const north = other[1] - start[1];
+    const projection = ((point[0] - start[0]) * cosine * east + (point[1] - start[1]) * north) /
+      (east * east + north * north);
+    return jetDistance(point, jetPoint(start, other, Math.min(1, Math.max(0, projection)))) < JET_DUPLICATE_KM;
+  }));
+  const basins = [...new Set(cores.map(({ basin }) => basin).filter(Boolean))];
+  const distinct = (point) => !basins.some((basin) => basin.contains(point));
+  const aligned = (a, b, allowed) => {
+    if (!allowed(a) || !allowed(b)) return false;
+    const [east, north] = [b[0] - a[0], b[1] - a[1]];
+    const intervals = Math.max(4, Math.ceil(jetDistance(a, b) / 12));
+    for (let i = 0; i <= intervals; i += 1) {
+      const point = jetPoint(a, b, i / intervals);
+      const heading = flow(point);
+      const dx = east * Math.cos(point[1] * Math.PI / 180);
+      if (!heading || !allowed(point) || heading[0] * dx + heading[1] * north < .72 * Math.hypot(dx, north)) return false;
+    }
+    return true;
+  };
+
+  function contourCap(points, crossing, [east, north]) {
+    const cosine = Math.cos(crossing[1] * Math.PI / 180);
+    const projected = ([x, y]) => KM_PER_DEGREE *
+      ((x - crossing[0]) * cosine * east + (y - crossing[1]) * north);
+    function shoulder(index, step) {
+      let previous = points[index];
+      let distance = 0;
+      for (let n = 0; n < points.length - 1 && distance < 75; n += 1) {
+        index = (index + step + points.length) % points.length;
+        const next = points[index];
+        distance += jetDistance(previous, next);
+        previous = next;
+      }
+      return previous;
+    }
+    let cap;
+    let best = -Infinity;
+    for (let i = 0; i < points.length; i += 1) {
+      const point = points[i];
+      const distance = jetDistance(crossing, point);
+      if (distance > JET_STEP_KM) continue;
+      const forward = projected(point);
+      if (forward - Math.max(projected(shoulder(i, -1)), projected(shoulder(i, 1))) < 3) continue;
+      const score = forward - distance;
+      if (score > best) {
+        best = score;
+        cap = point;
+      }
+    }
+    return cap;
+  }
+
+  function trace(start, sign, allowed, boundary, split) {
     const points = [];
-    let current = seed;
-    for (let step = 0; step < 100; step += 1) {
-      const center = jetOffset(current.point, current.direction, sign * JET_STEP_KM);
-      const next = jetCore(sample, center, current.direction, .8);
-      if (!next || covered(next.point) ||
-        points.slice(0, -2).some((point) => jetDistance(point, next.point) < JET_STEP_KM)) break;
-      const [start, end] = sign > 0 ? [current.point, next.point] : [next.point, current.point];
-      if (!followsWind(sample, start, end)) break;
-      points.push(next.point);
-      current = next;
+    let current = start;
+    let coasted = 0;
+    let weakest = sample(start);
+    let valley = -1;
+    const confirmed = (a, b) => sign > 0 ? aligned(a, b, allowed) : aligned(b, a, allowed);
+    for (let step = 0; step < 130; step += 1) {
+      const firstHeading = flow(current);
+      if (!firstHeading) break;
+      const halfway = jetOffset(current, firstHeading, sign * JET_STEP_KM / 2);
+      const heading = flow(halfway) ?? firstHeading;
+      const predicted = jetOffset(current, heading, sign * JET_STEP_KM);
+      const crest = jetCrest(sample, predicted, heading, interval, .75);
+      const next = crest && confirmed(current, crest) ? crest : null;
+      if (!next && !allowed(predicted)) {
+        // Approach the convex end along the flow and stop on its strong side.
+        const lastInside = (target) => {
+          let lower = 0;
+          let upper = 1;
+          for (let i = 0; i < 11; i += 1) {
+            const fraction = (lower + upper) / 2;
+            if (confirmed(current, jetPoint(current, target, fraction))) lower = fraction;
+            else upper = fraction;
+          }
+          return jetPoint(current, target, lower);
+        };
+        let end = lastInside(predicted);
+        if (boundary) {
+          const cap = contourCap(boundary.points, end, heading.map((component) => component * sign));
+          if (cap) {
+            const tip = lastInside(cap);
+            if (jetDistance(cap, tip) < 3) end = tip;
+          }
+        }
+        if (jetDistance(current, end) > 5) points.push(end);
+        break;
+      }
+      if (!next && (coasted >= 2 || !confirmed(current, predicted))) break;
+      coasted = next ? 0 : coasted + 1;
+      const point = next ?? predicted;
+      const strength = sample(point);
+      if (split && strength > weakest + JET_SADDLE_RISE_KT) {
+        // Stop on this side of the saddle when the next lobe strengthens again.
+        return points.slice(0, Math.max(0, valley));
+      }
+      if (strength < weakest) {
+        weakest = strength;
+        valley = points.length;
+      }
+      if ((!split && covered(point)) || jetDistance(start, point) < JET_STEP_KM * .75 ||
+          points.slice(0, -2).some((other) => jetDistance(point, other) < JET_STEP_KM * .8)) break;
+      points.push(point);
+      current = point;
     }
     return points;
   }
-  for (const seed of seeds) {
-    if (covered(seed.point)) continue;
-    const axis = [...trace(seed, -1).reverse(), seed.point, ...trace(seed, 1)];
-    const length = axis.reduce((km, point, i) => km + (i ? jetDistance(axis[i - 1], point) : 0), 0);
-    if (length >= JET_MIN_LENGTH_KM) axes.push(axis);
+
+  function simplifyAxis(points, peak, allowed) {
+    const result = [points[0]];
+    let i = 0;
+    while (i < points.length - 1) {
+      let j = Math.min(points.length - 1, i + 4);
+      if (i < peak) j = Math.min(j, peak);
+      for (; j > i + 1; j -= 1) {
+        const chord = points.slice(i + 1, j);
+        if (!aligned(points[i], points[j], allowed)) continue;
+        const withinCore = chord.every((point, index) => {
+          const onLine = jetPoint(points[i], points[j], (index + 1) / (j - i));
+          return jetDistance(point, onLine) <= 18 && sample(onLine) >= sample(point) - 2;
+        });
+        if (withinCore) break;
+      }
+      result.push(points[j]);
+      i = j;
+    }
+    return result;
+  }
+
+  function curveAxis(points, allowed) {
+    // Shared tangents keep the main bends while still passing through each selected point.
+    const tangents = points.map((point, i) => {
+      const a = points[i - 1] ?? point;
+      const b = points[i + 1] ?? point;
+      const distance = jetDistance(a, b);
+      const incoming = i > 0 ? jetDistance(a, point) : Infinity;
+      const outgoing = i < points.length - 1 ? jetDistance(point, b) : Infinity;
+      const reach = Math.min(incoming, outgoing) / (3 * distance);
+      return [(b[0] - a[0]) * reach, (b[1] - a[1]) * reach];
+    });
+    const result = [points[0]];
+    for (let i = 1; i < points.length; i += 1) {
+      const a = points[i - 1];
+      const b = points[i];
+      const c1 = a.map((value, j) => value + tangents[i - 1][j]);
+      const c2 = b.map((value, j) => value - tangents[i][j]);
+      const steps = Math.max(2, Math.ceil(jetDistance(a, b) / 10));
+      const curve = Array.from({ length: steps }, (_, step) => {
+        const t = (step + 1) / steps;
+        const q = 1 - t;
+        return a.map((value, j) => q ** 3 * value + 3 * q ** 2 * t * c1[j] +
+          3 * q * t ** 2 * c2[j] + t ** 3 * b[j]);
+      });
+      const supported = curve.every((point, step) =>
+        aligned(curve[step - 1] ?? a, point, allowed) &&
+        sample(point) >= sample(jetPoint(a, b, (step + 1) / steps)) - 2);
+      result.push(...(supported ? curve : [b]));
+    }
+    return result;
+  }
+
+  for (const { point, region, basin } of [...cores, ...openSeeds]) {
+    if ((!basin && covered(point)) || (!region && !distinct(point))) continue;
+    const boundary = basin ?? (region?.level === JET_AXIS_MIN_KNOTS ? region : null);
+    const neighbors = basin ? cores.filter((other) => other.basin === basin && other.point !== point) : [];
+    const threshold = boundary?.level ?? JET_AXIS_MIN_KNOTS;
+    const allowed = (point) => sample(point) >= threshold - JET_INSET_KT &&
+      (boundary ? boundary.contains(point) : distinct(point)) &&
+      !neighbors.some((other) => other.region.contains(point));
+    if (!allowed(point)) continue;
+    const upstream = trace(point, -1, allowed, boundary, Boolean(basin)).reverse();
+    const downstream = trace(point, 1, allowed, boundary, Boolean(basin));
+    const raw = [...upstream, point, ...downstream];
+    const length = raw.reduce((km, point, i) => km + (i ? jetDistance(raw[i - 1], point) : 0), 0);
+    if (length < JET_MIN_LENGTH_KM) continue;
+    axes.push(curveAxis(simplifyAxis(raw, upstream.length, allowed), allowed));
   }
   return axes;
 }
 
-export function paintJetAxes(context, axes, map, level, placed) {
+export function paintJetAxes(context, axes, map, placed) {
   const line = new Path2D();
   const heads = new Path2D();
   for (const axis of axes) {
     const pixels = axis.map((point) => map.pixel(point));
-    drawContour(line, pixels, false);
-    let spacing = 80;
+    line.moveTo(...pixels[0]);
+    let tip;
+    let length = 0;
     for (let i = 1; i < pixels.length; i += 1) {
       const [x, y] = pixels[i];
+      line.lineTo(x, y);
       const dx = x - pixels[i - 1][0];
       const dy = y - pixels[i - 1][1];
-      const step = Math.hypot(dx, dy);
-      spacing += step;
-      if ((spacing < 105 && i < pixels.length - 1) || step === 0) continue;
-      if (x < 10 || x > map.width - 10 || y < 10 || y > map.height - 10) continue;
-      const ux = dx / step;
-      const uy = dy / step;
-      heads.moveTo(x, y);
-      heads.lineTo(x - 13 * ux - 6 * uy, y - 13 * uy + 6 * ux);
-      heads.lineTo(x - 13 * ux + 6 * uy, y - 13 * uy - 6 * ux);
-      heads.closePath();
-      placed.push([x, y]);
-      spacing = 0;
+      length += Math.hypot(dx, dy);
+      if (x >= 10 && x <= map.width - 10 && y >= 10 && y <= map.height - 10) tip = i;
     }
+    if (tip === undefined || length < 16) continue;
+    const [x, y] = pixels[tip];
+    const [px, py] = pixels[tip - 1];
+    const step = Math.hypot(x - px, y - py);
+    if (!step) continue;
+    const ux = (x - px) / step;
+    const uy = (y - py) / step;
+    heads.moveTo(x, y);
+    heads.lineTo(x - 12 * ux - 5 * uy, y - 12 * uy + 5 * ux);
+    heads.lineTo(x - 12 * ux + 5 * uy, y - 12 * uy - 5 * ux);
+    heads.closePath();
+    placed.push([x, y]);
   }
   context.lineCap = 'round';
   context.lineJoin = 'round';
-  context.strokeStyle = '#102b23';
+  context.strokeStyle = '#ffffff';
   context.lineWidth = 6;
   context.stroke(line);
-  context.lineWidth = 2;
-  context.stroke(heads);
-  context.strokeStyle = context.fillStyle = level === 300 ? '#72ec91' : '#15cda4';
   context.lineWidth = 3.5;
+  context.stroke(heads);
+  context.strokeStyle = context.fillStyle = '#ef2a34';
+  context.lineWidth = 3.4;
   context.stroke(line);
   context.fill(heads);
 }

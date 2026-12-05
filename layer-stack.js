@@ -1,8 +1,8 @@
-import { ELEMENTS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=complete-overlays';
+import { ELEMENTS, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=upper-isotachs';
 import {
   COLD_ISOTHERM_LEVELS, coldIsothermLegend, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
-  JET_AXIS_LEVELS, JET_AXIS_MIN_SPEED, WIND_PARTICLE_COLOR,
-} from './overlays.js?v=500hpa-overlays';
+  JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR,
+} from './overlays.js?v=upper-isotachs';
 
 const byId = (id) => document.getElementById(id);
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
@@ -54,7 +54,9 @@ const quickSections = [
   ] },
   { id: 'quick-theta', domain: 'upper', shortcuts: quickThetaLevels
     .map((level) => ({ choice: upperChoice('theta_e'), level, label: level + ' hPa' })) },
-  { id: 'quick-jet', domain: 'upper', shortcuts: JET_AXIS_LEVELS
+  { id: 'quick-isotach', domain: 'upper', shortcuts: ISOTACH_LEVELS
+    .map((level) => ({ choice: upperChoice('wind'), level, label: level + ' hPa' })) },
+  { id: 'quick-jet', domain: 'upper', shortcuts: ISOTACH_LEVELS
     .map((level) => ({ choice: upperChoice('wind', 'jet-axis'), level, label: level + ' hPa' })) },
   { id: 'quick-cold', domain: 'upper', shortcuts: COLD_ISOTHERM_LEVELS
     .map((level) => ({ choice: upperChoice('upper_temperature', 'cold-isotherms'), level, label: level + ' hPa' })) },
@@ -62,7 +64,7 @@ const quickSections = [
 
 function available({ field, kind }, level, modelKey, forecast) {
   if (kind === 'cold-isotherms') return COLD_ISOTHERM_LEVELS.includes(level);
-  if (kind === 'jet-axis') return JET_AXIS_LEVELS.includes(level);
+  if (kind === 'jet-axis') return ISOTACH_LEVELS.includes(level);
   if (['theta_e', 'upper_humidity', 'wet_area'].includes(field) && level < 300) return false;
   if (field.endsWith('vorticity') && level !== 500) return false;
   if (field === 'shortwave' && modelKey !== 'msm') return false;
@@ -511,8 +513,9 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     if (entry.kind === 'height') return heightContourInterval(view.level) + ' m間隔';
     if (entry.kind === 'barbs') return '短5・長10・旗50 kt';
     if (entry.kind === 'cold-isotherms') return coldIsothermLegend(view.level) + '（太点線）';
-    if (entry.kind === 'jet-axis') {
-      return (view.level === 300 ? '黄緑' : '青緑') + 'の矢印 · ' + JET_AXIS_MIN_SPEED + ' m/s以上の強風帯の芯を推定';
+    if (entry.kind === 'jet-axis') return JET_AXIS_MIN_KNOTS + ' ktを目安に強風帯の芯を推定 · 矢印は下流向き';
+    if (entry.field === 'wind' && entry.kind === 'raster' && ISOTACH_LEVELS.includes(view.level)) {
+      return '等風速線 ' + ISOTACH_INTERVAL + ' kt間隔';
     }
     if (entry.field === 'wet_area') return 'T−Td < 3 ℃ · 露点に近いほど白';
     if (entry.field === 'omega') return 'Pa/s · 負が上昇、正が下降';

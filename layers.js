@@ -1,4 +1,12 @@
 export const MISSING = -32768;
+export const KNOTS_PER_MPS = 3600 / 1852;
+export const ISOTACH_LEVELS = [300, 250];
+export const ISOTACH_INTERVAL = 20;
+const UPPER_WIND_SCALE = {
+  unit: 'kt',
+  colors: ['#b9e4cf', '#79ca9d', '#49b478', '#249456', '#08703c'],
+  limits: [40, 60, 80, 100, 120],
+};
 const CLOUD_PALETTE = {
   unit: '%', scale: 1, digits: 0,
   colors: ['#263c52', '#3e5870', '#526c88', '#6887a1', '#86a0b8', '#a8bdcc', '#cad7de', '#edf1ed', '#fffef6'],
@@ -134,13 +142,15 @@ export function elementScale(element, level) {
     const mid = Math.round((15 - .0065 * altitude) / 10) * 10;
     limits = Array.from({ length: spec.colors.length }, (_, i) => mid + (i - 4) * 10);
   }
+  if (element === 'wind' && ISOTACH_LEVELS.includes(level)) return { ...spec, ...UPPER_WIND_SCALE };
   if (element === 'wind' && level) limits = limits.map((value) => value * 2);
   return { ...spec, limits };
 }
 
 export function colorFor(element, value, level) {
   if (value === null) return null;
-  return paletteColor(elementScale(element, level), value);
+  const spec = elementScale(element, level);
+  return paletteColor(spec, spec.unit === 'kt' ? value * KNOTS_PER_MPS : value);
 }
 
 function blendColor(from, to, fraction) {
@@ -280,7 +290,7 @@ export function relativeVorticity(grid, u, v, component = 'vorticity') {
   return result;
 }
 
-export function reading(element, fields, cell) {
+export function reading(element, fields, cell, level) {
   if (!cell) return { label: '範囲外', value: null };
   if (element === 'wind') {
     const u = fieldAt(fields.u, cell.index);
@@ -290,7 +300,8 @@ export function reading(element, fields, cell) {
     const compass = ['北', '北北東', '北東', '東北東', '東', '東南東', '南東', '南南東',
       '南', '南南西', '南西', '西南西', '西', '西北西', '北西', '北北西'];
     const from = Math.round((Math.atan2(-u, -v) * 180 / Math.PI + 360) / 22.5) % 16;
-    const label = (value < .3 ? '静穏' : compass[from]) + ' ' + value.toFixed(1) + ' m/s';
+    const speed = ISOTACH_LEVELS.includes(level) ? (value * KNOTS_PER_MPS).toFixed(1) + ' kt' : value.toFixed(1) + ' m/s';
+    const label = (value < .3 ? '静穏' : compass[from]) + ' ' + speed;
     return { label, value };
   }
   const { scale, digits = 1, unit } = ELEMENTS[element];
