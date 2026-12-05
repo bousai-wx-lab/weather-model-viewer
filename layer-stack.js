@@ -1,12 +1,21 @@
 import { ELEMENTS, elementFrame, elementScale, loadElement } from './layers.js?v=layer-stack';
-import { heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=surface-overlays';
+import {
+  COLD_ISOTHERM_PRESSURE, COLD_ISOTHERMS, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
+} from './overlays.js?v=quick-overlays';
 
 const byId = (id) => document.getElementById(id);
 const surfacePrecipitationAndClouds = ['rain', 'cloud_total', 'cloud_high', 'cloud_mid', 'cloud_low'];
+const thetaLevels = [850, 900, 925, 950, 975, 1000];
+const vorticityFields = ['vorticity', 'curvature_vorticity', 'shear_vorticity'];
 const upperFields = [
-  'theta_e', 'height', 'upper_temperature', 'upper_humidity', 'omega', 'vorticity', 'curvature_vorticity', 'shear_vorticity',
+  'theta_e', 'height', 'upper_temperature', 'upper_humidity', 'omega', ...vorticityFields,
 ];
 const filled = (field) => ({ field, name: ELEMENTS[field].name, kind: 'raster' });
+const surfaceShortcuts = [
+  ...surfacePrecipitationAndClouds.map((field) => ({ ...filled(field), allowOverPrimary: true })),
+  { field: 'pressure', name: 'L・Hスタンプのみ', kind: 'pressure-stamps', allowOverPrimary: true },
+  { field: 'pressure', name: '等圧線＋L・Hスタンプ', kind: 'pressure', allowOverPrimary: true },
+];
 const windOptions = [
   { field: 'wind', name: '風速', kind: 'raster' },
   { field: 'wind', name: '風の矢羽根', kind: 'barbs' },
@@ -15,9 +24,7 @@ const windOptions = [
 ];
 const options = {
   surface: [
-    ...surfacePrecipitationAndClouds.map((field) => ({ ...filled(field), allowOverPrimary: true })),
-    { field: 'pressure', name: 'L・Hスタンプのみ', kind: 'pressure-stamps', allowOverPrimary: true },
-    { field: 'pressure', name: '等圧線＋L・Hスタンプ', kind: 'pressure', allowOverPrimary: true },
+    ...surfaceShortcuts,
     ...['temperature', 'snow', 'humidity', 'shortwave'].map(filled),
     ...windOptions,
   ],
@@ -25,16 +32,41 @@ const options = {
     ...upperFields.map(filled),
     { field: 'height', name: '等高度線', kind: 'height' },
     { field: 'upper_temperature', name: '等温線', kind: 'thermal' },
+    { field: 'upper_temperature', name: '寒気の等温線（' + COLD_ISOTHERMS + '）', kind: 'cold-isotherms' },
     { field: 'theta_e', name: '相当温位線', kind: 'thermal' },
     ...windOptions,
   ],
 };
 
-function available({ field }, level, modelKey, forecast) {
+const upperChoice = (field, kind = 'raster') => options.upper.find((option) => option.field === field && option.kind === kind);
+const quickSections = [
+  { id: 'quick-surface', domain: 'surface', shortcuts: surfaceShortcuts.map((choice) => ({ choice })) },
+  { id: 'quick-theta', domain: 'upper', shortcuts: thetaLevels
+    .map((level) => ({ choice: upperChoice('theta_e'), level, label: level + ' hPa' })) },
+  { id: 'quick-vorticity', domain: 'upper', shortcuts: vorticityFields
+    .map((field) => ({ choice: upperChoice(field), level: 500 })) },
+  { id: 'quick-upper', domain: 'upper', shortcuts: [
+    { choice: upperChoice('omega'), level: 700, label: '700 hPa 鉛直流' },
+    { choice: upperChoice('upper_temperature', 'cold-isotherms'), level: COLD_ISOTHERM_PRESSURE,
+      label: COLD_ISOTHERM_PRESSURE + ' hPa 寒気の等温線' },
+  ] },
+];
+
+function groupFor({ kind }) {
+  return kind === 'raster' ? 'raster' : kind === 'animation' ? 'motion' : 'annotations';
+}
+
+function available({ field, kind }, level, modelKey, forecast) {
+  if (kind === 'cold-isotherms') return level === COLD_ISOTHERM_PRESSURE;
   if ((field === 'theta_e' || field === 'upper_humidity') && level < 300) return false;
   if (field.endsWith('vorticity') && level !== 500) return false;
   if (field === 'shortwave' && modelKey !== 'msm') return false;
   return !(field.startsWith('cloud_') || field === 'shortwave') || forecast?.layers?.revision >= 3;
+}
+
+function allowOverPrimary(entry, level) {
+  return entry.allowOverPrimary || (entry.field === 'theta_e' && thetaLevels.includes(level)) ||
+    vorticityFields.includes(entry.field) || (entry.field === 'omega' && level === 700);
 }
 
 function layerName(entry, level) {
@@ -48,13 +80,35 @@ export function createLayerStack({ repaint, current, renderScale }) {
   const fieldSelect = byId('overlay-field');
   const add = byId('overlay-add');
   const commit = byId('overlay-confirm');
-  const addRain = byId('rain-overlay');
+  const quick = byId('overlay-quick');
+  const quickPanel = byId('overlay-quick-panel');
   const legend = byId('overlay-legends');
   const lists = { raster: byId('overlay-colors'), annotations: byId('overlay-annotations'), motion: byId('overlay-motion') };
   const groups = { raster: [], annotations: [], motion: [] };
   let sequence = 0;
   let choices = [];
   let legendKey = '';
+  const quickButtons = quickSections.flatMap(({ id, domain: domainName, shortcuts }) => shortcuts.map((shortcut) => {
+    const { choice, label } = shortcut;
+    const levelValue = shortcut.level?.toString();
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label ?? choice.name;
+    button.setAttribute('aria-label', layerName({ ...choice, domain: domainName }, shortcut.level));
+    function existing() {
+      return groups[groupFor(choice)].find((entry) => equivalent(entry, domainName, choice, levelValue));
+    }
+    button.addEventListener('click', () => {
+      const entry = existing();
+      if (!entry) addLayer(domainName, choice, levelValue);
+      else {
+        entry.enabled.checked = !entry.enabled.checked;
+        entry.enabled.dispatchEvent(new Event('change'));
+      }
+    });
+    byId(id).append(button);
+    return { ...shortcut, button, existing };
+  }));
 
   function selectedLevel() {
     if (domain.value === 'surface') return undefined;
@@ -69,7 +123,14 @@ export function createLayerStack({ repaint, current, renderScale }) {
   function setAvailable() {
     const state = current();
     add.disabled = !state;
-    addRain.disabled = !state || groups.raster.some((entry) => entry.field === 'rain');
+    quick.disabled = !state;
+    for (const { button, choice, level, existing } of quickButtons) {
+      const pressed = existing()?.enabled.checked ?? false;
+      const supported = state && (!level || state.levels.includes(level)) && available(choice, level, state.key, state.surface);
+      button.setAttribute('aria-pressed', String(pressed));
+      button.disabled = !pressed && !supported;
+      button.title = supported ? '' : 'このモデル・気圧面では配信なし';
+    }
   }
 
   function updatePicker() {
@@ -120,7 +181,7 @@ export function createLayerStack({ repaint, current, renderScale }) {
   }
 
   function addLayer(domainName, choice, levelValue) {
-    const kind = choice.kind === 'raster' ? 'raster' : choice.kind === 'animation' ? 'motion' : 'annotations';
+    const kind = groupFor(choice);
     const group = groups[kind];
     if (group.some((entry) => equivalent(entry, domainName, choice, levelValue))) return;
     const id = 'weather-overlay-' + ++sequence;
@@ -210,7 +271,7 @@ export function createLayerStack({ repaint, current, renderScale }) {
       setStatus(entry, '主表示でUpperを選ぶと表示します');
       return null;
     }
-    if (!entry.allowOverPrimary && entry.kind === 'raster' && entry.domain === state.domain &&
+    if (!allowOverPrimary(entry, level) && entry.kind === 'raster' && entry.domain === state.domain &&
         level === state.level && entry.field === state.element) {
       setStatus(entry, '主表示に表示中');
       return null;
@@ -262,6 +323,8 @@ export function createLayerStack({ repaint, current, renderScale }) {
     if (entry.kind === 'pressure-stamps') return '高・低気圧の中心';
     if (entry.kind === 'height') return heightContourInterval(view.level) + ' m間隔';
     if (entry.kind === 'barbs') return '短5・長10・旗50 kt';
+    if (entry.kind === 'cold-isotherms') return COLD_ISOTHERMS + '（太点線）';
+    if (entry.field === 'omega') return 'Pa/s · 負が上昇、正が下降';
     if (entry.kind === 'thermal') {
       return entry.field === 'theta_e' ? THETA_E_INTERVAL + ' K間隔' : TEMPERATURE_INTERVAL + ' ℃間隔';
     }
@@ -308,7 +371,10 @@ export function createLayerStack({ repaint, current, renderScale }) {
   }
 
   add.addEventListener('click', openPicker);
-  addRain.addEventListener('click', () => addLayer('surface', options.surface[0])?.enabled.focus());
+  quick.addEventListener('click', () => {
+    quickPanel.hidden = !quickPanel.hidden;
+    quick.setAttribute('aria-expanded', String(!quickPanel.hidden));
+  });
   byId('overlay-cancel').addEventListener('click', () => dialog.close());
   domain.addEventListener('change', updatePicker);
   levelSelect.addEventListener('change', updatePicker);

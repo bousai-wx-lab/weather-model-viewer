@@ -1,9 +1,10 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
 import { elementScale, fieldAt, paletteColor } from './layers.js?v=layer-stack';
 import {
-  heightFeatures, nearPressureCenter, paintIsobars, paintPressureStamps, paintStreamlines, paintUpperContours, paintWindBarbs,
+  coldIsothermFeatures, heightFeatures, nearPressureCenter, paintIsobars, paintPressureStamps, paintStreamlines,
+  paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, thermalContourFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=surface-overlays';
+} from './overlays.js?v=quick-overlays';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -339,7 +340,7 @@ export class WeatherMap {
     const centers = baseVisible && this.element === 'pressure' && this.fields.pressure
       ? this.paintContours(this, tiles, placedLabels, this.opacity) : [];
     for (const layer of overlays) {
-      if (layer.kind === 'pressure' || layer.kind === 'pressure-stamps' || layer.kind === 'height' || layer.kind === 'thermal') {
+      if (['pressure', 'pressure-stamps', 'height', 'thermal', 'cold-isotherms'].includes(layer.kind)) {
         centers.push(...this.paintContours(layer, tiles, placedLabels, layer.opacity));
       }
       if (layer.kind === 'streamlines' || layer.kind === 'barbs') {
@@ -539,15 +540,17 @@ export class WeatherMap {
   }
 
   paintContours({ element: type, grid, fields, frame, level, kind }, tiles, placedLabels, opacity, thermal) {
-    const key = type + '/' + frame;
+    const cold = kind === 'cold-isotherms';
+    const fieldKey = type + '/' + frame;
+    const key = cold ? kind + '/' + fieldKey : fieldKey;
     const isPressure = type === 'pressure';
     if (!this.contours.has(key)) {
       if (this.contours.size >= 6) this.contours.delete(this.contours.keys().next().value);
-      const display = thermal ?? (kind === 'thermal'
-        ? this.images.get(type + '/' + frame)?.thermal ?? smoothThermalGrid(grid, fields[type], elementScale(type, level).scale)
+      const display = thermal ?? (kind === 'thermal' || cold
+        ? this.images.get(fieldKey)?.thermal ?? smoothThermalGrid(grid, fields[type], elementScale(type, level).scale)
         : null);
       const features = isPressure ? pressureFeatures(grid, fields.pressure)
-        : display ? thermalContourFeatures(grid, display, type)
+        : display ? (cold ? coldIsothermFeatures(grid, display) : thermalContourFeatures(grid, display, type))
         : heightFeatures(grid, fields.height, level);
       this.contours.set(key, features);
     }

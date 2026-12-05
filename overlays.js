@@ -3,6 +3,8 @@ import { fieldAt, MISSING } from './layers.js?v=layer-stack';
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;
 export const TEMPERATURE_INTERVAL = 3;
+export const COLD_ISOTHERM_PRESSURE = 850;
+export const COLD_ISOTHERMS = '0・−3・−6・−9 ℃';
 export const heightContourInterval = (level) => level <= 500 ? 30 : 10;
 const PRESSURE_STEP = ISOBAR_INTERVAL * 10;
 const CENTER_CONTRAST = 8; // 0.8 hPa above a saddle or below a ridge
@@ -129,6 +131,15 @@ export function thermalContourFeatures(grid, values, element) {
   return upperContourFeatures(bands, isMajor, 2 * interval, style);
 }
 
+export function coldIsothermFeatures(grid, values) {
+  const bands = gridContours(grid, values, TEMPERATURE_INTERVAL, -9, 0);
+  const style = {
+    lineColor: '#def4ff', labelColor: '#def4ff',
+    outline: 4.5, width: 2.5, dash: [5, 5],
+  };
+  return upperContourFeatures(bands, () => false, TEMPERATURE_INTERVAL, style);
+}
+
 function upperContourFeatures(bands, isMajor, labelInterval, style = {}) {
   // Label a subset so the closely spaced contours stay readable.
   const labelledBands = [...bands].filter(([value]) => value % labelInterval === 0)
@@ -136,7 +147,7 @@ function upperContourFeatures(bands, isMajor, labelInterval, style = {}) {
   return { bands, isMajor, labelledBands, style };
 }
 
-function gridContours(grid, values, step) {
+function gridContours(grid, values, step, minimum = -Infinity, maximum = Infinity) {
   const [west, south, dx, dy, width, height] = grid;
   const bands = new Map();
   for (let row = 0; row < height - 1; row += 1) {
@@ -146,15 +157,15 @@ function gridContours(grid, values, step) {
       const b = values[i + 1];
       const c = values[i + width + 1];
       const d = values[i + width];
-      const low = Math.min(a, b, c, d);
+      const low = Math.max(minimum, Math.min(a, b, c, d));
       const high = Math.max(a, b, c, d);
       // Cells around missing data are left open at the last valid edge.
-      if (!Number.isFinite(low) || low === high) continue;
+      if (!Number.isFinite(low) || low >= high || low > maximum) continue;
       const first = Math.ceil(low / step) * step;
       const x = west + col * dx;
       const y = south + row * dy;
       const edges = [i * 2, (i + 1) * 2 + 1, (i + width) * 2, i * 2 + 1];
-      for (let level = first; level < high; level += step) {
+      for (let level = first; level < high && level <= maximum; level += step) {
         const code = (a > level ? 1 : 0) | (b > level ? 2 : 0) | (c > level ? 4 : 0) | (d > level ? 8 : 0);
         let pairs = pairsByCase[code];
         if (pairs === null) {
@@ -379,10 +390,11 @@ export function paintPressureStamps(context, { centers }, map) {
 }
 
 function paintContourLines(context, bands, map, isMajor, {
-  outline, width, majorColor = '#fff2c7', lineColor = '#e1e6ec',
+  outline, width, majorColor = '#fff2c7', lineColor = '#e1e6ec', dash = [],
 }) {
   context.lineJoin = 'round';
   context.lineCap = 'round';
+  context.setLineDash(dash);
   const ordered = [...bands].sort((a, b) => Number(isMajor(a[0])) - Number(isMajor(b[0])));
   for (const [level, contours] of ordered) {
     const major = isMajor(level);
