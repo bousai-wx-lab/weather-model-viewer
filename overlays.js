@@ -1,7 +1,7 @@
-import { fieldAt, MISSING } from './layers.js';
+import { fieldAt, MISSING } from './layers.js?v=upper-500';
 
 export const ISOBAR_INTERVAL = 2;
-export const HEIGHT_CONTOUR_INTERVAL = 10;
+export const heightContourInterval = (level) => level < 500 ? 30 : 10;
 const PRESSURE_STEP = ISOBAR_INTERVAL * 10;
 const CENTER_CONTRAST = 8; // 0.8 hPa above a saddle or below a ridge
 const CENTER_COLORS = { H: '#83cfff', L: '#ff9b79' };
@@ -107,7 +107,7 @@ export function pressureFeatures(grid, values) {
 export function heightFeatures(grid, values, level) {
   // Filter height quantization steps in the contour overlay at the model grid scale.
   const heights = smoothGrid(grid, values, HEIGHT_SMOOTHING_KM);
-  const bands = gridContours(grid, heights, HEIGHT_CONTOUR_INTERVAL);
+  const bands = gridContours(grid, heights, heightContourInterval(level));
   const isMajor = (value) => level === 500 && (value === 5400 || value === 5700);
   // Label a subset so the closely spaced contours stay readable.
   const labelledBands = [...bands].filter(([value]) => value % 60 === 0);

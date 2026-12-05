@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=c90a9fa2">
-  <script src="app.js?v=c90a9fa2" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=upper-500">
+  <script src="app.js?v=upper-500" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -189,8 +189,8 @@
     <p>Surfaceの等圧線は海面更正気圧を平滑化して2 hPa間隔で描き、高気圧は青のH、低気圧は赤橙のLで中心気圧（hPa）を示します。地点の気圧は最寄り格子の値です。気温と相対湿度は地上2 m、風は地上10 mです。風速は1 m/s刻みで、30 m/s以上は同じ色です。</p>
     <p>Surfaceの雲量は、各時刻の全雲量と上層・中層・下層の雲量を％で表示します。MSMの短波日射量は、表示時刻までの1時間の平均（W/m²）です。</p>
     <p>Upperでは、選んだ気圧面の高度、気温、風、鉛直速度、相対湿度を表示します。高度はジオポテンシャル高度（m）、鉛直速度は気圧座標での値（Pa/s）で、負が上昇、正が下降です。相対湿度は1000〜300 hPaの配信面で選べます。上層の風速は2 m/s刻みで、60 m/s以上は同じ色です。風の粒子は、選んだ時刻の風の流れを表します。</p>
-    <p>500 hPaの相対渦度は、各モデルの水平風の格子から計算します。単位は10⁻⁶ s⁻¹で、日本付近では正が低気圧性、負が高気圧性の回転です。灰色は、周囲の風がそろわず計算できない格子です。</p>
-    <p>「等高度線を重ねる」を選ぶと、その気圧面の高度を10 m間隔の線で表示します。線は周囲の格子を使って滑らかに描きます。500 hPaでは5400 m線と5700 m線を太く表示します。</p>
+    <p>500 hPaの相対渦度は、各モデルの水平風の格子から計算します。単位は10⁻⁶ s⁻¹で、日本付近では正が低気圧性、負が高気圧性の回転です。配色は−500〜＋500で、この範囲を超える値は両端の色で表示します。灰色は、周囲の風がそろわず計算できない格子です。</p>
+    <p>「等高度線を重ねる」を選ぶと、500 hPaとそれより下層は10 m間隔、それより上空は30 m間隔の等高度線を表示します。線は周囲の格子を使って滑らかに描きます。500 hPaでは5400 m線と5700 m線を太く表示します。</p>
     <p>降雪量（推定）は、対象時刻の地上2 m気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算した値です。MSMは前1時間、GSMは前6時間の降水量を使います。雨と雪が混じる場合や積雪の変化は表せません。</p>
     <p>数値予報モデルの計算結果です。警報や防災情報は <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a> を確認してください。</p>
     <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。拡大時の地図 <a href="https://maps.gsi.go.jp/development/vt.html">国土地理院の最適化ベクトルタイル</a>（海岸線・水域・境界を表示）。詳細地図・地形・航空写真は <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院「地理院タイル」</a>（標準地図・色別標高図・陰影起伏図・写真）を使用しています。色別標高図の海域部は海上保安庁海洋情報部の資料を使用して作成しています。標準地図の小縮尺にはGEBCO、海上保安庁、VMAP0に由来する資料を含みます。写真にはLandsat 8画像（GSI、TSIC、GEO Grid/AIST、米国地質調査所）、GEBCOの海底地形、およびNASA LP DAAC・USGS EROSの世界衛星モザイク画像を含みます。GRUS画像（© Axelspace）。広域地図の海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。広域地図の県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>

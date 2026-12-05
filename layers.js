@@ -60,8 +60,9 @@ export const ELEMENTS = {
   },
   vorticity: {
     name: '相対渦度', unit: '10⁻⁶ s⁻¹', scale: 1, digits: 0, extendsBelow: true,
-    colors: ['#344d9c', '#4e74be', '#73a5d0', '#b2d1e1', '#ebe8de', '#efc0a3', '#e79870', '#ca5b53', '#983747'],
-    limits: [-80, -60, -40, -20, -10, 10, 20, 40, 60],
+    colors: ['#183775', '#314f9e', '#5685ca', '#a4c5e3', '#eeeae1', '#efbc9c', '#df815d', '#bc4b49', '#7f2540'],
+    limits: [-500, -300, -150, -50, 0, 50, 150, 300, 500],
+    gradientTicks: [-500, -250, 0, 250, 500],
   },
 };
 
@@ -90,10 +91,26 @@ export function colorFor(element, value, level) {
   return paletteColor(elementScale(element, level), value);
 }
 
-export function paletteColor({ colors, limits, extendsBelow }, value) {
+function blendColor(from, to, fraction) {
+  const start = Number.parseInt(from.slice(1), 16);
+  const end = Number.parseInt(to.slice(1), 16);
+  let rgb = 0;
+  for (let shift = 16; shift >= 0; shift -= 8) {
+    const a = (start >> shift) & 255;
+    const b = (end >> shift) & 255;
+    rgb |= Math.round(a + (b - a) * fraction) << shift;
+  }
+  return '#' + rgb.toString(16).padStart(6, '0');
+}
+
+export function paletteColor({ colors, limits, extendsBelow, gradientTicks }, value) {
   if (!Number.isFinite(value)) return '#7f8893';
   if (!colors) return null;
   const level = limits.findLastIndex((limit) => value >= limit);
+  if (gradientTicks && level >= 0 && level < limits.length - 1) {
+    const fraction = (value - limits[level]) / (limits[level + 1] - limits[level]);
+    return blendColor(colors[level], colors[level + 1], fraction);
+  }
   return colors[extendsBelow ? Math.max(0, level) : level] ?? null;
 }
 

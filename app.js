@@ -1,6 +1,6 @@
-import { WeatherMap } from './map.js?v=c90a9fa2';
-import { HEIGHT_CONTOUR_INTERVAL, ISOBAR_INTERVAL } from './overlays.js?v=c90a9fa2';
-import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading, relativeVorticity } from './layers.js';
+import { WeatherMap } from './map.js?v=upper-500';
+import { heightContourInterval, ISOBAR_INTERVAL } from './overlays.js?v=upper-500';
+import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading, relativeVorticity } from './layers.js?v=upper-500';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -217,8 +217,10 @@ function fieldLabel() {
 }
 
 function updateLegend() {
-  const { colors, limits, unit } = elementScale(element, level);
-  byId('legend').classList.toggle('dense-legend', element === 'wind');
+  const { colors, limits, unit, gradientTicks } = elementScale(element, level);
+  const legend = byId('legend');
+  legend.classList.toggle('dense-legend', element === 'wind');
+  legend.classList.toggle('gradient-legend', Boolean(gradientTicks));
   byId('unit').textContent = element === 'pressure' ? '等圧線（hPa）' : fieldLabel() + '（' + unit + '）';
   const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
   byId('legend-detail').textContent = element === 'omega' ? '− 上昇 ／ ＋ 下降'
@@ -226,11 +228,26 @@ function updateLegend() {
     : element === 'pressure' ? isobarLegend : contourOverlay() === 'pressure' ? '等圧線 ' + isobarLegend : '灰色　欠測';
   const heightLegend = byId('height-legend');
   heightLegend.hidden = contourOverlay() !== 'height';
-  heightLegend.textContent = '等高度線 ' + HEIGHT_CONTOUR_INTERVAL + ' m間隔';
+  heightLegend.textContent = '等高度線 ' + heightContourInterval(level) + ' m間隔';
   const bar = byId('legend-bar');
   const ticks = byId('legend-ticks');
   bar.hidden = ticks.hidden = !colors;
   if (!colors) return;
+  if (gradientTicks) {
+    const min = limits[0];
+    const offset = (value) => 100 * (value - min) / (limits.at(-1) - min) + '%';
+    const stops = colors.map((color, i) => color + ' ' + offset(limits[i]));
+    bar.replaceChildren();
+    bar.style.backgroundImage = 'linear-gradient(to right in srgb, ' + stops.join(', ') + ')';
+    ticks.replaceChildren(...gradientTicks.map((value) => {
+      const tick = document.createElement('span');
+      tick.style.left = offset(value);
+      tick.textContent = value < 0 ? '−' + Math.abs(value) : value > 0 ? '＋' + value : '0';
+      return tick;
+    }));
+    return;
+  }
+  bar.style.backgroundImage = '';
   bar.replaceChildren(...colors.map((color) => {
     const swatch = document.createElement('i');
     swatch.style.backgroundColor = color;

@@ -1,6 +1,6 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
-import { elementScale, fieldAt, paletteColor } from './layers.js';
-import { heightFeatures, nearPressureCenter, paintHeightContours, paintIsobars, paintStreamlines, pressureFeatures, WindAnimation, windSampler } from './overlays.js?v=c90a9fa2';
+import { elementScale, fieldAt, paletteColor } from './layers.js?v=upper-500';
+import { heightFeatures, nearPressureCenter, paintHeightContours, paintIsobars, paintStreamlines, pressureFeatures, WindAnimation, windSampler } from './overlays.js?v=upper-500';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
