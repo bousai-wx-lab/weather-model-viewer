@@ -92,8 +92,6 @@
             <label><input type="radio" name="upper-element" value="height" checked><span>高度</span></label>
             <label><input type="radio" name="upper-element" value="upper_temperature"><span>気温</span></label>
             <label><input type="radio" name="upper-element" value="wind"><span>風</span></label>
-            <label><input type="radio" name="upper-element" value="u"><span>東西風</span></label>
-            <label><input type="radio" name="upper-element" value="v"><span>南北風</span></label>
             <label><input type="radio" name="upper-element" value="omega"><span>鉛直速度</span></label>
             <label id="upper-humidity-option"><input type="radio" name="upper-element" value="upper_humidity"><span>相対湿度</span></label>
           </div>
@@ -185,7 +183,7 @@
     <p>初期値はモデル計算の開始時刻です。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの等圧線は海面更正気圧を平滑化して2 hPa間隔で描き、高気圧は青のH、低気圧は赤橙のLで中心気圧（hPa）を示します。地点の気圧は最寄り格子の値です。気温と相対湿度は地上2 m、風は地上10 mです。風速は1 m/s刻みで、30 m/s以上は同じ色です。</p>
     <p>Surfaceの雲量は、各時刻の全雲量と上層・中層・下層の雲量を％で表示します。MSMの短波日射量は、表示時刻までの1時間の平均（W/m²）です。</p>
-    <p>Upperでは、選んだ気圧面の高度、気温、風、東西風・南北風、鉛直速度、相対湿度を表示します。高度はジオポテンシャル高度（m）、鉛直速度は気圧座標での値（Pa/s）で、負が上昇、正が下降です。風の成分は東向き・北向きをそれぞれ正とします。相対湿度は1000〜300 hPaの配信面で選べます。上層の風速は2 m/s刻みで、60 m/s以上は同じ色です。風の粒子は、選んだ時刻の風の流れを表します。</p>
+    <p>Upperでは、選んだ気圧面の高度、気温、風、鉛直速度、相対湿度を表示します。高度はジオポテンシャル高度（m）、鉛直速度は気圧座標での値（Pa/s）で、負が上昇、正が下降です。相対湿度は1000〜300 hPaの配信面で選べます。上層の風速は2 m/s刻みで、60 m/s以上は同じ色です。風の粒子は、選んだ時刻の風の流れを表します。</p>
     <p>降雪量（推定）は、対象時刻の地上2 m気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算した値です。MSMは前1時間、GSMは前6時間の降水量を使います。雨と雪が混じる場合や積雪の変化は表せません。</p>
     <p>数値予報モデルの計算結果です。警報や防災情報は <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a> を確認してください。</p>
     <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。拡大時の地図 <a href="https://maps.gsi.go.jp/development/vt.html">国土地理院の最適化ベクトルタイル</a>（海岸線・水域・境界を表示）。詳細地図・地形・航空写真は <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院「地理院タイル」</a>（標準地図・色別標高図・陰影起伏図・写真）を使用しています。色別標高図の海域部は海上保安庁海洋情報部の資料を使用して作成しています。標準地図の小縮尺にはGEBCO、海上保安庁、VMAP0に由来する資料を含みます。写真にはLandsat 8画像（GSI、TSIC、GEO Grid/AIST、米国地質調査所）、GEBCOの海底地形、およびNASA LP DAAC・USGS EROSの世界衛星モザイク画像を含みます。GRUS画像（© Axelspace）。広域地図の海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。広域地図の県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>

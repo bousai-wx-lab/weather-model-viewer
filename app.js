@@ -213,9 +213,8 @@ function updateLegend() {
   byId('legend').classList.toggle('dense-legend', element === 'wind');
   byId('unit').textContent = element === 'pressure' ? '等圧線（hPa）' : fieldLabel() + '（' + unit + '）';
   const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
-  const directions = { omega: '− 上昇 ／ ＋ 下降', u: '− 西向き ／ ＋ 東向き', v: '− 南向き ／ ＋ 北向き' };
-  byId('legend-detail').textContent = directions[element] ?? (
-    element === 'pressure' ? isobarLegend : pressureOverlay() ? '等圧線 ' + isobarLegend : '灰色　欠測');
+  byId('legend-detail').textContent = element === 'omega' ? '− 上昇 ／ ＋ 下降'
+    : element === 'pressure' ? isobarLegend : pressureOverlay() ? '等圧線 ' + isobarLegend : '灰色　欠測';
   const bar = byId('legend-bar');
   const ticks = byId('legend-ticks');
   bar.hidden = ticks.hidden = !colors;

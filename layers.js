@@ -4,11 +4,6 @@ const CLOUD_PALETTE = {
   colors: ['#263c52', '#3e5870', '#526c88', '#6887a1', '#86a0b8', '#a8bdcc', '#cad7de', '#edf1ed', '#fffef6'],
   limits: [0, 10, 20, 35, 50, 65, 80, 90, 100],
 };
-const WIND_COMPONENT_PALETTE = {
-  unit: 'm/s', extendsBelow: true,
-  colors: ['#4161ad', '#567ec5', '#77a6d7', '#a2c7de', '#e1e5e1', '#e6c49b', '#dd976c', '#c87556', '#ad534e'],
-  limits: [-60, -40, -25, -15, -5, 5, 15, 25, 40],
-};
 
 export const ELEMENTS = {
   rain: {
@@ -45,8 +40,6 @@ export const ELEMENTS = {
     limits: Array.from({ length: 31 }, (_, speed) => speed),
   },
   pressure: { name: '等圧線', unit: 'hPa', detail: '海面更正気圧' },
-  u: { ...WIND_COMPONENT_PALETTE, name: '東西風' },
-  v: { ...WIND_COMPONENT_PALETTE, name: '南北風' },
   cloud_total: { ...CLOUD_PALETTE, name: '全雲量' },
   cloud_high: { ...CLOUD_PALETTE, name: '上層雲量' },
   cloud_mid: { ...CLOUD_PALETTE, name: '中層雲量' },
