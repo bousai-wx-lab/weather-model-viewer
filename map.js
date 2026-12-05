@@ -4,7 +4,7 @@ import {
   coldIsothermFeatures, heightFeatures, nearPressureCenter, paintIsobars, paintPressureStamps, paintStreamlines,
   paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, thermalContourFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=quick-overlays';
+} from './overlays.js?v=wind-layer-colors';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -128,7 +128,7 @@ export class WeatherMap {
     this.draw();
   }
 
-  setFrame(grid, frame, element, fields, windMode, level, overlays = []) {
+  setFrame(grid, frame, element, fields, windMode, level, overlays = [], windColor) {
     this.grid = grid;
     this.frame = frame;
     this.element = element;
@@ -136,6 +136,7 @@ export class WeatherMap {
     this.fields = fields;
     this.weatherOverlays = overlays;
     this.windMode = windMode;
+    this.windColor = windColor;
     this.sampleWind = element === 'wind' && fields.u && fields.v
       ? windSampler(grid, fields.u, fields.v) : null;
     this.draw();
@@ -369,7 +370,7 @@ export class WeatherMap {
 
   paintMotion(baseVisible, layers) {
     const baseSample = baseVisible && this.windMode === 'animate' ? this.sampleWind : null;
-    if (baseSample || this.windAnimation.sample) this.windAnimation.setView(baseSample, this.opacity, this.frame);
+    if (baseSample || this.windAnimation.sample) this.windAnimation.setView(baseSample, this.opacity, this.frame, this.windColor);
     for (const [id, animation] of this.overlayAnimations) {
       if (layers.some((layer) => layer.id === id)) continue;
       animation.dispose();
@@ -387,7 +388,7 @@ export class WeatherMap {
       const animation = this.overlayAnimations.get(layer.id);
       if (animation.canvas.nextElementSibling !== nextCanvas) nextCanvas.before(animation.canvas);
       nextCanvas = animation.canvas;
-      animation.setView(windSampler(layer.grid, layer.fields.u, layer.fields.v), layer.opacity, layer.frame);
+      animation.setView(windSampler(layer.grid, layer.fields.u, layer.fields.v), layer.opacity, layer.frame, layer.windColor);
     }
   }
 

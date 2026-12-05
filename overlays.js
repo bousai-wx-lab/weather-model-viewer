@@ -3,6 +3,7 @@ import { fieldAt, MISSING } from './layers.js?v=layer-stack';
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;
 export const TEMPERATURE_INTERVAL = 3;
+export const WIND_PARTICLE_COLOR = '#e2fff2';
 export const COLD_ISOTHERM_PRESSURE = 850;
 export const COLD_ISOTHERMS = '0・−3・−6・−9 ℃';
 export const heightContourInterval = (level) => level <= 500 ? 30 : 10;
@@ -688,18 +689,19 @@ export class WindAnimation {
     document.removeEventListener('visibilitychange', this.visibilityChanged);
   }
 
-  setView(sample, opacity, frame) {
+  setView(sample, opacity, frame, color = WIND_PARTICLE_COLOR) {
     const { lon, lat, scale } = this.map.view;
     const view = [lon, lat, scale, this.map.canvas.width, this.map.canvas.height].join('/');
     const newField = frame !== this.frame || Boolean(sample) !== Boolean(this.sample);
     this.sample = sample;
     this.opacity = opacity;
     this.frame = frame;
-    if (newField || view !== this.view) {
+    if (newField || view !== this.view || color !== this.color) {
       this.canvas.width = this.map.canvas.width;
       this.canvas.height = this.map.canvas.height;
       this.view = view;
     }
+    this.color = color;
     if (newField) {
       this.particles = [];
       this.last = 0;
@@ -740,7 +742,7 @@ export class WindAnimation {
     context.fillRect(0, 0, map.width, map.height);
     context.globalCompositeOperation = 'source-over';
     context.globalAlpha = this.opacity;
-    context.strokeStyle = '#e2fff2ae';
+    context.strokeStyle = this.color + 'ae';
     context.lineWidth = 1.15;
     context.beginPath();
     for (let i = 0; i < this.particles.length; i += 1) {

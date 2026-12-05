@@ -1,7 +1,8 @@
 import { ELEMENTS, elementFrame, elementScale, loadElement } from './layers.js?v=layer-stack';
 import {
   COLD_ISOTHERM_PRESSURE, COLD_ISOTHERMS, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
-} from './overlays.js?v=quick-overlays';
+  WIND_PARTICLE_COLOR,
+} from './overlays.js?v=wind-layer-colors';
 
 const byId = (id) => document.getElementById(id);
 const surfacePrecipitationAndClouds = ['rain', 'cloud_total', 'cloud_high', 'cloud_mid', 'cloud_low'];
@@ -192,6 +193,7 @@ export function createLayerStack({ repaint, current, renderScale }) {
     const opacity = find('.overlay-opacity');
     const opacityValue = find('output');
     const spacing = find('select');
+    const color = find('.overlay-wind-color');
     const up = find('.overlay-up');
     const down = find('.overlay-down');
     const remove = find('.overlay-remove');
@@ -199,7 +201,7 @@ export function createLayerStack({ repaint, current, renderScale }) {
     const nameLabel = find('strong');
     const scope = find('small');
     const entry = {
-      ...choice, domain: domainName, level: levelValue, id, row, enabled, opacity, spacing, status, scope, up, down,
+      ...choice, domain: domainName, level: levelValue, id, row, enabled, opacity, spacing, color, status, scope, up, down,
     };
     nameLabel.textContent = choice.name;
     enabled.checked = true;
@@ -209,6 +211,15 @@ export function createLayerStack({ repaint, current, renderScale }) {
     opacityValue.setAttribute('for', opacity.id);
     details.open = choice.field === 'rain' || group.length === 0;
     spacing.parentElement.hidden = choice.kind !== 'barbs';
+    if (choice.kind === 'animation') {
+      entry.windColors = new Map();
+      color.parentElement.hidden = false;
+      find('.overlay-color-summary').hidden = false;
+      color.addEventListener('input', () => {
+        entry.windColors.set(entry.colorLevel, color.value);
+        repaint();
+      });
+    }
     opacity.addEventListener('input', () => {
       opacityValue.value = opacity.value + '%';
       repaint();
@@ -256,6 +267,11 @@ export function createLayerStack({ repaint, current, renderScale }) {
       : level + ' hPa';
     if (entry.scope.textContent !== scope) {
       entry.scope.textContent = scope;
+      if (entry.windColors) {
+        entry.colorLevel = level;
+        entry.color.value = entry.windColors.get(level) ?? WIND_PARTICLE_COLOR;
+        entry.color.setAttribute('aria-label', name + 'の色');
+      }
       for (const [control, action] of [
         [entry.enabled, '表示'], [entry.opacity, '濃さ'], [entry.up, '前面に移動'], [entry.down, '背面に移動'],
         [entry.row.querySelector('.overlay-remove'), '削除'],
@@ -310,6 +326,7 @@ export function createLayerStack({ repaint, current, renderScale }) {
     setStatus(entry, '');
     return {
       id: entry.id, kind: entry.kind, element: entry.field, opacity: entry.opacity.valueAsNumber / 100,
+      windColor: entry.windColors ? entry.color.value : undefined,
       spacing: Number(entry.spacing.value), level, grid: forecast.grid,
       frame: ['overlay', state.key, forecast.run, state.end, level, source?.sha256].join('/'),
       fields: elementFrame(forecast, position, entry.field, entry.load.fields), hideMissing: true,

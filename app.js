@@ -1,6 +1,6 @@
-import { WeatherMap } from './map.js?v=quick-overlays';
-import { createLayerStack } from './layer-stack.js?v=quick-overlays';
-import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=quick-overlays';
+import { WeatherMap } from './map.js?v=wind-layer-colors';
+import { createLayerStack } from './layer-stack.js?v=wind-layer-colors';
+import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=wind-layer-colors';
 import {
   ELEMENTS, cellIndex, colorFor, elementFrame, elementScale, loadElement, reading,
 } from './layers.js?v=layer-stack';
@@ -10,6 +10,7 @@ const canvas = byId('map');
 const status = byId('status');
 const runControl = byId('run');
 const levelControl = byId('upper-level');
+const windColor = byId('primary-wind-color');
 const vorticityOptions = Array.from(document.querySelectorAll('[data-vorticity]'));
 const vorticityElements = new Set(vorticityOptions.map((label) => label.firstElementChild.value));
 const timeControl = byId('time');
@@ -49,6 +50,7 @@ let windMode = document.querySelector('input[name="wind-mode"]:checked').value;
 let activeDraw = 0;
 let baseData;
 const baseOpacityByField = new Map();
+const baseWindColors = new Map();
 const layerStatus = byId('layer-status');
 
 const map = new WeatherMap(canvas, byId('motion'), byId('map-annotations'), byId('scale'), {
@@ -176,6 +178,8 @@ function updateElementControls() {
   }
   controls.querySelector('input[value="' + element + '"]').checked = true;
   byId('wind-options').hidden = element !== 'wind';
+  windColor.parentElement.hidden = windMode !== 'animate';
+  windColor.value = baseWindColors.get(level) ?? WIND_PARTICLE_COLOR;
   byId('opacity').value = baseOpacityByField.get(baseOpacityKey()) ?? (element === 'wind' ? 65 : 90);
   applyAppearance();
 }
@@ -316,7 +320,7 @@ function paintSelectedFrame() {
   const frame = model.frames[index];
   const id = [mode, modelKey, model.run, frame.end, level, layerReference()?.sha256].join('/');
   const overlays = overlayStack.prepare(layerState(), overlayForecast);
-  map.setFrame(model.grid, id, element, valuesFor(index), windMode, level, overlays);
+  map.setFrame(model.grid, id, element, valuesFor(index), windMode, level, overlays, windColor.value);
 }
 
 function updateLayerStatus(message, failed = false) {
@@ -565,7 +569,13 @@ for (const id of ['elements', 'upper-elements']) {
   });
 }
 byId('wind-options').addEventListener('change', (event) => {
+  if (event.target.name !== 'wind-mode') return;
   windMode = event.target.value;
+  windColor.parentElement.hidden = windMode !== 'animate';
+  paintSelectedFrame();
+});
+windColor.addEventListener('input', () => {
+  baseWindColors.set(level, windColor.value);
   paintSelectedFrame();
 });
 for (const id of ['detail', 'terrain', 'aerial']) {

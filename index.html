@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=quick-overlays">
-  <script src="app.js?v=quick-overlays" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=wind-layer-colors">
+  <script src="app.js?v=wind-layer-colors" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -110,6 +110,7 @@
             <label><input type="radio" name="wind-mode" value="stream"><span>流線</span></label>
             <label><input type="radio" name="wind-mode" value="animate" checked><span>アニメーション</span></label>
           </div>
+          <label class="wind-color-control">主表示の風の色 <input type="color" id="primary-wind-color"></label>
         </fieldset>
         <p id="layer-status" class="hint" role="status" hidden></p>
       </section>
@@ -221,9 +222,10 @@
       </div>
       <p class="hint overlay-status" hidden></p>
       <details>
-        <summary>濃さ <output></output></summary>
+        <summary>濃さ <output></output><span class="overlay-color-summary" hidden> · 色</span></summary>
         <input class="overlay-opacity" type="range" min="0" max="100" step="1">
         <label>矢羽根の密度 <select><option value="1.45">疎</option><option value="1" selected>標準</option><option value="0.68">密</option></select></label>
+        <label class="wind-color-control" hidden>風の色 <input type="color" class="overlay-wind-color"></label>
       </details>
     </li>
   </template>
@@ -254,6 +256,7 @@
     <p>Upperの気温は3℃間隔の等温線で描きます。気温と相当温位の地図は周囲の格子を使って滑らかに描き、地点表示には最寄りのモデル格子の値を使います。</p>
     <p>「レイヤーを追加」で選べる等高度線は、500 hPaとそれより上空では30 m間隔、500 hPaより下層では10 m間隔です。線は周囲の格子を使って滑らかに描きます。500 hPaでは5400 m線と5700 m線を太く表示します。</p>
     <p>風の矢羽根とアニメーションは、Surfaceでは地上10 m、Upperでは選んだ気圧面の風を重ねます。矢羽根の軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。矢羽根の間隔は地図の拡大率と密度設定に応じて変わります。</p>
+    <p>風のアニメーションは、主表示と重ね合わせの各レイヤーで色を選べます。重ね合わせの色は各レイヤーの「濃さ・色」から設定します。</p>
     <p>重ね合わせでは、Surface・Upperからレイヤーを選び、表示のオン・オフと濃さを個別に設定できます。主表示と各レイヤーの濃さは0〜100%で調整でき、0%で透明になります。同じ種類の中で上にあるレイヤーほど手前に描きます。同じモデル・初期値・対象時刻の予報を使います。</p>
     <p>地上の降水量、L・Hスタンプだけ、等圧線とL・Hスタンプ、全・上層・中層・下層の雲量は、Surface・Upperのどの主表示にも重ねられます。「L・Hスタンプのみ」は中心の文字だけを表示します。降水量はMSMが直前1時間、GSMが直前6時間です。</p>
     <p>「クイック重ね合わせ」では、これらの地上要素、相当温位、500 hPaの渦度、700 hPaの鉛直流、850 hPaの寒気の等温線を各ボタンでオン・オフできます。寒気の等温線は0・−3・−6・−9 ℃を太点線で重ねます。GSMの相当温位のクイック選択は、配信のある850・925・1000 hPaです。</p>

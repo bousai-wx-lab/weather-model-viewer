@@ -264,6 +264,13 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .overlay-row output { margin-left: 4px; }
 .overlay-row input[type="range"] { width: 100%; }
 .overlay-row label { display: block; }
+.wind-color-control, .overlay-row .wind-color-control {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px;
+}
+.wind-color-control input {
+  width: 44px; height: 32px; padding: 3px; background: var(--panel);
+  border: 1px solid var(--edge); border-radius: var(--radius); cursor: pointer;
+}
 .overlay-row select { height: 28px; }
 .overlay-picker { width: min(360px, calc(100% - 26px)); }
 .overlay-picker h2 { margin: 0 0 8px; font-size: 17px; }
