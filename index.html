@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=wind-layer-colors">
-  <script src="app.js?v=wind-layer-colors" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=jet-wet">
+  <script src="app.js?v=jet-wet" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -84,6 +84,7 @@
             <label data-surface-addition hidden><input type="radio" name="element" value="cloud_mid" disabled><span>中層雲量</span></label>
             <label data-surface-addition hidden><input type="radio" name="element" value="cloud_low" disabled><span>下層雲量</span></label>
             <label data-surface-addition hidden><input type="radio" name="element" value="shortwave" disabled><span>短波日射量</span></label>
+            <label><input type="radio" name="element" value="rain_total"><span>期間総降水量</span></label>
           </div>
         </fieldset>
         <fieldset class="element-group" id="upper-elements" hidden>
@@ -95,6 +96,7 @@
             <label><input type="radio" name="upper-element" value="omega"><span>鉛直速度</span></label>
             <label id="upper-humidity-option"><input type="radio" name="upper-element" value="upper_humidity"><span>相対湿度</span></label>
             <label id="theta-e-option" hidden><input type="radio" name="upper-element" value="theta_e" disabled><span>相当温位</span></label>
+            <label id="wet-area-option" hidden><input type="radio" name="upper-element" value="wet_area" disabled><span>湿域</span></label>
             <label id="upper-vorticity-option" data-vorticity hidden><input type="radio" name="upper-element" value="vorticity" disabled><span>相対渦度</span></label>
             <label data-vorticity hidden><input type="radio" name="upper-element" value="curvature_vorticity" disabled><span>曲率渦度</span></label>
             <label data-vorticity hidden><input type="radio" name="upper-element" value="shear_vorticity" disabled><span>シアー渦度</span></label>
@@ -104,6 +106,11 @@
           <label class="field subfield" for="opacity">主表示の濃さ <output id="opacity-value" for="opacity">90%</output></label>
           <input type="range" id="opacity" min="0" max="100" value="90">
         </div>
+        <fieldset class="element-group rain-period" id="rain-period" hidden>
+          <legend class="field">積算期間（日本時間）</legend>
+          <label for="rain-start">開始</label><select id="rain-start" disabled></select>
+          <label for="rain-end">終了</label><select id="rain-end" disabled></select>
+        </fieldset>
         <fieldset class="element-group wind-options" id="wind-options" hidden>
           <legend class="field">風の表示</legend>
           <div class="element-options">
@@ -127,6 +134,8 @@
           <div class="quick-grid quick-grid-levels" id="quick-theta" role="group" aria-labelledby="quick-theta-label"></div>
           <h4 id="quick-vorticity-label">Upper · 500 hPa 渦度</h4>
           <div class="quick-grid quick-grid-levels" id="quick-vorticity" role="group" aria-labelledby="quick-vorticity-label"></div>
+          <h4 id="quick-jet-label">Upper · 強風軸</h4>
+          <div class="quick-grid" id="quick-jet" role="group" aria-labelledby="quick-jet-label"></div>
           <h4 id="quick-upper-label">Upper · 鉛直流・等温線</h4>
           <div class="quick-grid" id="quick-upper" role="group" aria-labelledby="quick-upper-label"></div>
         </div>
@@ -248,11 +257,13 @@
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。予報時刻はヘッダーのスライダーや左右キーで切り替えられます。地図をクリックまたはタップすると、選んだ気象要素を、最も近い格子の時系列で表示します。</p>
     <p>初期値はモデル計算の開始時刻です。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
+    <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
     <p>Surfaceの等圧線は海面更正気圧を平滑化して2 hPa間隔で描き、高気圧は青のH、低気圧は赤橙のLで中心気圧（hPa）を示します。地点の気圧は最寄り格子の値です。気温と相対湿度は地上2 m、風は地上10 mです。風速は1 m/s刻みで、30 m/s以上は同じ色です。</p>
     <p>Surfaceの雲量は、各時刻の全雲量と上層・中層・下層の雲量を％で表示します。MSMの短波日射量は、表示時刻までの1時間の平均（W/m²）です。</p>
     <p>Upperでは、選んだ気圧面の高度、気温、風、鉛直速度、相対湿度を表示します。高度はジオポテンシャル高度（m）、鉛直速度は気圧座標での値（Pa/s）で、負が上昇、正が下降です。相対湿度は1000〜300 hPaの配信面で選べます。上層の風速は2 m/s刻みで、60 m/s以上は同じ色です。風の粒子は、選んだ時刻の風の流れを表します。</p>
     <p>500 hPaでは相対渦度、曲率渦度、シアー渦度を切り替えられます。風が曲がることによる曲率渦度と、流れを横切る風速差によるシアー渦度を足すと相対渦度になります。単位は10⁻⁶ s⁻¹です。3種類とも負は青、正は赤で、−500〜＋500の範囲を超える値は両端の色で表示します。灰色は計算できない格子です。</p>
     <p>相当温位（K）は選んだ気圧面の気温と相対湿度から、水面の飽和水蒸気圧を使うBolton（1980）の式で計算し、水色の等値線で3 K間隔に描きます。</p>
+    <p>湿域は、モデルの気温と相対湿度から求めた露点差（T−Td）が3℃未満の領域です。白の点描で表示し、露点に近いほど白くなります。地図上の地点値は露点差です。相対湿度の配信がある1000〜300 hPaの気圧面で表示できます。</p>
     <p>Upperの気温は3℃間隔の等温線で描きます。気温と相当温位の地図は周囲の格子を使って滑らかに描き、地点表示には最寄りのモデル格子の値を使います。</p>
     <p>「レイヤーを追加」で選べる等高度線は、500 hPaとそれより上空では30 m間隔、500 hPaより下層では10 m間隔です。線は周囲の格子を使って滑らかに描きます。500 hPaでは5400 m線と5700 m線を太く表示します。</p>
     <p>風の矢羽根とアニメーションは、Surfaceでは地上10 m、Upperでは選んだ気圧面の風を重ねます。矢羽根の軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。矢羽根の間隔は地図の拡大率と密度設定に応じて変わります。</p>
@@ -260,6 +271,7 @@
     <p>重ね合わせでは、Surface・Upperからレイヤーを選び、表示のオン・オフと濃さを個別に設定できます。主表示と各レイヤーの濃さは0〜100%で調整でき、0%で透明になります。同じ種類の中で上にあるレイヤーほど手前に描きます。同じモデル・初期値・対象時刻の予報を使います。</p>
     <p>地上の降水量、L・Hスタンプだけ、等圧線とL・Hスタンプ、全・上層・中層・下層の雲量は、Surface・Upperのどの主表示にも重ねられます。「L・Hスタンプのみ」は中心の文字だけを表示します。降水量はMSMが直前1時間、GSMが直前6時間です。</p>
     <p>「クイック重ね合わせ」では、これらの地上要素、相当温位、500 hPaの渦度、700 hPaの鉛直流、850 hPaの寒気の等温線を各ボタンでオン・オフできます。寒気の等温線は0・−3・−6・−9 ℃を太点線で重ねます。GSMの相当温位のクイック選択は、配信のある850・925・1000 hPaです。</p>
+    <p>300・250 hPaの強風軸は、モデル風の35 m/s以上の帯で、流れを横切る向きの風速ピークを追った推定です。300 hPaを黄緑、250 hPaを青緑で描き、矢印は下流を向きます。</p>
     <p>降雪量（推定）は、対象時刻の地上2 m気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算した値です。MSMは前1時間、GSMは前6時間の降水量を使います。雨と雪が混じる場合や積雪の変化は表せません。</p>
     <p>数値予報モデルの計算結果です。警報や防災情報は <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a> を確認してください。</p>
     <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。拡大時の地図 <a href="https://maps.gsi.go.jp/development/vt.html">国土地理院の最適化ベクトルタイル</a>（海岸線・水域・境界を表示）。詳細地図・地形・航空写真は <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院「地理院タイル」</a>（標準地図・色別標高図・陰影起伏図・写真）を使用しています。色別標高図の海域部は海上保安庁海洋情報部の資料を使用して作成しています。標準地図の小縮尺にはGEBCO、海上保安庁、VMAP0に由来する資料を含みます。写真にはLandsat 8画像（GSI、TSIC、GEO Grid/AIST、米国地質調査所）、GEBCOの海底地形、およびNASA LP DAAC・USGS EROSの世界衛星モザイク画像を含みます。GRUS画像（© Axelspace）。広域地図の海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。広域地図の県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>

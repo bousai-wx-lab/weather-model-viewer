@@ -108,6 +108,9 @@ export const ELEMENTS = {
 
 ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温', scale: 10 };
 ELEMENTS.upper_humidity = { ...ELEMENTS.humidity, name: '相対湿度' };
+ELEMENTS.rain_total = { ...ELEMENTS.rain, name: '期間総降水量', limits: [0.1, 5, 10, 20, 50, 100, 200, 300] };
+ELEMENTS.wet_area = { name: '湿域', unit: '℃', scale: 1 };
+export const WET_AREA_LIMIT = 3;
 ELEMENTS.curvature_vorticity = { ...ELEMENTS.vorticity, name: '曲率渦度' };
 ELEMENTS.shear_vorticity = { ...ELEMENTS.vorticity, name: 'シアー渦度' };
 
@@ -189,6 +192,18 @@ export function fieldAt(values, index, scale = 10) {
   return value === undefined || value === MISSING ? NaN : value / scale;
 }
 
+const logSaturation = (celsius) => 17.67 * celsius / (celsius + 243.5);
+const dewpointCelsius = (logVapor) => 243.5 * logVapor / (17.67 - logVapor);
+
+export function dewpointDepression(temperature, humidity) {
+  return Float32Array.from(temperature, (_, index) => {
+    const celsius = fieldAt(temperature, index);
+    const relative = fieldAt(humidity, index) / 100;
+    if (!Number.isFinite(celsius) || relative < 0 || relative > 1 || !Number.isFinite(relative)) return NaN;
+    return relative === 0 ? Infinity : Math.max(0, celsius - dewpointCelsius(Math.log(relative) + logSaturation(celsius)));
+  });
+}
+
 export function equivalentPotentialTemperature(pressure, temperature, humidity) {
   const kappa = 2 / 7;
   return Float32Array.from(temperature, (_, index) => {
@@ -199,10 +214,10 @@ export function equivalentPotentialTemperature(pressure, temperature, humidity) 
     if (relative === 0) return kelvin * (1000 / pressure) ** kappa;
 
     // Bolton (1980): liquid-water vapor pressure, LCL temperature and equivalent potential temperature.
-    const logVapor = Math.log(relative) + 17.67 * celsius / (celsius + 243.5);
+    const logVapor = Math.log(relative) + logSaturation(celsius);
     const vapor = 6.112 * Math.exp(logVapor);
     if (vapor >= pressure) return NaN;
-    const dewpoint = 273.15 + 243.5 * logVapor / (17.67 - logVapor);
+    const dewpoint = 273.15 + dewpointCelsius(logVapor);
     const lcl = 56 + 1 / (1 / (dewpoint - 56) + Math.log(kelvin / dewpoint) / 800);
     const mixingRatio = .622 * vapor / (pressure - vapor);
     const lift = kelvin * (1000 / (pressure - vapor)) ** kappa * (kelvin / lcl) ** (.28 * mixingRatio);
@@ -275,18 +290,65 @@ export function reading(element, fields, cell) {
   }
   const { scale, digits = 1, unit } = ELEMENTS[element];
   const value = fieldAt(fields[element], cell.index, scale);
+  if (element === 'wet_area' && value === Infinity) return { label: '相対湿度 0%', value };
   return { label: Number.isFinite(value) ? value.toFixed(digits) + ' ' + unit : '欠測', value };
 }
 
 const bundles = new Map();
 const derivedFields = new WeakMap();
+const rainSeries = new WeakMap();
+
+export function loadRainSeries(model, key) {
+  if (!rainSeries.has(model)) {
+    rainSeries.set(model, readRainSeries(model, key).catch((error) => {
+      rainSeries.delete(model);
+      throw error;
+    }));
+  }
+  return rainSeries.get(model);
+}
+
+async function readRainSeries(model, key) {
+  const bundle = await fetchBundle(model.rain_series, 'rain-series-');
+  const { ends } = bundle;
+  const run = Date.parse(model.run);
+  const step = model.interval * 3600000;
+  const [,,,, width, height] = model.grid;
+  const count = ends?.length;
+  if (bundle.schema !== 1 || bundle.model !== key || bundle.run !== model.run || !count ||
+      ends.some((end, index) => Date.parse(end) !== run + (index + 1) * step)) {
+    throw new Error('Precipitation series does not match the run');
+  }
+  return {
+    times: [model.run, ...ends],
+    gridSize: width * height,
+    rain: await decompress(bundle.rain, width * height * count, width),
+  };
+}
+
+export function totalPrecipitation({ gridSize, times, rain }, start, end) {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end >= times.length || start >= end) {
+    throw new RangeError('Invalid precipitation interval');
+  }
+  const totals = new Int32Array(gridSize);
+  for (let frame = start; frame < end; frame += 1) {
+    const offset = frame * gridSize;
+    for (let cell = 0; cell < gridSize; cell += 1) {
+      const value = rain[offset + cell];
+      if (value < 0) totals[cell] = MISSING;
+      else if (totals[cell] !== MISSING) totals[cell] += value;
+    }
+  }
+  return totals;
+}
 
 export async function loadElement(model, key, level, element) {
   if (element === 'rain') return {};
   const vorticity = ['vorticity', 'curvature_vorticity', 'shear_vorticity'].includes(element);
   const theta = element === 'theta_e';
+  const wet = element === 'wet_area';
   const file = await layerFile(model, key, level);
-  if (!theta && !vorticity) {
+  if (!theta && !wet && !vorticity) {
     if (element === 'wind') {
       const [u, v] = await Promise.all([file.load('u'), file.load('v')]);
       return { u, v };
@@ -296,9 +358,10 @@ export async function loadElement(model, key, level, element) {
   if (!derivedFields.has(file)) derivedFields.set(file, new Map());
   const cache = derivedFields.get(file);
   if (!cache.has(element)) {
-    const request = (theta
+    const request = (theta || wet
       ? Promise.all([file.load('upper_temperature'), file.load('upper_humidity')])
-        .then(([temperature, humidity]) => equivalentPotentialTemperature(level, temperature, humidity))
+        .then(([temperature, humidity]) => wet ? dewpointDepression(temperature, humidity)
+          : equivalentPotentialTemperature(level, temperature, humidity))
       : Promise.all([file.load('u'), file.load('v')])
         .then(([u, v]) => relativeVorticity(model.grid, u, v, element)))
       .catch((error) => {
@@ -330,8 +393,9 @@ export function layerFile(model, key, level) {
   return request;
 }
 
-async function loadFile(model, key, ref, level) {
-  const response = await fetch('data/' + (level ? 'upper-' : 'layers-') + ref.sha256 + '.json');
+async function fetchBundle(ref, prefix) {
+  if (!ref || !/^[a-f0-9]{64}$/.test(ref.sha256)) throw new Error('No model layer file');
+  const response = await fetch('data/' + prefix + ref.sha256 + '.json');
   if (!response.ok) throw new Error('Layer fetch failed');
   const bytes = await response.arrayBuffer();
   if (bytes.byteLength !== ref.bytes) throw new Error('Layer length mismatch');
@@ -339,7 +403,11 @@ async function loadFile(model, key, ref, level) {
   if ([...hash].map((byte) => byte.toString(16).padStart(2, '0')).join('') !== ref.sha256) {
     throw new Error('Layer integrity mismatch');
   }
-  const data = JSON.parse(new TextDecoder().decode(bytes));
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+async function loadFile(model, key, ref, level) {
+  const data = await fetchBundle(ref, level ? 'upper-' : 'layers-');
   if (data.schema !== (level ? 2 : 1) || (level && data.level !== level) ||
       data.model !== key || data.run !== model.run || !data.fields ||
       data.ends.join() !== model.frames.map((frame) => frame.end).join()) {

@@ -1,10 +1,10 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
-import { elementScale, fieldAt, paletteColor } from './layers.js?v=layer-stack';
+import { elementScale, fieldAt, paletteColor, WET_AREA_LIMIT } from './layers.js?v=jet-wet';
 import {
-  coldIsothermFeatures, heightFeatures, nearPressureCenter, paintIsobars, paintPressureStamps, paintStreamlines,
+  coldIsothermFeatures, heightFeatures, jetAxisFeatures, nearPressureCenter, paintIsobars, paintJetAxes, paintPressureStamps, paintStreamlines,
   paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, thermalContourFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=wind-layer-colors';
+} from './overlays.js?v=jet-wet';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -61,6 +61,13 @@ function rasterize(grid, element, fields, spec, thermal, hideMissing) {
       const source = rowOffset + x;
       const value = element === 'wind' ? Math.round(Math.hypot(fieldAt(fields.u, source), fieldAt(fields.v, source)) * 10) / 10
         : thermal?.[source] ?? fieldAt(fields[element], source, spec.scale);
+      if (element === 'wet_area') {
+        if (value < WET_AREA_LIMIT && value >= 0) {
+          const target = 4 * (y * width + x);
+          pixels.data.set([255, 255, 255, Math.round(255 * (1 - value / WET_AREA_LIMIT))], target);
+        }
+        continue;
+      }
       if (hideMissing && !Number.isFinite(value)) continue;
       if (!palette.has(value)) {
         const color = paletteColor(spec, value);
@@ -93,6 +100,7 @@ export class WeatherMap {
     this.pointers = new Map();
     this.images = new Map();
     this.contours = new Map();
+    this.jetAxes = new Map();
     this.basemap = new BasemapTiles(() => this.draw());
     this.rasterBasemap = new RasterBasemap(() => this.draw());
     this.rasterLayers = [];
@@ -344,7 +352,7 @@ export class WeatherMap {
       if (['pressure', 'pressure-stamps', 'height', 'thermal', 'cold-isotherms'].includes(layer.kind)) {
         centers.push(...this.paintContours(layer, tiles, placedLabels, layer.opacity));
       }
-      if (layer.kind === 'streamlines' || layer.kind === 'barbs') {
+      if (['streamlines', 'barbs', 'jet-axis'].includes(layer.kind)) {
         this.paintWindOverlay(layer);
       }
     }
@@ -361,6 +369,17 @@ export class WeatherMap {
   paintWindOverlay(layer) {
     const c = this.context;
     const { grid, fields: { u, v } } = layer;
+    if (layer.kind === 'jet-axis') {
+      if (!this.jetAxes.has(layer.frame)) {
+        if (this.jetAxes.size >= 12) this.jetAxes.delete(this.jetAxes.keys().next().value);
+        this.jetAxes.set(layer.frame, jetAxisFeatures(grid, u, v));
+      }
+      c.save();
+      c.globalAlpha = layer.opacity;
+      paintJetAxes(c, this.jetAxes.get(layer.frame), this, layer.level);
+      c.restore();
+      return;
+    }
     c.save();
     c.globalAlpha = layer.opacity;
     if (layer.kind === 'barbs') paintWindBarbs(c, this, grid, u, v, layer.spacing);
@@ -510,12 +529,48 @@ export class WeatherMap {
       this.images.set(key, { image, thermal });
     }
     const { image, thermal } = this.images.get(key);
+    if (element === 'wet_area') {
+      this.paintWetArea(image, opacity, x1, y1, x2 - x1, y2 - y1);
+      return null;
+    }
     c.save();
     c.globalAlpha = opacity;
     c.imageSmoothingEnabled = Boolean(thermal);
     c.drawImage(image, x1, y1, x2 - x1, y2 - y1);
     c.restore();
     return thermal;
+  }
+
+  paintWetArea(image, opacity, x, y, width, height) {
+    const c = this.context;
+    c.save();
+    c.imageSmoothingEnabled = false;
+    c.globalAlpha = .84 * opacity;
+    c.drawImage(image, x, y, width, height);
+
+    if (!this.wetDots) {
+      const tile = document.createElement('canvas');
+      tile.width = tile.height = 7;
+      const ink = tile.getContext('2d');
+      ink.fillStyle = '#fff';
+      ink.beginPath();
+      ink.arc(3.5, 3.5, 1.25, 0, 2 * Math.PI);
+      ink.fill();
+      this.wetDots = document.createElement('canvas').getContext('2d');
+      this.wetPattern = this.wetDots.createPattern(tile, 'repeat');
+    }
+    const dots = this.wetDots;
+    if (dots.canvas.width !== this.width) dots.canvas.width = this.width;
+    if (dots.canvas.height !== this.height) dots.canvas.height = this.height;
+    dots.globalCompositeOperation = 'copy';
+    dots.fillStyle = this.wetPattern;
+    dots.fillRect(0, 0, this.width, this.height);
+    dots.globalCompositeOperation = 'destination-in';
+    dots.imageSmoothingEnabled = false;
+    dots.drawImage(image, x, y, width, height);
+    c.globalAlpha = opacity;
+    c.drawImage(dots.canvas, 0, 0);
+    c.restore();
   }
 
   contourLandMask(tiles) {

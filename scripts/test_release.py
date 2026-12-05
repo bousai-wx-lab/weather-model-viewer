@@ -118,6 +118,26 @@ class ForecastTests(unittest.TestCase):
         self.assertTrue(scan_text('sample', '/' + 'Users' + '/example/sample', set(), set()))
         self.assertTrue(scan_text('sample', 'member' + '@' + 'example.invalid', set(), set()))
 
+    def test_rain_series_requires_every_native_accumulation_window(self):
+        model = self.models['gsm']
+        grid_size = model['grid'][4] * model['grid'][5]
+        bundle = {
+            'schema': 1, 'model': 'gsm', 'run': model['run'],
+            'ends': ['2026-06-01T06:00Z', '2026-06-01T12:00Z'],
+            'rain': base64.b64encode(zlib.compress(bytes(grid_size * 2 * 2))).decode(),
+        }
+
+        def verify():
+            raw = json.dumps(bundle).encode()
+            model['rain_series'] = {'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}
+            validate_model('gsm', model)
+            validate_bundle(raw, 'gsm', model, 'rain')
+
+        verify()
+        bundle['ends'][1] = '2026-06-01T18:00Z'
+        with self.assertRaises(ValueError):
+            verify()
+
     def test_upper_levels_and_bundle_match_the_model_pressure_and_humidity(self):
         ref = {'sha256': '0' * 64, 'bytes': 300}
         run = instant('2026-06-01T03:00Z')

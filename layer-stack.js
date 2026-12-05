@@ -1,15 +1,15 @@
-import { ELEMENTS, elementFrame, elementScale, loadElement } from './layers.js?v=layer-stack';
+import { ELEMENTS, elementFrame, elementScale, loadElement } from './layers.js?v=jet-wet';
 import {
   COLD_ISOTHERM_PRESSURE, COLD_ISOTHERMS, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
-  WIND_PARTICLE_COLOR,
-} from './overlays.js?v=wind-layer-colors';
+  JET_AXIS_LEVELS, JET_AXIS_MIN_SPEED, WIND_PARTICLE_COLOR,
+} from './overlays.js?v=jet-wet';
 
 const byId = (id) => document.getElementById(id);
 const surfacePrecipitationAndClouds = ['rain', 'cloud_total', 'cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
 const vorticityFields = ['vorticity', 'curvature_vorticity', 'shear_vorticity'];
 const upperFields = [
-  'theta_e', 'height', 'upper_temperature', 'upper_humidity', 'omega', ...vorticityFields,
+  'theta_e', 'height', 'upper_temperature', 'upper_humidity', 'wet_area', 'omega', ...vorticityFields,
 ];
 const filled = (field) => ({ field, name: ELEMENTS[field].name, kind: 'raster' });
 const surfaceShortcuts = [
@@ -35,6 +35,7 @@ const options = {
     { field: 'upper_temperature', name: '等温線', kind: 'thermal' },
     { field: 'upper_temperature', name: '寒気の等温線（' + COLD_ISOTHERMS + '）', kind: 'cold-isotherms' },
     { field: 'theta_e', name: '相当温位線', kind: 'thermal' },
+    { field: 'wind', name: '強風軸', kind: 'jet-axis' },
     ...windOptions,
   ],
 };
@@ -46,6 +47,8 @@ const quickSections = [
     .map((level) => ({ choice: upperChoice('theta_e'), level, label: level + ' hPa' })) },
   { id: 'quick-vorticity', domain: 'upper', shortcuts: vorticityFields
     .map((field) => ({ choice: upperChoice(field), level: 500 })) },
+  { id: 'quick-jet', domain: 'upper', shortcuts: JET_AXIS_LEVELS
+    .map((level) => ({ choice: upperChoice('wind', 'jet-axis'), level, label: level + ' hPa' })) },
   { id: 'quick-upper', domain: 'upper', shortcuts: [
     { choice: upperChoice('omega'), level: 700, label: '700 hPa 鉛直流' },
     { choice: upperChoice('upper_temperature', 'cold-isotherms'), level: COLD_ISOTHERM_PRESSURE,
@@ -59,7 +62,8 @@ function groupFor({ kind }) {
 
 function available({ field, kind }, level, modelKey, forecast) {
   if (kind === 'cold-isotherms') return level === COLD_ISOTHERM_PRESSURE;
-  if ((field === 'theta_e' || field === 'upper_humidity') && level < 300) return false;
+  if (kind === 'jet-axis') return JET_AXIS_LEVELS.includes(level);
+  if (['theta_e', 'upper_humidity', 'wet_area'].includes(field) && level < 300) return false;
   if (field.endsWith('vorticity') && level !== 500) return false;
   if (field === 'shortwave' && modelKey !== 'msm') return false;
   return !(field.startsWith('cloud_') || field === 'shortwave') || forecast?.layers?.revision >= 3;
@@ -67,7 +71,7 @@ function available({ field, kind }, level, modelKey, forecast) {
 
 function allowOverPrimary(entry, level) {
   return entry.allowOverPrimary || (entry.field === 'theta_e' && thetaLevels.includes(level)) ||
-    vorticityFields.includes(entry.field) || (entry.field === 'omega' && level === 700);
+    vorticityFields.includes(entry.field) || entry.field === 'wet_area' || (entry.field === 'omega' && level === 700);
 }
 
 function layerName(entry, level) {
@@ -341,6 +345,10 @@ export function createLayerStack({ repaint, current, renderScale }) {
     if (entry.kind === 'height') return heightContourInterval(view.level) + ' m間隔';
     if (entry.kind === 'barbs') return '短5・長10・旗50 kt';
     if (entry.kind === 'cold-isotherms') return COLD_ISOTHERMS + '（太点線）';
+    if (entry.kind === 'jet-axis') {
+      return (view.level === 300 ? '黄緑' : '青緑') + 'の矢印 · ' + JET_AXIS_MIN_SPEED + ' m/s以上の強風帯の芯を推定';
+    }
+    if (entry.field === 'wet_area') return 'T−Td < 3 ℃ · 露点に近いほど白';
     if (entry.field === 'omega') return 'Pa/s · 負が上昇、正が下降';
     if (entry.kind === 'thermal') {
       return entry.field === 'theta_e' ? THETA_E_INTERVAL + ' K間隔' : TEMPERATURE_INTERVAL + ' ℃間隔';

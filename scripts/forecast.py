@@ -109,10 +109,12 @@ def grid_window(key, upper=False):
 
 
 def validate_model(key, model):
-    if not isinstance(model, dict) or set(model) - {'layers'} != {'run', 'interval', 'grid', 'frames'}:
+    if not isinstance(model, dict) or set(model) - {'layers', 'rain_series'} != {'run', 'interval', 'grid', 'frames'}:
         raise ValueError('Invalid model metadata')
     if 'layers' in model:
         bundle_name(model['layers'])
+    if 'rain_series' in model:
+        bundle_name(model['rain_series'], rain=True)
     run = instant(model['run'])
     if run.minute or run.second or run.hour % (3 if key == 'msm' else 6):
         raise ValueError('Invalid initialization cycle')
@@ -218,15 +220,15 @@ def bundle_limit(layer):
     return BUNDLE_LIMIT if isinstance(layer, int) else SURFACE_BUNDLE_LIMIT
 
 
-def bundle_name(record, upper=False):
+def bundle_name(record, upper=False, rain=False):
     if (not isinstance(record, dict) or set(record) - {'revision'} != {'sha256', 'bytes'}
             or ('revision' in record and
-                (upper or type(record['revision']) is not int or not 2 <= record['revision'] <= BUNDLE_REVISION))
+                (upper or rain or type(record['revision']) is not int or not 2 <= record['revision'] <= BUNDLE_REVISION))
             or type(record['bytes']) is not int
             or not 0 < record['bytes'] <= (BUNDLE_LIMIT if upper else SURFACE_BUNDLE_LIMIT)
             or not isinstance(record['sha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', record['sha256'])):
         raise ValueError('Invalid forecast layer reference')
-    return ('upper-' if upper else 'layers-') + record['sha256'] + '.json'
+    return ('upper-' if upper else 'rain-series-' if rain else 'layers-') + record['sha256'] + '.json'
 
 
 def bundle_references(payload):
@@ -234,6 +236,8 @@ def bundle_references(payload):
         for model in [latest, *payload.get('history', {}).get(key, [])]:
             if 'layers' in model:
                 yield key, model, None, bundle_name(model['layers'])
+            if 'rain_series' in model:
+                yield key, model, 'rain', bundle_name(model['rain_series'], rain=True)
     for key, runs in payload.get('upper', {}).items():
         for model in runs:
             for level, ref in model['levels'].items():
@@ -241,6 +245,8 @@ def bundle_references(payload):
 
 
 def validate_bundle(raw, key, model, layer=None):
+    if layer == 'rain':
+        return validate_rain_series(raw, key, model)
     record = model['levels'][str(layer)] if layer is not None else model['layers']
     if len(raw) != record['bytes'] or sha256(raw).hexdigest() != record['sha256']:
         raise ValueError('Forecast layer fingerprint mismatch')
@@ -260,11 +266,86 @@ def validate_bundle(raw, key, model, layer=None):
         raise ValueError('Forecast layers do not match the forecast release')
     size = model['grid'][4] * model['grid'][5] * len(model['frames']) * 2
     for field in bundle['fields'].values():
-        compressed = base64.b64decode(field, validate=True)
-        decoder = zlib.decompressobj()
-        expanded = decoder.decompress(compressed, max_length=size + 1)
-        if len(expanded) != size or not decoder.eof or decoder.unused_data:
-            raise ValueError('Forecast layer has an invalid grid length')
+        validate_encoded_grid(field, size)
+
+
+def validate_encoded_grid(field, size):
+    compressed = base64.b64decode(field, validate=True)
+    decoder = zlib.decompressobj()
+    expanded = decoder.decompress(compressed, max_length=size + 1)
+    if len(expanded) != size or not decoder.eof or decoder.unused_data:
+        raise ValueError('Forecast layer has an invalid grid length')
+
+
+def validate_rain_series(raw, key, model):
+    record = model['rain_series']
+    if len(raw) != record['bytes'] or sha256(raw).hexdigest() != record['sha256']:
+        raise ValueError('Rain series fingerprint mismatch')
+    bundle = json.loads(raw)
+    if (set(bundle) != {'schema', 'model', 'run', 'ends', 'rain'} or
+            bundle['schema'] != 1 or bundle['model'] != key or bundle['run'] != model['run']):
+        raise ValueError('Rain series does not match the forecast run')
+    ends = bundle['ends']
+    interval = model['interval']
+    run = instant(model['run'])
+    if (not isinstance(ends, list) or not ends or len(ends) * interval > max(MODELS[key][3]) or
+            any(end != stamp(run + timedelta(hours=interval * i)) for i, end in enumerate(ends, 1)) or
+            not {frame['end'] for frame in model['frames']} <= set(ends)):
+        raise ValueError('Rain series has missing or invalid accumulation windows')
+    validate_encoded_grid(bundle['rain'], model['grid'][4] * model['grid'][5] * len(ends) * 2)
+
+
+def download_rain_series(key, model, workspace):
+    import numpy as np
+    from omfiles import OmFileReader
+
+    run = instant(model['run'])
+    domain, _, (south, west, dy, dx, height, width), _ = MODELS[key]
+    _, ys, xs = grid_window(key)
+    path = workspace / f'rain-{key}-{run:%Y%m%d%H}.om'
+    url = f'{ARCHIVE}/{domain}/{run:%Y/%m/%d/%H%MZ}/precipitation.om'
+    path.write_bytes(get(url, 24_000_000))
+    try:
+        with OmFileReader(str(path)) as source:
+            def child(name):
+                return source.get_child_by_name(name)
+            expected = (south, west, south + dy * (height - 1), west + dx * (width - 1))
+            bounds = re.search(r'BBOX\[([^\]]+)\]', child('crs_wkt').read_scalar())
+            if (source.shape[:2] != (height, width) or child('coordinates').read_scalar() != 'lat lon time'
+                    or child('unit').read_scalar() != 'mm'
+                    or child('forecast_reference_time').read_scalar() != int(run.timestamp())
+                    or not bounds or not np.allclose([float(v) for v in bounds[1].split(',')], expected)):
+                raise ValueError('Rain series metadata mismatch')
+            count = source.shape[2]
+            if not 1 <= count <= max(MODELS[key][3]) // model['interval']:
+                raise ValueError('Invalid rain series horizon')
+            times = child('time').read_array((slice(0, count),))
+            if len(times) != count:
+                raise ValueError('Rain series time count mismatch')
+            ends = [stamp(datetime.fromtimestamp(int(time), timezone.utc)) for time in times]
+            data = np.moveaxis(source.read_array((ys, xs, slice(0, count))), 2, 0)
+            # Treat negative precipitation as missing, as in the single-window viewer.
+            encoded = b''.join(row_deltas(quantize(np.where(frame >= 0, frame, np.nan), 0, 1000, 10)) for frame in data)
+        raw = (json.dumps({'schema': 1, 'model': key, 'run': model['run'], 'ends': ends,
+                           'rain': base64.b64encode(zlib.compress(encoded, level=4)).decode('ascii')},
+                          separators=(',', ':')) + '\n').encode()
+        updated = dict(model, rain_series={'bytes': len(raw), 'sha256': sha256(raw).hexdigest()})
+        name = bundle_name(updated['rain_series'], rain=True)
+        validate_rain_series(raw, key, updated)
+        (workspace / name).write_bytes(raw)
+        return updated
+    finally:
+        path.unlink()
+
+
+def refresh_rain_series(key, model, workspace):
+    if 'rain_series' in model:
+        return model
+    try:
+        return download_rain_series(key, model, workspace)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        print(f'{key.upper()} continuous precipitation not ready ({type(error).__name__})')
+        return model
 
 
 def quantize(values, low, high, scale):
@@ -535,6 +616,11 @@ def main():
             now = datetime.now(timezone.utc)
             payload['upper'] = {key: refresh_upper(key, old.get('upper', {}).get(key, []), workspace, now)
                                 for key in UPPER}
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for key in MODELS:
+                    models = [payload['models'][key], *payload['history'][key]]
+                    current, *history = pool.map(lambda model: refresh_rain_series(key, model, workspace), models)
+                    payload['models'][key], payload['history'][key] = current, history
             if not args.force and payload == old and old_commit == args.commit:
                 return 0
             validate_payload(payload)

@@ -241,6 +241,10 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .element-options input:checked + span { color: var(--accent); background: #223735; border-color: #3f6460; }
 .element-options input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .primary-opacity, .wind-options, #layer-status { margin-top: 9px; }
+.rain-period { margin-top: 9px; }
+.rain-period label { display: inline-block; margin: 0 5px 5px 0; font-size: 12px; }
+.rain-period select { width: calc(100% - 38px); min-height: 31px; margin-bottom: 5px; }
+#elements label:has(input[value="rain_total"]) { grid-column: span 6; }
 #motion, .weather-motion, #map-annotations { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
 .overlay-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }

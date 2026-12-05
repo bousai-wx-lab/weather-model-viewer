@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=wind-layer-colors';
-import { createLayerStack } from './layer-stack.js?v=wind-layer-colors';
-import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=wind-layer-colors';
+import { WeatherMap } from './map.js?v=jet-wet';
+import { createLayerStack } from './layer-stack.js?v=jet-wet';
+import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=jet-wet';
 import {
-  ELEMENTS, cellIndex, colorFor, elementFrame, elementScale, loadElement, reading,
-} from './layers.js?v=layer-stack';
+  ELEMENTS, cellIndex, colorFor, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
+} from './layers.js?v=jet-wet';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -11,6 +11,8 @@ const status = byId('status');
 const runControl = byId('run');
 const levelControl = byId('upper-level');
 const windColor = byId('primary-wind-color');
+const rainStart = byId('rain-start');
+const rainEnd = byId('rain-end');
 const vorticityOptions = Array.from(document.querySelectorAll('[data-vorticity]'));
 const vorticityElements = new Set(vorticityOptions.map((label) => label.firstElementChild.value));
 const timeControl = byId('time');
@@ -49,6 +51,7 @@ let element = 'rain';
 let windMode = document.querySelector('input[name="wind-mode"]:checked').value;
 let activeDraw = 0;
 let baseData;
+let rainPeriod;
 const baseOpacityByField = new Map();
 const baseWindColors = new Map();
 const layerStatus = byId('layer-status');
@@ -163,6 +166,8 @@ function updateElementControls() {
   byId('upper-humidity-option').firstElementChild.disabled = !humidity;
   const thetaOption = byId('theta-e-option');
   thetaOption.hidden = thetaOption.firstElementChild.disabled = !humidity;
+  const wetOption = byId('wet-area-option');
+  wetOption.hidden = wetOption.firstElementChild.disabled = !humidity;
   const vorticity = upper && level === 500 && levels.includes(500);
   for (const label of vorticityOptions) label.hidden = label.firstElementChild.disabled = !vorticity;
   const hasSurfaceAdditions = !upper && model?.layers?.revision >= 3;
@@ -178,6 +183,7 @@ function updateElementControls() {
   }
   controls.querySelector('input[value="' + element + '"]').checked = true;
   byId('wind-options').hidden = element !== 'wind';
+  byId('rain-period').hidden = element !== 'rain_total';
   windColor.parentElement.hidden = windMode !== 'animate';
   windColor.value = baseWindColors.get(level) ?? WIND_PARTICLE_COLOR;
   byId('opacity').value = baseOpacityByField.get(baseOpacityKey()) ?? (element === 'wind' ? 65 : 90);
@@ -226,6 +232,7 @@ function changeTime(position) {
   byId('window').textContent = level ? fieldLabel() : spec.accumulated
     ? startLabel + '〜' + timeOnly.format(new Date(frame.end)) + ' の' + fieldLabel()
     : [spec.detail, spec.name].filter(Boolean).join(' · ');
+  if (element === 'rain_total') updateRainCaption();
   canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の' + fieldLabel() + '地図 ' + label);
   showHover(null);
   paintSelectedFrame();
@@ -248,6 +255,7 @@ function updateLegend() {
   byId('unit').textContent = element === 'pressure' ? '等圧線（hPa）' : fieldLabel() + '（' + unit + '）';
   const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
   byId('legend-detail').textContent = element === 'omega' ? '− 上昇 ／ ＋ 下降'
+    : element === 'wet_area' ? 'T−Td < 3 ℃ · 露点に近いほど白'
     : vorticityElements.has(element) ? '青は負 ／ 赤は正'
     : element === 'pressure' ? isobarLegend : '灰色　欠測';
   const thermalLegend = byId('thermal-contour-legend');
@@ -312,13 +320,17 @@ function currentBaseData() {
 }
 
 function valuesFor(position) {
+  if (element === 'rain_total') return rainPeriod?.model === model ? rainPeriod.fields : {};
   return elementFrame(model, position, element, currentBaseData() ?? {});
 }
 
 function paintSelectedFrame() {
   if (!model) return;
   const frame = model.frames[index];
-  const id = [mode, modelKey, model.run, frame.end, level, layerReference()?.sha256].join('/');
+  const signature = element === 'rain_total'
+    ? [rainPeriod?.start, rainPeriod?.end, model.rain_series?.sha256]
+    : [frame.end, level, layerReference()?.sha256];
+  const id = [mode, modelKey, model.run, ...signature].join('/');
   const overlays = overlayStack.prepare(layerState(), overlayForecast);
   map.setFrame(model.grid, id, element, valuesFor(index), windMode, level, overlays, windColor.value);
 }
@@ -336,6 +348,10 @@ async function loadSelectedFields() {
   if (!model) return;
   const expected = { model, level, element };
   const token = ++activeDraw;
+  if (element === 'rain_total') {
+    await setupRainPeriod(token);
+    return;
+  }
   paintSelectedFrame();
   if (!currentBaseData() && element !== 'rain') updateLayerStatus('気象データを読み込み中');
   if (selectedPoint) {
@@ -356,6 +372,75 @@ async function loadSelectedFields() {
     if (token === activeDraw) {
       updateLayerStatus('選んだ要素のデータを取得できません。時間をおいて選び直してください。', true);
     }
+  }
+}
+
+function updateRainCaption() {
+  const ready = rainPeriod?.model === model;
+  byId('caption-model').textContent = MODEL[modelKey].label + ' · 期間総降水量';
+  byId('period').textContent = ready ? jst(rainPeriod.series.times[rainPeriod.end]) + ' JSTまで' : '期間総降水量';
+  byId('window').textContent = ready
+    ? jst(rainPeriod.series.times[rainPeriod.start]) + ' JSTから ' + (rainPeriod.end - rainPeriod.start) * model.interval + '時間'
+    : '積算期間（日本時間）';
+}
+
+async function setupRainPeriod(token) {
+  if (rainPeriod?.model === model) {
+    updateLayerStatus('');
+    updateRainPeriod();
+    return;
+  }
+  for (const control of [rainStart, rainEnd]) {
+    control.replaceChildren();
+    control.disabled = true;
+  }
+  updateRainCaption();
+  paintSelectedFrame();
+  updateLayerStatus('積算期間のデータを読み込み中');
+  if (selectedPoint) {
+    renderPoint();
+    updatePointTime();
+  }
+  if (!model.rain_series) {
+    updateLayerStatus('この初期値は、期間総降水量データの準備ができていません。', true);
+    return;
+  }
+  try {
+    const series = await loadRainSeries(model, modelKey);
+    if (token !== activeDraw) return;
+    rainPeriod = { model, series };
+    const count = series.times.length - 1;
+    const currentEnd = series.times.indexOf(model.frames[index].end);
+    const end = Math.max(1, currentEnd, Math.min(count, 24 / model.interval));
+    const start = Math.max(0, end - 24 / model.interval);
+    rainStart.replaceChildren(...series.times.slice(0, -1).map((time, i) => new Option(jst(time), i)));
+    rainStart.value = String(start);
+    rainStart.disabled = rainEnd.disabled = false;
+    updateLayerStatus('');
+    updateRainPeriod(end);
+  } catch {
+    if (token === activeDraw) updateLayerStatus('積算期間のデータを取得できません。時間をおいて選び直してください。', true);
+  }
+}
+
+function updateRainPeriod(preferredEnd) {
+  if (element !== 'rain_total' || rainPeriod?.model !== model) return;
+  const { series } = rainPeriod;
+  const start = Number(rainStart.value);
+  const end = Math.max(start + 1, preferredEnd ?? Number(rainEnd.value));
+  rainEnd.replaceChildren(...series.times.slice(start + 1).map((time, i) => new Option(jst(time), start + 1 + i)));
+  rainEnd.value = String(end);
+  if (start !== rainPeriod.start || end !== rainPeriod.end) {
+    rainPeriod.start = start;
+    rainPeriod.end = end;
+    rainPeriod.fields = { rain_total: totalPrecipitation(series, start, end) };
+  }
+  updateRainCaption();
+  hover.hidden = true;
+  paintSelectedFrame();
+  if (selectedPoint) {
+    renderPoint();
+    updatePointTime();
   }
 }
 
@@ -410,6 +495,9 @@ function renderPoint() {
   byId('point-coords').textContent = coords(selectedPoint);
   const source = MODEL[modelKey].label + ' · 初期値 ' + jst(model.run);
   byId('point-note').textContent = cell ? source + ' · 最寄り格子 ' + coords(cell.coordinates) : source + ' · 図の格子データ範囲外';
+  pointScroll.hidden = element === 'rain_total';
+  pointPanel.hidden = false;
+  if (element === 'rain_total') return;
   pointValues = model.frames.map((_, i) => reading(element, valuesFor(i), cell));
   const heading = document.createElement('tr');
   const timeHead = document.createElement('th');
@@ -451,6 +539,11 @@ function renderPoint() {
 }
 
 function updatePointTime() {
+  if (element === 'rain_total') {
+    const cell = cellIndex(model.grid, selectedPoint);
+    byId('point-current').textContent = fieldLabel() + '  ' + reading(element, valuesFor(index), cell).label;
+    return;
+  }
   const columns = pointTable.tHead.rows[0].cells;
   const values = pointTable.tBodies[0].rows[0].cells;
   for (let position = 1; position < columns.length; position += 1) {
@@ -574,6 +667,8 @@ byId('wind-options').addEventListener('change', (event) => {
   windColor.parentElement.hidden = windMode !== 'animate';
   paintSelectedFrame();
 });
+rainStart.addEventListener('change', () => updateRainPeriod());
+rainEnd.addEventListener('change', () => updateRainPeriod());
 windColor.addEventListener('input', () => {
   baseWindColors.set(level, windColor.value);
   paintSelectedFrame();

@@ -1,9 +1,11 @@
-import { fieldAt, MISSING } from './layers.js?v=layer-stack';
+import { fieldAt, MISSING } from './layers.js?v=jet-wet';
 
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;
 export const TEMPERATURE_INTERVAL = 3;
 export const WIND_PARTICLE_COLOR = '#e2fff2';
+export const JET_AXIS_LEVELS = [300, 250];
+export const JET_AXIS_MIN_SPEED = 35;
 export const COLD_ISOTHERM_PRESSURE = 850;
 export const COLD_ISOTHERMS = '0・−3・−6・−9 ℃';
 export const heightContourInterval = (level) => level <= 500 ? 30 : 10;
@@ -610,6 +612,136 @@ export function windSampler(grid, u, v) {
     const north = blend(v);
     return Number.isFinite(east) && Number.isFinite(north) ? [east, -north] : null;
   };
+}
+
+// The axis follows successive wind-speed crests across the local flow.
+// Distances are in km so both model grids are treated on comparable scales.
+const JET_STEP_KM = 65;
+const JET_SCAN_KM = 40;
+const JET_MIN_LENGTH_KM = 260;
+
+function jetOffset([lon, lat], [east, north], km) {
+  return [lon + km * east / (KM_PER_DEGREE * Math.cos(lat * Math.PI / 180)), lat + km * north / KM_PER_DEGREE];
+}
+
+function jetDistance(a, b) {
+  const cosine = Math.cos((a[1] + b[1]) * Math.PI / 360);
+  return KM_PER_DEGREE * Math.hypot((a[0] - b[0]) * cosine, a[1] - b[1]);
+}
+
+function flowAt(sample, point) {
+  const wind = sample(point);
+  if (!wind) return null;
+  const [east, down] = wind;
+  const speed = Math.hypot(east, down);
+  return speed >= JET_AXIS_MIN_SPEED ? { direction: [east / speed, -down / speed], speed } : null;
+}
+
+function jetCore(sample, point, [east, north], prominence) {
+  const across = [-north, east];
+  const offsets = [-2, -1, 0, 1, 2].map((step) => step * JET_SCAN_KM);
+  const speeds = offsets.map((km) => {
+    const wind = sample(jetOffset(point, across, km));
+    return wind ? Math.hypot(...wind) : NaN;
+  });
+  if (!speeds.every(Number.isFinite)) return null;
+  const fastest = speeds.indexOf(Math.max(...speeds));
+  if (fastest === 0 || fastest === speeds.length - 1 ||
+      speeds[fastest] - Math.max(speeds[0], speeds.at(-1)) < prominence) return null;
+  const [left, peak, right] = speeds.slice(fastest - 1, fastest + 2);
+  const delta = (left - right) / (2 * (left - 2 * peak + right));
+  const core = jetOffset(point, across, offsets[fastest] + (Number.isFinite(delta) ? delta * JET_SCAN_KM : 0));
+  const flow = flowAt(sample, core);
+  return flow ? { point: core, ...flow } : null;
+}
+
+function followsWind(sample, a, b) {
+  for (const fraction of [.25, .5, .75, 1]) {
+    const point = [a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction];
+    const flow = flowAt(sample, point);
+    if (!flow || flow.direction[0] * (b[0] - a[0]) * Math.cos(point[1] * Math.PI / 180) +
+      flow.direction[1] * (b[1] - a[1]) < jetDistance(a, b) / KM_PER_DEGREE * .7) return false;
+  }
+  return true;
+}
+
+export function jetAxisFeatures(grid, u, v) {
+  const sample = windSampler(grid, smoothGrid(grid, u, 35), smoothGrid(grid, v, 35));
+  const [west, south, dx, dy, width, height] = grid;
+  const seeds = [];
+  const rowStep = Math.max(1, Math.round(JET_STEP_KM / (KM_PER_DEGREE * dy)));
+  const colStep = Math.max(1, Math.round(JET_STEP_KM / (KM_PER_DEGREE * dx * .8)));
+  for (let row = 1; row < height - 1; row += rowStep) {
+    for (let col = 1; col < width - 1; col += colStep) {
+      const point = [west + col * dx, south + row * dy];
+      const flow = flowAt(sample, point);
+      if (!flow) continue;
+      const core = jetCore(sample, point, flow.direction, 2);
+      if (core) seeds.push(core);
+    }
+  }
+  seeds.sort((a, b) => b.speed - a.speed);
+  const axes = [];
+  const covered = (point) => axes.some((axis) => axis.some((other) => jetDistance(point, other) < 105));
+  function trace(seed, sign) {
+    const points = [];
+    let current = seed;
+    for (let step = 0; step < 100; step += 1) {
+      const center = jetOffset(current.point, current.direction, sign * JET_STEP_KM);
+      const next = jetCore(sample, center, current.direction, .8);
+      if (!next || covered(next.point) ||
+        points.slice(0, -2).some((point) => jetDistance(point, next.point) < JET_STEP_KM)) break;
+      const [start, end] = sign > 0 ? [current.point, next.point] : [next.point, current.point];
+      if (!followsWind(sample, start, end)) break;
+      points.push(next.point);
+      current = next;
+    }
+    return points;
+  }
+  for (const seed of seeds) {
+    if (covered(seed.point)) continue;
+    const axis = [...trace(seed, -1).reverse(), seed.point, ...trace(seed, 1)];
+    const length = axis.reduce((km, point, i) => km + (i ? jetDistance(axis[i - 1], point) : 0), 0);
+    if (length >= JET_MIN_LENGTH_KM) axes.push(axis);
+  }
+  return axes;
+}
+
+export function paintJetAxes(context, axes, map, level) {
+  const line = new Path2D();
+  const heads = new Path2D();
+  for (const axis of axes) {
+    const pixels = axis.map((point) => map.pixel(point));
+    drawContour(line, pixels, false);
+    let spacing = 80;
+    for (let i = 1; i < pixels.length; i += 1) {
+      const [x, y] = pixels[i];
+      const dx = x - pixels[i - 1][0];
+      const dy = y - pixels[i - 1][1];
+      const step = Math.hypot(dx, dy);
+      spacing += step;
+      if ((spacing < 105 && i < pixels.length - 1) || step === 0) continue;
+      if (x < 10 || x > map.width - 10 || y < 10 || y > map.height - 10) continue;
+      const ux = dx / step;
+      const uy = dy / step;
+      heads.moveTo(x, y);
+      heads.lineTo(x - 13 * ux - 6 * uy, y - 13 * uy + 6 * ux);
+      heads.lineTo(x - 13 * ux + 6 * uy, y - 13 * uy - 6 * ux);
+      heads.closePath();
+      spacing = 0;
+    }
+  }
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  context.strokeStyle = '#102b23';
+  context.lineWidth = 6;
+  context.stroke(line);
+  context.lineWidth = 2;
+  context.stroke(heads);
+  context.strokeStyle = context.fillStyle = level === 300 ? '#72ec91' : '#15cda4';
+  context.lineWidth = 3.5;
+  context.stroke(line);
+  context.fill(heads);
 }
 
 function screenWind(map, sample, point) {
