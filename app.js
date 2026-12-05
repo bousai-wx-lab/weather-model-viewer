@@ -149,8 +149,8 @@ function updateElementControls() {
   const humidity = level >= 300;
   byId('upper-humidity-option').hidden = !humidity;
   byId('upper-humidity-option').firstElementChild.disabled = !humidity;
-  byId('theta-e-option').firstElementChild.disabled = !humidity;
-  byId('theta-e-unavailable').hidden = !upper || !model || humidity;
+  const thetaOption = byId('theta-e-option');
+  thetaOption.hidden = thetaOption.firstElementChild.disabled = !humidity;
   const vorticity = upper && level === 500 && levels.includes(500);
   for (const label of vorticityOptions) label.hidden = label.firstElementChild.disabled = !vorticity;
   const hasSurfaceAdditions = !upper && model?.layers?.revision >= 3;
