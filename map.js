@@ -1,6 +1,6 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js';
 import { elementScale, fieldAt, paletteColor } from './layers.js';
-import { nearPressureCenter, paintIsobars, paintStreamlines, pressureFeatures, WindAnimation, windSampler } from './overlays.js';
+import { heightFeatures, nearPressureCenter, paintHeightContours, paintIsobars, paintStreamlines, pressureFeatures, WindAnimation, windSampler } from './overlays.js';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -106,13 +106,13 @@ export class WeatherMap {
     this.draw();
   }
 
-  setFrame(grid, frame, element, fields, showPressure, windMode, level) {
+  setFrame(grid, frame, element, fields, overlay, windMode, level) {
     this.grid = grid;
     this.frame = frame;
     this.element = element;
     this.level = level;
     this.fields = fields;
-    this.showPressure = showPressure;
+    this.overlay = overlay;
     this.windMode = windMode;
     this.sampleWind = element === 'wind' && fields.u && fields.v ? windSampler(grid, fields.u, fields.v) : null;
     this.draw();
@@ -293,7 +293,7 @@ export class WeatherMap {
     if (visible && this.element !== 'pressure') this.paintField();
     if (this.land) this.paintBorders(false, tiles);
     this.paintDetail(tiles, false);
-    const pressureVisible = visible && (this.showPressure || this.element === 'pressure') && this.fields.pressure;
+    const contour = this.element === 'pressure' ? 'pressure' : this.overlay;
     if (visible && this.element === 'wind' && this.windMode === 'stream') {
       context.save();
       context.globalAlpha = this.opacity;
@@ -302,7 +302,7 @@ export class WeatherMap {
     }
     const animate = visible && this.element === 'wind' && this.windMode === 'animate' && this.sampleWind;
     if (animate || this.windAnimation.sample) this.windAnimation.setView(animate || null, this.opacity, this.frame);
-    const centers = pressureVisible ? this.paintPressure() : [];
+    const centers = visible && contour && this.fields[contour] ? this.paintContours(contour) : [];
     if (this.land) this.paintPlaces(centers, detailTiles);
     if (this.pin) this.paintPin();
     this.paintScale();
@@ -415,16 +415,20 @@ export class WeatherMap {
     c.restore();
   }
 
-  paintPressure() {
-    const key = this.frame;
+  paintContours(type) {
+    const key = type + '/' + this.frame;
+    const isPressure = type === 'pressure';
     if (!this.contours.has(key)) {
       if (this.contours.size >= 6) this.contours.delete(this.contours.keys().next().value);
-      this.contours.set(key, pressureFeatures(this.grid, this.fields.pressure));
+      const features = isPressure ? pressureFeatures(this.grid, this.fields.pressure)
+        : heightFeatures(this.grid, this.fields.height, this.level);
+      this.contours.set(key, features);
     }
     const c = this.context;
     c.save();
     c.globalAlpha = this.opacity;
-    const centers = paintIsobars(c, this.contours.get(key), this);
+    const paint = isPressure ? paintIsobars : paintHeightContours;
+    const centers = paint(c, this.contours.get(key), this) ?? [];
     c.restore();
     return centers;
   }

@@ -1,6 +1,7 @@
 import { fieldAt, MISSING } from './layers.js';
 
 export const ISOBAR_INTERVAL = 2;
+export const HEIGHT_CONTOUR_INTERVAL = 10;
 const PRESSURE_STEP = ISOBAR_INTERVAL * 10;
 const CENTER_CONTRAST = 8; // 0.8 hPa above a saddle or below a ridge
 const CENTER_COLORS = { H: '#83cfff', L: '#ff9b79' };
@@ -11,6 +12,7 @@ const pairsByCase = [
   [], [[3, 0]], [[0, 1]], [[3, 1]], [[1, 2]], null, [[0, 2]], [[3, 2]],
   [[2, 3]], [[2, 0]], null, [[2, 1]], [[1, 3]], [[1, 0]], [[0, 3]], [],
 ];
+const majorIsobar = (level) => level % 200 === 0;
 
 function gaussianWeights(sigma) {
   return Float64Array.from({ length: Math.ceil(sigma * 3) + 1 },
@@ -92,30 +94,39 @@ function traceContours(nodes) {
 
 export function pressureFeatures(grid, values) {
   const smoothed = smoothPressure(grid, values);
-  const bands = isobars(grid, smoothed);
+  const bands = gridContours(grid, smoothed, PRESSURE_STEP);
   const centers = pressureCenters(grid, smoothed);
-  return { bands, centers, labels: contourLabels(bands, centers) };
+  return { bands, centers, labels: contourLabels(bands, centers, majorIsobar, 10) };
 }
 
-function isobars(grid, smoothed) {
+export function heightFeatures(grid, values, level) {
+  const heights = Float64Array.from(values, (value) => value === MISSING ? NaN : value);
+  const bands = gridContours(grid, heights, HEIGHT_CONTOUR_INTERVAL);
+  const isMajor = (value) => level === 500 && (value === 5400 || value === 5700);
+  // Label a subset so the closely spaced contours stay readable.
+  const labelledBands = [...bands].filter(([value]) => value % 60 === 0);
+  return { bands, isMajor, labels: contourLabels(labelledBands, [], isMajor, 1) };
+}
+
+function gridContours(grid, values, step) {
   const [west, south, dx, dy, width, height] = grid;
   const bands = new Map();
   for (let row = 0; row < height - 1; row += 1) {
     for (let col = 0; col < width - 1; col += 1) {
       const i = row * width + col;
-      const a = smoothed[i];
-      const b = smoothed[i + 1];
-      const c = smoothed[i + width + 1];
-      const d = smoothed[i + width];
+      const a = values[i];
+      const b = values[i + 1];
+      const c = values[i + width + 1];
+      const d = values[i + width];
       const low = Math.min(a, b, c, d);
       const high = Math.max(a, b, c, d);
       // Cells around missing data are left open at the last valid edge.
       if (!Number.isFinite(low) || low === high) continue;
-      const first = Math.ceil(low / PRESSURE_STEP) * PRESSURE_STEP;
+      const first = Math.ceil(low / step) * step;
       const x = west + col * dx;
       const y = south + row * dy;
       const edges = [i * 2, (i + 1) * 2 + 1, (i + width) * 2, i * 2 + 1];
-      for (let level = first; level < high; level += PRESSURE_STEP) {
+      for (let level = first; level < high; level += step) {
         const code = (a > level ? 1 : 0) | (b > level ? 2 : 0) | (c > level ? 4 : 0) | (d > level ? 8 : 0);
         let pairs = pairsByCase[code];
         if (pairs === null) {
@@ -243,8 +254,14 @@ function midpoint(a, b) {
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 }
 
-function drawContour(context, pixels, closed) {
+function drawContour(context, pixels, closed, smooth) {
   const last = pixels.length - 1;
+  if (!smooth) {
+    context.moveTo(...pixels[0]);
+    for (let i = 1; i <= last; i += 1) context.lineTo(...pixels[i]);
+    if (closed) context.closePath();
+    return;
+  }
   if (closed && last > 1) {
     context.moveTo(...midpoint(pixels[last], pixels[0]));
     for (let i = 0; i <= last; i += 1) {
@@ -261,9 +278,9 @@ function drawContour(context, pixels, closed) {
   context.lineTo(...pixels[last]);
 }
 
-function contourLabels(bands, centers) {
+function contourLabels(bands, centers, isMajor, scale) {
   const labels = [];
-  const ordered = [...bands].sort((a, b) => Number(b[0] % 200 === 0) - Number(a[0] % 200 === 0));
+  const ordered = [...bands].sort((a, b) => Number(isMajor(b[0])) - Number(isMajor(a[0])));
   function crowded([lon, lat]) {
     const near = ({ point: [x, y] }) => Math.abs(x - lon) < 0.65 && Math.abs(y - lat) < 0.40;
     return centers.some(near) || labels.some(near);
@@ -292,7 +309,7 @@ function contourLabels(bands, centers) {
         best = point;
         bestDistance = offset;
       }
-      if (best) labels.push({ point: best, level: level / 10 });
+      if (best) labels.push({ point: best, level: level / scale });
     }
   }
   return labels;
@@ -333,32 +350,40 @@ function paintPressureCenters(context, markers) {
   }
 }
 
-export function paintIsobars(context, { bands, centers, labels }, map) {
-  const markers = visibleCenters(centers, map);
-  context.save();
+function paintContourLines(context, bands, map, isMajor, { smooth, outline, width }) {
   context.lineJoin = 'round';
   context.lineCap = 'round';
-  const ordered = [...bands].sort((a, b) => Number(a[0] % 200 === 0) - Number(b[0] % 200 === 0));
+  const ordered = [...bands].sort((a, b) => Number(isMajor(a[0])) - Number(isMajor(b[0])));
   for (const [level, contours] of ordered) {
-    const major = level % 200 === 0;
+    const major = isMajor(level);
     context.beginPath();
     for (const { points, closed } of contours) {
       const pixels = points.map((point) => map.pixel(point));
-      drawContour(context, pixels, closed);
+      drawContour(context, pixels, closed, smooth);
     }
-    context.lineWidth = major ? 2.5 : 2;
+    context.lineWidth = major ? 2.5 : outline;
     context.strokeStyle = '#111922ce';
     context.stroke();
-    context.lineWidth = major ? 1.25 : .85;
+    context.lineWidth = major ? 1.25 : width;
     context.strokeStyle = major ? '#fff2c7' : '#e1e6ec';
     context.stroke();
   }
+}
+
+function prepareContourLabels(context) {
   context.font = '600 11px system-ui';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   context.lineWidth = 4;
   context.strokeStyle = '#141b25';
   context.fillStyle = '#fff1d1';
+}
+
+export function paintIsobars(context, { bands, centers, labels }, map) {
+  const markers = visibleCenters(centers, map);
+  context.save();
+  paintContourLines(context, bands, map, majorIsobar, { smooth: true, outline: 2, width: .85 });
+  prepareContourLabels(context);
   for (const { point, level } of labels) {
     const [x, y] = map.pixel(point);
     if (x < 20 || x > map.width - 20 || y < 11 || y > map.height - 10) continue;
@@ -369,6 +394,22 @@ export function paintIsobars(context, { bands, centers, labels }, map) {
   paintPressureCenters(context, markers);
   context.restore();
   return markers;
+}
+
+export function paintHeightContours(context, { bands, isMajor, labels }, map) {
+  context.save();
+  paintContourLines(context, bands, map, isMajor, { smooth: false, outline: 1.35, width: .65 });
+  prepareContourLabels(context);
+  const placed = [];
+  for (const { point, level } of labels) {
+    const [x, y] = map.pixel(point);
+    if (x < 20 || x > map.width - 20 || y < 11 || y > map.height - 10) continue;
+    if (placed.some(([px, py]) => Math.abs(px - x) < 40 && Math.abs(py - y) < 14)) continue;
+    context.strokeText(level, x, y);
+    context.fillText(level, x, y);
+    placed.push([x, y]);
+  }
+  context.restore();
 }
 
 export function windSampler(grid, u, v) {

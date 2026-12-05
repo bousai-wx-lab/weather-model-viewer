@@ -1,5 +1,5 @@
 import { WeatherMap } from './map.js';
-import { ISOBAR_INTERVAL } from './overlays.js';
+import { HEIGHT_CONTOUR_INTERVAL, ISOBAR_INTERVAL } from './overlays.js';
 import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading, relativeVorticity } from './layers.js';
 
 const byId = (id) => document.getElementById(id);
@@ -41,6 +41,7 @@ let pointValues = [];
 let playback = 0;
 let element = 'rain';
 let showPressure = false;
+let showHeight = false;
 let windMode = document.querySelector('input[name="wind-mode"]:checked').value;
 let activeDraw = 0;
 const fieldLoads = new Map();
@@ -64,7 +65,9 @@ const coords = ([lon, lat]) => lat.toFixed(3) + '°N  ' + lon.toFixed(3) + '°E'
 const runOptions = (key) => mode === 'upper'
   ? forecasts.upper?.[key] ?? []
   : [forecasts.models[key], ...(forecasts.history?.[key] ?? [])];
-const pressureOverlay = () => mode === 'surface' && showPressure;
+const contourOverlay = () => mode === 'upper'
+  ? (showHeight && model?.levels?.[level] ? 'height' : null)
+  : (showPressure ? 'pressure' : null);
 const layerReference = () => level ? model?.levels[level] : model?.layers;
 const runSignature = (run) => [run.run, run.layers?.sha256].join('/');
 
@@ -98,7 +101,7 @@ function reconcileModel(preferred) {
     byId('caption-model').textContent = MODEL[modelKey].label + ' · Upper';
     byId('window').textContent = '上層データなし';
     pointPanel.hidden = true;
-    map.setFrame(undefined, '', element, {}, false, windMode, level);
+    map.setFrame(undefined, '', element, {}, null, windMode, level);
     updateLegend();
     setStatus('上層データの配信待ち', true);
     updateLayerStatus('このモデルの上層データはまだありません。', true);
@@ -154,6 +157,8 @@ function updateElementControls() {
   controls.querySelector('input[value="' + element + '"]').checked = true;
   byId('wind-options').hidden = element !== 'wind';
   byId('pressure-control').hidden = upper || element === 'pressure';
+  byId('height-control').hidden = !upper;
+  byId('height-overlay').disabled = !model?.levels?.[level];
 }
 
 function chooseTimes(preferred) {
@@ -218,7 +223,10 @@ function updateLegend() {
   const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
   byId('legend-detail').textContent = element === 'omega' ? '− 上昇 ／ ＋ 下降'
     : element === 'vorticity' ? '青は負 ／ 赤は正'
-    : element === 'pressure' ? isobarLegend : pressureOverlay() ? '等圧線 ' + isobarLegend : '灰色　欠測';
+    : element === 'pressure' ? isobarLegend : contourOverlay() === 'pressure' ? '等圧線 ' + isobarLegend : '灰色　欠測';
+  const heightLegend = byId('height-legend');
+  heightLegend.hidden = contourOverlay() !== 'height';
+  heightLegend.textContent = '等高度線 ' + HEIGHT_CONTOUR_INTERVAL + ' m間隔';
   const bar = byId('legend-bar');
   const ticks = byId('legend-ticks');
   bar.hidden = ticks.hidden = !colors;
@@ -247,7 +255,8 @@ function applyAppearance() {
 
 function selectedFieldNames() {
   const names = element === 'wind' || element === 'vorticity' ? ['u', 'v'] : element === 'rain' ? [] : [element];
-  if (pressureOverlay() && element !== 'pressure') names.push('pressure');
+  const overlay = contourOverlay();
+  if (overlay && overlay !== element) names.push(overlay);
   return names;
 }
 
@@ -257,7 +266,9 @@ function valuesFor(position) {
   const loaded = fieldLoads.get(layerReference());
   if (!loaded) return fields;
   const gridSize = model.grid[4] * model.grid[5];
-  for (const name of element === 'vorticity' ? ['vorticity'] : selectedFieldNames()) {
+  const names = selectedFieldNames();
+  if (element === 'vorticity') names.push('vorticity');
+  for (const name of names) {
     if (loaded.has(name)) fields[name] = loaded.get(name).subarray(position * gridSize, (position + 1) * gridSize);
   }
   return fields;
@@ -267,7 +278,7 @@ function paintSelectedFrame() {
   if (!model) return;
   const frame = model.frames[index];
   const id = [mode, modelKey, model.run, frame.end, level, layerReference()?.sha256].join('/');
-  map.setFrame(model.grid, id, element, valuesFor(index), pressureOverlay(), windMode, level);
+  map.setFrame(model.grid, id, element, valuesFor(index), contourOverlay(), windMode, level);
 }
 
 function updateLayerStatus(message, failed = false) {
@@ -539,6 +550,11 @@ byId('pressure-overlay').addEventListener('change', (event) => {
   showPressure = event.target.checked;
   updateLegend();
   applyAppearance();
+  loadSelectedFields();
+});
+byId('height-overlay').addEventListener('change', (event) => {
+  showHeight = event.target.checked;
+  updateLegend();
   loadSelectedFields();
 });
 for (const id of ['detail', 'terrain', 'aerial']) {
