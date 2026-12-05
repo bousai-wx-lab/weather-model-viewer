@@ -412,6 +412,83 @@ export function paintHeightContours(context, { bands, isMajor, labels }, map) {
   context.restore();
 }
 
+function addWindBarb(stems, flags, x, y, east, north) {
+  const speed = Math.hypot(east, north);
+  const knots = Math.round(speed * 3600 / (1852 * 5)) * 5;
+  if (knots === 0) {
+    stems.moveTo(x + 2.4, y);
+    stems.arc(x, y, 2.4, 0, 2 * Math.PI);
+    return;
+  }
+
+  // The shaft points into the wind. North is up on the map.
+  const dx = -east / speed;
+  const dy = north / speed;
+  const point = (along, right = 0) => [x + along * dx - right * dy, y + along * dy + right * dx];
+  const pennants = Math.floor(knots / 50);
+  const longFeathers = Math.floor((knots % 50) / 10);
+  const shortFeather = knots % 10 !== 0;
+  let distance = Math.max(22, 7 * pennants + 3.5 * longFeathers + (shortFeather ? 4 : 0) + 7);
+  stems.moveTo(x, y);
+  stems.lineTo(...point(distance));
+  for (let i = 0; i < pennants; i += 1) {
+    flags.moveTo(...point(distance));
+    flags.lineTo(...point(distance + 2, 9));
+    flags.lineTo(...point(distance - 5));
+    flags.closePath();
+    distance -= 7;
+  }
+  for (let i = 0; i < longFeathers; i += 1) {
+    stems.moveTo(...point(distance));
+    stems.lineTo(...point(distance + 4, 9));
+    distance -= 3.5;
+  }
+  if (shortFeather) {
+    if (knots === 5) distance -= 3.5;
+    stems.moveTo(...point(distance));
+    stems.lineTo(...point(distance + 2, 4.5));
+  }
+}
+
+export function paintWindBarbs(context, map, grid, u, v) {
+  const [west, south, dx, dy, width, height] = grid;
+  const [originX, originY] = map.pixel([west, south]);
+  const [nextX, nextY] = map.pixel([west + dx, south + dy]);
+  const spacing = map.width < 560 ? 48 : 60;
+  const strideX = Math.max(1, Math.round(spacing / Math.abs(nextX - originX)));
+  const strideY = Math.max(1, Math.round(spacing / Math.abs(nextY - originY)));
+  const [left, top] = map.coordinates([-25, -25]);
+  const [right, bottom] = map.coordinates([map.width + 25, map.height + 25]);
+  const firstX = strideX * Math.ceil(Math.max(0, (left - west) / dx) / strideX);
+  const firstY = strideY * Math.ceil(Math.max(0, (bottom - south) / dy) / strideY);
+  const lastX = Math.min(width - 1, Math.floor((right - west) / dx));
+  const lastY = Math.min(height - 1, Math.floor((top - south) / dy));
+  const stems = new Path2D();
+  const flags = new Path2D();
+  for (let row = firstY; row <= lastY; row += strideY) {
+    for (let col = firstX; col <= lastX; col += strideX) {
+      const index = row * width + col;
+      const east = fieldAt(u, index);
+      const north = fieldAt(v, index);
+      if (!Number.isFinite(east) || !Number.isFinite(north)) continue;
+      const [x, y] = map.pixel([west + col * dx, south + row * dy]);
+      addWindBarb(stems, flags, x, y, east, north);
+    }
+  }
+  context.save();
+  context.lineJoin = 'round';
+  context.lineCap = 'round';
+  context.lineWidth = 3.2;
+  context.strokeStyle = '#f0f4f8';
+  context.stroke(stems);
+  context.stroke(flags);
+  context.lineWidth = 1.4;
+  context.strokeStyle = context.fillStyle = '#111922';
+  context.stroke(stems);
+  context.fill(flags);
+  context.restore();
+}
+
 export function windSampler(grid, u, v) {
   const [west, south, dx, dy, width, height] = grid;
   return ([lon, lat]) => {

@@ -1,6 +1,9 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
 import { elementScale, fieldAt, paletteColor } from './layers.js?v=vorticity-components';
-import { heightFeatures, nearPressureCenter, paintHeightContours, paintIsobars, paintStreamlines, pressureFeatures, WindAnimation, windSampler } from './overlays.js?v=height-500';
+import {
+  heightFeatures, nearPressureCenter, paintHeightContours, paintIsobars, paintStreamlines, paintWindBarbs,
+  pressureFeatures, WindAnimation, windSampler,
+} from './overlays.js?v=wind-barbs';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -119,12 +122,13 @@ export class WeatherMap {
     this.draw();
   }
 
-  setFrame(grid, frame, element, fields, overlay, windMode, level) {
+  setFrame(grid, frame, element, fields, overlay, windMode, level, showWindBarbs = false) {
     this.grid = grid;
     this.frame = frame;
     this.element = element;
     this.level = level;
     this.fields = fields;
+    this.showWindBarbs = showWindBarbs;
     this.overlay = overlay;
     this.windMode = windMode;
     this.sampleWind = element === 'wind' && fields.u && fields.v ? windSampler(grid, fields.u, fields.v) : null;
@@ -325,6 +329,9 @@ export class WeatherMap {
     const centers = visible && contour && this.fields[contour] ? this.paintContours(contour) : [];
     this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.annotationContext.clearRect(0, 0, width, height);
+    if (visible && this.showWindBarbs && this.fields.u && this.fields.v) {
+      paintWindBarbs(this.annotationContext, this, this.grid, this.fields.u, this.fields.v);
+    }
     if (this.land) {
       this.paintCoastlines(tiles);
       if (this.showPlaceLabels) this.paintPlaces(centers, detailTiles);

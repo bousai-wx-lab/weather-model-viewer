@@ -1,5 +1,5 @@
-import { WeatherMap } from './map.js?v=height-500';
-import { heightContourInterval, ISOBAR_INTERVAL } from './overlays.js?v=height-500';
+import { WeatherMap } from './map.js?v=wind-barbs';
+import { heightContourInterval, ISOBAR_INTERVAL } from './overlays.js?v=wind-barbs';
 import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading, relativeVorticity } from './layers.js?v=vorticity-components';
 
 const byId = (id) => document.getElementById(id);
@@ -7,6 +7,7 @@ const canvas = byId('map');
 const status = byId('status');
 const runControl = byId('run');
 const levelControl = byId('upper-level');
+const windBarbs = byId('wind-barb-overlay');
 const vorticityOptions = Array.from(document.querySelectorAll('[data-vorticity]'));
 const vorticityElements = new Set(vorticityOptions.map((label) => label.firstElementChild.value));
 const timeControl = byId('time');
@@ -71,6 +72,7 @@ const contourOverlay = () => mode === 'upper'
   ? (showHeight && model?.levels?.[level] ? 'height' : null)
   : (showPressure ? 'pressure' : null);
 const layerReference = () => level ? model?.levels[level] : model?.layers;
+const windBarbOverlay = () => windBarbs.checked && !windBarbs.disabled;
 const runSignature = (run) => [run.run, run.layers?.sha256].join('/');
 
 applyAppearance();
@@ -160,6 +162,7 @@ function updateElementControls() {
   byId('pressure-control').hidden = upper || element === 'pressure';
   byId('height-control').hidden = !upper;
   byId('height-overlay').disabled = !model?.levels?.[level];
+  windBarbs.disabled = !layerReference();
 }
 
 function chooseTimes(preferred) {
@@ -230,6 +233,7 @@ function updateLegend() {
   const heightLegend = byId('height-legend');
   heightLegend.hidden = contourOverlay() !== 'height';
   heightLegend.textContent = '等高度線 ' + heightContourInterval(level) + ' m間隔';
+  byId('wind-barb-legend').hidden = !windBarbOverlay();
   const bar = byId('legend-bar');
   const ticks = byId('legend-ticks');
   bar.hidden = ticks.hidden = !colors;
@@ -272,7 +276,9 @@ function applyAppearance() {
 }
 
 function selectedFieldNames() {
-  const names = element === 'wind' || vorticityElements.has(element) ? ['u', 'v'] : element === 'rain' ? [] : [element];
+  const usesWind = element === 'wind' || vorticityElements.has(element);
+  const names = usesWind ? ['u', 'v'] : element === 'rain' ? [] : [element];
+  if (!usesWind && windBarbOverlay()) names.push('u', 'v');
   const overlay = contourOverlay();
   if (overlay && overlay !== element) names.push(overlay);
   return names;
@@ -296,7 +302,7 @@ function paintSelectedFrame() {
   if (!model) return;
   const frame = model.frames[index];
   const id = [mode, modelKey, model.run, frame.end, level, layerReference()?.sha256].join('/');
-  map.setFrame(model.grid, id, element, valuesFor(index), contourOverlay(), windMode, level);
+  map.setFrame(model.grid, id, element, valuesFor(index), contourOverlay(), windMode, level, windBarbOverlay());
 }
 
 function updateLayerStatus(message, failed = false) {
@@ -572,6 +578,10 @@ byId('pressure-overlay').addEventListener('change', (event) => {
 });
 byId('height-overlay').addEventListener('change', (event) => {
   showHeight = event.target.checked;
+  updateLegend();
+  loadSelectedFields();
+});
+windBarbs.addEventListener('change', () => {
   updateLegend();
   loadSelectedFields();
 });
