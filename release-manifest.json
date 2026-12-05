@@ -27,8 +27,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 28875,
-      "sha256": "8f6c86799e38c1fd1b0826a0518e1fa25165fb0d8dc403f32dad0f4b810fab05",
+      "bytes": 25372,
+      "sha256": "c17b313b6d28e07c3609f85335f1a1229cca14e36fe2b665bc00aed7ecd302d3",
       "mime_type": "text/javascript"
     },
     {
@@ -51,32 +51,38 @@
     },
     {
       "path": "index.html",
-      "bytes": 19989,
-      "sha256": "a3652bb92707a259aca87182fd0c6ffd9c2a3e64a53483ac36441e70273f30dd",
+      "bytes": 21160,
+      "sha256": "b547fa87e10097391eb60699b78709a5e3c39dfd5c9444d5adaeb809ece3f85d",
       "mime_type": "text/html"
     },
     {
+      "path": "layer-stack.js",
+      "mime_type": "text/javascript",
+      "bytes": 14063,
+      "sha256": "ac7025a3ca1d8c53108ae4503ef4d81d82b909d975238ac24f8d676d6ecfb557"
+    },
+    {
       "path": "layers.js",
-      "bytes": 15534,
-      "sha256": "54e6a2d5bc4adcad45c688e92ae1ef51f133ed96ad4bdb8fdb50d399cefcb460",
+      "bytes": 17093,
+      "sha256": "b26692e250d3a480a7c88979bfe186ceb7bde86e742fcd59203988bcb8891dc4",
       "mime_type": "text/javascript"
     },
     {
       "path": "map.js",
-      "bytes": 22043,
-      "sha256": "7a1a0782eb040277f6a75bd2181c1fd80d1acc3f8d3396ef5f58fee66f4204de",
+      "bytes": 23644,
+      "sha256": "fb9eece5f5dc558514ee2c17dcab65b8dda43b5f2d23fa55e86f97fa64c90b3d",
       "mime_type": "text/javascript"
     },
     {
       "path": "overlays.js",
-      "bytes": 27861,
-      "sha256": "006847e4d5c66f48b03c007d8a95f1933d01b7f9c2a83af6549eb925e8981b23",
+      "bytes": 28030,
+      "sha256": "8d3edc5a36e85432c833533015f941dff0321ede7c461bedd6cbc5b7ec350e0b",
       "mime_type": "text/javascript"
     },
     {
       "path": "release-allowlist.json",
-      "bytes": 1797,
-      "sha256": "11857263ece2893c5e6ca422a7f871a4febea64eadbf0148ef46e5424d7b8fd3",
+      "bytes": 1819,
+      "sha256": "2d99fd275f513d17e8dd5ac389544a5dc06e83cb60bc1e2503879cbd220e001c",
       "mime_type": "application/json"
     },
     {
@@ -87,8 +93,8 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 4850,
-      "sha256": "94f65e967c35bf300d26dafa75e97191fafe7186f724dd972763bfd96b5b0968",
+      "bytes": 4878,
+      "sha256": "03f22b8d2e1ccc638e91e654ab00363259dae7cacc44186125b3c04fd3b44ffa",
       "mime_type": "text/x-python"
     },
     {
@@ -111,8 +117,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 15969,
-      "sha256": "b20a7ed6d4bfd0d3a30a7901eb639617a5e99dd04bb15aa852f2ac0e6b396b7d",
+      "bytes": 17923,
+      "sha256": "760fecfb5fdbfd3bcde667cb9c3383c0dcf8a5d8d3cd36f8d5096be237c4482a",
       "mime_type": "text/css"
     }
   ]

@@ -11,7 +11,8 @@ import tarfile
 from forecast import BUNDLE_REVISION, JSON_LIMIT, bundle_limit, bundle_references, validate_bundle, validate_payload
 from privacy_gate import ROOT, scan_text, validate_binary_asset
 
-STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js', 'layers.js', 'overlays.js', 'boundaries.json', 'bousai-wx-lab-icon.png', '.nojekyll')
+STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js', 'layers.js', 'layer-stack.js',
+          'overlays.js', 'boundaries.json', 'bousai-wx-lab-icon.png', '.nojekyll')
 
 
 def record(data):

@@ -1,0 +1,321 @@
+import { ELEMENTS, elementFrame, elementScale, loadElement } from './layers.js?v=layer-stack';
+import { heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=layer-stack';
+
+const byId = (id) => document.getElementById(id);
+const surfaceFields = ['rain', 'temperature', 'snow', 'humidity', 'cloud_total', 'cloud_high', 'cloud_mid', 'cloud_low', 'shortwave'];
+const upperFields = [
+  'theta_e', 'height', 'upper_temperature', 'upper_humidity', 'omega', 'vorticity', 'curvature_vorticity', 'shear_vorticity',
+];
+const filled = (field) => ({ field, name: ELEMENTS[field].name, kind: 'raster' });
+const windOptions = [
+  { field: 'wind', name: '風速', kind: 'raster' },
+  { field: 'wind', name: '風の矢羽根', kind: 'barbs' },
+  { field: 'wind', name: '風のアニメーション', kind: 'animation' },
+  { field: 'wind', name: '流線', kind: 'streamlines' },
+];
+const options = {
+  surface: [
+    ...surfaceFields.map(filled),
+    { field: 'pressure', name: '等圧線・H/L', kind: 'pressure' },
+    ...windOptions,
+  ],
+  upper: [
+    ...upperFields.map(filled),
+    { field: 'height', name: '等高度線', kind: 'height' },
+    { field: 'upper_temperature', name: '等温線', kind: 'thermal' },
+    { field: 'theta_e', name: '相当温位線', kind: 'thermal' },
+    ...windOptions,
+  ],
+};
+
+function available({ field }, level, modelKey, forecast) {
+  if ((field === 'theta_e' || field === 'upper_humidity') && level < 300) return false;
+  if (field.endsWith('vorticity') && level !== 500) return false;
+  if (field === 'shortwave' && modelKey !== 'msm') return false;
+  return !(field.startsWith('cloud_') || field === 'shortwave') || forecast?.layers?.revision >= 3;
+}
+
+function layerName(entry, level) {
+  return entry.domain === 'surface' ? 'Surface · ' + entry.name : level + ' hPa · ' + entry.name;
+}
+
+export function createLayerStack({ repaint, current, renderScale }) {
+  const dialog = byId('overlay-picker');
+  const domain = byId('overlay-domain');
+  const levelSelect = byId('overlay-level');
+  const fieldSelect = byId('overlay-field');
+  const add = byId('overlay-add');
+  const commit = byId('overlay-confirm');
+  const addRain = byId('rain-overlay');
+  const legend = byId('overlay-legends');
+  const lists = { raster: byId('overlay-colors'), annotations: byId('overlay-annotations'), motion: byId('overlay-motion') };
+  const groups = { raster: [], annotations: [], motion: [] };
+  let sequence = 0;
+  let choices = [];
+  let legendKey = '';
+
+  function selectedLevel() {
+    if (domain.value === 'surface') return undefined;
+    return levelSelect.value === 'current' ? current()?.level : Number(levelSelect.value);
+  }
+
+  function equivalent(entry, domainName, choice, levelValue) {
+    return entry.domain === domainName && entry.kind === choice.kind && entry.field === choice.field &&
+      entry.level === levelValue;
+  }
+
+  function setAvailable() {
+    const state = current();
+    add.disabled = !state;
+    addRain.disabled = !state || groups.raster.some((entry) => entry.field === 'rain');
+  }
+
+  function updatePicker() {
+    const state = current();
+    const level = selectedLevel();
+    const previous = fieldSelect.selectedOptions[0]?.textContent;
+    const levelValue = domain.value === 'upper' ? levelSelect.value : undefined;
+    byId('overlay-level-control').hidden = domain.value !== 'upper';
+    const forecast = state?.surface;
+    const used = Object.values(groups).flat();
+    choices = options[domain.value].filter((entry) => available(entry, level, state?.key, forecast));
+    fieldSelect.replaceChildren(...choices.map((entry, index) => {
+      const option = new Option(entry.name, String(index));
+      option.disabled = used.some((added) => equivalent(added, domain.value, entry, levelValue));
+      return option;
+    }));
+    const selected = Array.from(fieldSelect.options).find((option) => !option.disabled && option.text === previous)
+      ?? Array.from(fieldSelect.options).find((option) => !option.disabled);
+    fieldSelect.selectedIndex = selected?.index ?? -1;
+    commit.disabled = !selected || (domain.value === 'upper' && !level);
+  }
+
+  function openPicker() {
+    const state = current();
+    if (!state) return;
+    domain.value = state.domain;
+    const levels = state.levels;
+    const choices = levels.map((value) => new Option(value + ' hPa', value));
+    if (state.domain === 'upper') choices.unshift(new Option('主表示の気圧面に連動', 'current'));
+    levelSelect.replaceChildren(...choices);
+    levelSelect.value = state.domain === 'upper' ? 'current' : String(state.level ?? 500);
+    updatePicker();
+    dialog.showModal();
+    domain.focus();
+  }
+
+  function updateGroup(kind) {
+    const group = groups[kind];
+    const list = lists[kind];
+    list.parentElement.hidden = !group.length;
+    for (const [index, entry] of group.entries()) {
+      if (list.children[index] !== entry.row) list.insertBefore(entry.row, list.children[index] ?? null);
+      entry.up.disabled = index === 0;
+      entry.down.disabled = index === group.length - 1;
+    }
+    byId('overlay-empty').hidden = Object.values(groups).some((entries) => entries.length);
+    setAvailable();
+  }
+
+  function addLayer(domainName, choice, levelValue) {
+    const kind = choice.kind === 'raster' ? 'raster' : choice.kind === 'animation' ? 'motion' : 'annotations';
+    const group = groups[kind];
+    if (group.some((entry) => equivalent(entry, domainName, choice, levelValue))) return;
+    const id = 'weather-overlay-' + ++sequence;
+    const row = byId('overlay-row-template').content.firstElementChild.cloneNode(true);
+    const find = (selector) => row.querySelector(selector);
+    const details = find('details');
+    const enabled = find('.overlay-enabled');
+    const opacity = find('.overlay-opacity');
+    const opacityValue = find('output');
+    const spacing = find('select');
+    const up = find('.overlay-up');
+    const down = find('.overlay-down');
+    const remove = find('.overlay-remove');
+    const status = find('.overlay-status');
+    const nameLabel = find('strong');
+    const scope = find('small');
+    const entry = {
+      ...choice, domain: domainName, level: levelValue, id, row, enabled, opacity, spacing, status, scope, up, down,
+    };
+    nameLabel.textContent = choice.name;
+    enabled.checked = true;
+    opacity.value = choice.field === 'rain' ? 70 : choice.kind === 'raster' ? 55 : 90;
+    opacityValue.value = opacity.value + '%';
+    opacity.id = id + '-opacity';
+    opacityValue.setAttribute('for', opacity.id);
+    details.open = choice.field === 'rain' || group.length === 0;
+    spacing.parentElement.hidden = choice.kind !== 'barbs';
+    opacity.addEventListener('input', () => {
+      opacityValue.value = opacity.value + '%';
+      repaint();
+    });
+    enabled.addEventListener('change', () => {
+      if (entry.load?.failed) entry.load = null;
+      repaint();
+    });
+    spacing.addEventListener('change', repaint);
+    function move(delta) {
+      const index = group.indexOf(entry);
+      const next = index + delta;
+      if (next < 0 || next >= group.length) return;
+      group.splice(index, 1);
+      group.splice(next, 0, entry);
+      updateGroup(kind);
+      (delta < 0 ? (up.disabled ? down : up) : (down.disabled ? up : down)).focus();
+      repaint();
+    }
+    up.addEventListener('click', () => move(-1));
+    down.addEventListener('click', () => move(1));
+    remove.addEventListener('click', () => {
+      group.splice(group.indexOf(entry), 1);
+      row.remove();
+      updateGroup(kind);
+      add.focus();
+      repaint();
+    });
+    group.unshift(entry);
+    updateGroup(kind);
+    repaint();
+    return entry;
+  }
+
+  function setStatus(entry, text) {
+    entry.status.hidden = !text;
+    if (entry.status.textContent !== text) entry.status.textContent = text;
+  }
+
+  function resolve(entry, state, forecastFor) {
+    const level = entry.level === 'current' ? state?.level : Number(entry.level) || undefined;
+    const name = layerName(entry, level ?? '—');
+    const scope = entry.domain === 'surface' ? 'Surface'
+      : entry.level === 'current' ? (level ? level + ' hPa · 主表示に連動' : 'Upper · 主表示に連動')
+      : level + ' hPa';
+    if (entry.scope.textContent !== scope) {
+      entry.scope.textContent = scope;
+      for (const [control, action] of [
+        [entry.enabled, '表示'], [entry.opacity, '濃さ'], [entry.up, '前面に移動'], [entry.down, '背面に移動'],
+        [entry.row.querySelector('.overlay-remove'), '削除'],
+      ]) control.setAttribute('aria-label', name + ' ' + action);
+    }
+    entry.displayName = name;
+    entry.interval = undefined;
+    if (!entry.enabled.checked || !state || entry.opacity.valueAsNumber === 0) {
+      setStatus(entry, '');
+      return null;
+    }
+    if (entry.domain === 'upper' && !level) {
+      setStatus(entry, '主表示でUpperを選ぶと表示します');
+      return null;
+    }
+    if (entry.domain === state.domain && level === state.level && entry.field === state.element &&
+        (entry.kind === 'raster' || entry.kind === 'pressure')) {
+      setStatus(entry, '主表示に表示中');
+      return null;
+    }
+    const forecast = forecastFor(entry.domain, state.run);
+    if (!forecast) {
+      setStatus(entry, '同じ初期値のデータなし');
+      return null;
+    }
+    if ((level && !forecast.levels?.[level]) || !available(entry, level, state.key, forecast)) {
+      setStatus(entry, 'このモデル・気圧面では配信なし');
+      return null;
+    }
+    const position = forecast.frames.findIndex((frame) => frame.end === state.end);
+    if (position < 0) {
+      setStatus(entry, '同じ対象時刻のデータなし');
+      return null;
+    }
+    entry.interval = forecast.interval;
+    const source = level ? forecast.levels[level] : forecast.layers;
+    if (entry.load?.forecast !== forecast || entry.load?.level !== level) {
+      const pending = { forecast, level, fields: entry.field === 'rain' ? {} : null };
+      entry.load = pending;
+      if (!pending.fields) loadElement(forecast, state.key, level, entry.field).then((fields) => {
+        pending.fields = fields;
+        if (entry.load === pending && entry.row.isConnected) repaint();
+      }).catch(() => {
+        pending.failed = true;
+        if (entry.load === pending && entry.row.isConnected) repaint();
+      });
+    }
+    if (!entry.load.fields) {
+      setStatus(entry, entry.load.failed ? '取得できません。表示を入れ直すと再試行します' : '読み込み中');
+      return null;
+    }
+    setStatus(entry, '');
+    return {
+      id: entry.id, kind: entry.kind, element: entry.field, opacity: entry.opacity.valueAsNumber / 100,
+      spacing: Number(entry.spacing.value), level, grid: forecast.grid,
+      frame: ['overlay', state.key, forecast.run, state.end, level, source?.sha256].join('/'),
+      fields: elementFrame(forecast, position, entry.field, entry.load.fields), hideMissing: true,
+    };
+  }
+
+  function describe(entry, view, scale) {
+    if (!view) return entry.status.textContent;
+    if (entry.field === 'rain') return '直前' + entry.interval + '時間の降水量（mm）';
+    if (entry.kind === 'pressure') return ISOBAR_INTERVAL + ' hPa間隔';
+    if (entry.kind === 'height') return heightContourInterval(view.level) + ' m間隔';
+    if (entry.kind === 'barbs') return '短5・長10・旗50 kt';
+    if (entry.kind === 'thermal') {
+      return entry.field === 'theta_e' ? THETA_E_INTERVAL + ' K間隔' : TEMPERATURE_INTERVAL + ' ℃間隔';
+    }
+    return scale?.unit ? '（' + scale.unit + '）' : '';
+  }
+
+  function prepare(state, forecastFor) {
+    setAvailable();
+    const ordered = [...groups.motion, ...groups.annotations, ...groups.raster];
+    const views = ordered.map((entry) => resolve(entry, state, forecastFor));
+    const visible = ordered.flatMap((entry, i) => {
+      if (!entry.enabled.checked || entry.opacity.valueAsNumber === 0) return [];
+      const view = views[i];
+      const scale = view && entry.kind === 'raster' ? elementScale(entry.field, view.level) : null;
+      return [{ entry, view, detail: describe(entry, view, scale), scale }];
+    });
+    const key = JSON.stringify(visible.map(({ entry, view, detail }) => [entry.id, entry.displayName, view?.level, detail]));
+    legend.hidden = !visible.length;
+    if (legendKey !== key) {
+      legendKey = key;
+      byId('overlay-legends-list').replaceChildren(...visible.map(({ entry, detail, scale }) => {
+        const block = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = entry.displayName;
+        block.append(title);
+        if (detail) {
+          const note = document.createElement('small');
+          note.textContent = detail;
+          block.append(note);
+        }
+        if (scale) {
+          const bar = document.createElement('div');
+          const ticks = document.createElement('div');
+          bar.className = 'legend-bar';
+          ticks.className = 'legend-ticks';
+          block.classList.toggle('gradient-legend', Boolean(scale.gradientTicks));
+          renderScale(scale, bar, ticks, entry.field.endsWith('vorticity'));
+          block.append(bar, ticks);
+        }
+        return block;
+      }));
+    }
+    return views.filter(Boolean).reverse();
+  }
+
+  add.addEventListener('click', openPicker);
+  addRain.addEventListener('click', () => addLayer('surface', options.surface[0])?.enabled.focus());
+  byId('overlay-cancel').addEventListener('click', () => dialog.close());
+  domain.addEventListener('change', updatePicker);
+  levelSelect.addEventListener('change', updatePicker);
+  commit.addEventListener('click', () => {
+    const choice = choices[Number(fieldSelect.value)];
+    if (!choice || fieldSelect.selectedIndex < 0) return;
+    const entry = addLayer(domain.value, choice, domain.value === 'upper' ? levelSelect.value : undefined);
+    dialog.close();
+    entry?.enabled.focus();
+  });
+  setAvailable();
+  return { prepare };
+}

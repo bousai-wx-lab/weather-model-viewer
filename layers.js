@@ -279,12 +279,49 @@ export function reading(element, fields, cell) {
 }
 
 const bundles = new Map();
+const derivedFields = new WeakMap();
+
+export async function loadElement(model, key, level, element) {
+  if (element === 'rain') return {};
+  const vorticity = ['vorticity', 'curvature_vorticity', 'shear_vorticity'].includes(element);
+  const theta = element === 'theta_e';
+  const file = await layerFile(model, key, level);
+  if (!theta && !vorticity) {
+    if (element === 'wind') {
+      const [u, v] = await Promise.all([file.load('u'), file.load('v')]);
+      return { u, v };
+    }
+    return { [element]: await file.load(element) };
+  }
+  if (!derivedFields.has(file)) derivedFields.set(file, new Map());
+  const cache = derivedFields.get(file);
+  if (!cache.has(element)) {
+    const request = (theta
+      ? Promise.all([file.load('upper_temperature'), file.load('upper_humidity')])
+        .then(([temperature, humidity]) => equivalentPotentialTemperature(level, temperature, humidity))
+      : Promise.all([file.load('u'), file.load('v')])
+        .then(([u, v]) => relativeVorticity(model.grid, u, v, element)))
+      .catch((error) => {
+        cache.delete(element);
+        throw error;
+      });
+    cache.set(element, request);
+  }
+  return { [element]: await cache.get(element) };
+}
+
+export function elementFrame(model, position, element, fields) {
+  if (element === 'rain') return { rain: rainGrid(model.frames[position], model.grid) };
+  const size = model.grid[4] * model.grid[5];
+  const start = position * size;
+  return Object.fromEntries(Object.entries(fields).map(([name, values]) => [name, values.subarray(start, start + size)]));
+}
 
 export function layerFile(model, key, level) {
   const ref = level ? model.levels?.[level] : model.layers;
   if (!ref || !/^[a-f0-9]{64}$/.test(ref.sha256)) return Promise.reject(new Error('No model layer file'));
   if (bundles.has(ref.sha256)) return bundles.get(ref.sha256);
-  if (bundles.size >= 3) bundles.delete(bundles.keys().next().value);
+  if (bundles.size >= 8) bundles.delete(bundles.keys().next().value);
   const request = loadFile(model, key, ref, level).catch((error) => {
     bundles.delete(ref.sha256);
     throw error;

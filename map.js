@@ -1,13 +1,12 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
-import { elementScale, fieldAt, paletteColor } from './layers.js?v=thermal-scales';
+import { elementScale, fieldAt, paletteColor } from './layers.js?v=layer-stack';
 import {
   heightFeatures, nearPressureCenter, paintIsobars, paintStreamlines, paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, thermalContourFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=pressure-center-stamps';
+} from './overlays.js?v=layer-stack';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
-const RAIN_OVERLAY_OPACITY = .7;
 const JAPAN_BOUNDS = [125, 147, 25, 46];
 const LAND_COLORS = { land: '#262f38', water: '#131b25' };
 const MASK_COLORS = { land: '#fff', water: '#000' };
@@ -97,6 +96,8 @@ export class WeatherMap {
     this.rasterBasemap = new RasterBasemap(() => this.draw());
     this.rasterLayers = [];
     this.windAnimation = new WindAnimation(motionCanvas, this);
+    this.overlayAnimations = new Map();
+    this.weatherOverlays = [];
     this.frameRequest = 0;
     this.opacity = 0.9;
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -126,18 +127,15 @@ export class WeatherMap {
     this.draw();
   }
 
-  setFrame(grid, frame, element, fields, overlay, windMode, level, { barbSpacing = 0, animation = false, rain = null } = {}) {
+  setFrame(grid, frame, element, fields, windMode, level, overlays = []) {
     this.grid = grid;
     this.frame = frame;
     this.element = element;
     this.level = level;
     this.fields = fields;
-    this.barbSpacing = barbSpacing;
-    this.showWindAnimation = animation;
-    this.rainOverlay = rain;
-    this.overlay = overlay;
+    this.weatherOverlays = overlays;
     this.windMode = windMode;
-    this.sampleWind = (animation || element === 'wind') && fields.u && fields.v
+    this.sampleWind = element === 'wind' && fields.u && fields.v
       ? windSampler(grid, fields.u, fields.v) : null;
     this.draw();
   }
@@ -320,35 +318,76 @@ export class WeatherMap {
     this.paintDetail(tiles, true);
     const detailTiles = this.rasterBasemap.paint(context, this, this.rasterLayers);
     this.paintGraticule();
-    const visible = this.layerVisible && this.opacity > 0 && this.frame;
-    const thermal = visible && this.element !== 'pressure' ? this.paintField(this, this.opacity) : null;
-    if (visible && this.rainOverlay) this.paintField(this.rainOverlay, this.opacity * RAIN_OVERLAY_OPACITY);
+    const visible = this.layerVisible && this.frame;
+    const baseVisible = visible && this.opacity > 0;
+    const overlays = visible ? this.weatherOverlays : [];
+    const thermal = baseVisible && this.element !== 'pressure' ? this.paintField(this, this.opacity) : null;
+    for (const layer of overlays) {
+      if (layer.kind === 'raster') this.paintField(layer, layer.opacity);
+    }
     if (this.land) this.paintBorders(false, tiles);
     this.paintDetail(tiles, false);
-    const contour = this.element === 'pressure' ? 'pressure' : this.overlay;
-    if (visible && this.element === 'wind' && this.windMode === 'stream') {
+    if (baseVisible && this.element === 'wind' && this.windMode === 'stream') {
       context.save();
       context.globalAlpha = this.opacity;
       paintStreamlines(context, this, this.sampleWind);
       context.restore();
     }
-    const animate = visible && (this.showWindAnimation || (this.element === 'wind' && this.windMode === 'animate'))
-      && this.sampleWind;
-    if (animate || this.windAnimation.sample) this.windAnimation.setView(animate || null, this.opacity, this.frame);
+    this.paintMotion(baseVisible, overlays.filter((layer) => layer.kind === 'animation'));
     const placedLabels = [];
-    if (thermal) this.paintContours(this.element, tiles, placedLabels, thermal);
-    const centers = visible && contour && this.fields[contour] ? this.paintContours(contour, tiles, placedLabels) : [];
+    if (thermal) this.paintContours(this, tiles, placedLabels, this.opacity, thermal);
+    const centers = baseVisible && this.element === 'pressure' && this.fields.pressure
+      ? this.paintContours(this, tiles, placedLabels, this.opacity) : [];
+    for (const layer of overlays) {
+      if (layer.kind === 'pressure' || layer.kind === 'height' || layer.kind === 'thermal') {
+        centers.push(...this.paintContours(layer, tiles, placedLabels, layer.opacity));
+      }
+      if (layer.kind === 'streamlines' || layer.kind === 'barbs') {
+        this.paintWindOverlay(layer);
+      }
+    }
     this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.annotationContext.clearRect(0, 0, width, height);
-    if (visible && this.barbSpacing && this.fields.u && this.fields.v) {
-      paintWindBarbs(this.annotationContext, this, this.grid, this.fields.u, this.fields.v, this.barbSpacing);
-    }
     if (this.land) {
       this.paintCoastlines(tiles);
       if (this.showPlaceLabels) this.paintPlaces(centers, detailTiles);
     }
     if (this.pin) this.paintPin();
     this.paintScale();
+  }
+
+  paintWindOverlay(layer) {
+    const c = this.context;
+    const { grid, fields: { u, v } } = layer;
+    c.save();
+    c.globalAlpha = layer.opacity;
+    if (layer.kind === 'barbs') paintWindBarbs(c, this, grid, u, v, layer.spacing);
+    else paintStreamlines(c, this, windSampler(grid, u, v));
+    c.restore();
+  }
+
+  paintMotion(baseVisible, layers) {
+    const baseSample = baseVisible && this.windMode === 'animate' ? this.sampleWind : null;
+    if (baseSample || this.windAnimation.sample) this.windAnimation.setView(baseSample, this.opacity, this.frame);
+    for (const [id, animation] of this.overlayAnimations) {
+      if (layers.some((layer) => layer.id === id)) continue;
+      animation.dispose();
+      animation.canvas.remove();
+      this.overlayAnimations.delete(id);
+    }
+    let nextCanvas = this.annotationCanvas;
+    for (const layer of [...layers].reverse()) {
+      if (!this.overlayAnimations.has(layer.id)) {
+        const canvas = document.createElement('canvas');
+        canvas.className = 'weather-motion';
+        canvas.setAttribute('aria-hidden', 'true');
+        this.overlayAnimations.set(layer.id, new WindAnimation(canvas, this));
+      }
+      const animation = this.overlayAnimations.get(layer.id);
+      if (animation.canvas.nextElementSibling !== nextCanvas) nextCanvas.before(animation.canvas);
+      nextCanvas = animation.canvas;
+      animation.setView(windSampler(layer.grid, layer.fields.u, layer.fields.v), layer.opacity, layer.frame);
+    }
   }
 
   tileRect(context, { west, north, east, south }) {
@@ -470,7 +509,7 @@ export class WeatherMap {
     }
     const { image, thermal } = this.images.get(key);
     c.save();
-    c.globalAlpha = opacity * (element === 'wind' ? .72 : 1);
+    c.globalAlpha = opacity;
     c.imageSmoothingEnabled = Boolean(thermal);
     c.drawImage(image, x1, y1, x2 - x1, y2 - y1);
     c.restore();
@@ -499,19 +538,22 @@ export class WeatherMap {
     return pixels;
   }
 
-  paintContours(type, tiles, placedLabels, thermal) {
-    const key = type + '/' + this.frame;
+  paintContours({ element: type, grid, fields, frame, level, kind }, tiles, placedLabels, opacity, thermal) {
+    const key = type + '/' + frame;
     const isPressure = type === 'pressure';
     if (!this.contours.has(key)) {
       if (this.contours.size >= 6) this.contours.delete(this.contours.keys().next().value);
-      const features = isPressure ? pressureFeatures(this.grid, this.fields.pressure)
-        : thermal ? thermalContourFeatures(this.grid, thermal, type)
-        : heightFeatures(this.grid, this.fields.height, this.level);
+      const display = thermal ?? (kind === 'thermal'
+        ? this.images.get(type + '/' + frame)?.thermal ?? smoothThermalGrid(grid, fields[type], elementScale(type, level).scale)
+        : null);
+      const features = isPressure ? pressureFeatures(grid, fields.pressure)
+        : display ? thermalContourFeatures(grid, display, type)
+        : heightFeatures(grid, fields.height, level);
       this.contours.set(key, features);
     }
     const c = this.context;
     c.save();
-    c.globalAlpha = this.opacity;
+    c.globalAlpha = opacity;
     const features = this.contours.get(key);
     const centers = isPressure ? paintIsobars(c, features, this) : [];
     if (!isPressure) paintUpperContours(c, features, this, this.contourLandMask(tiles), placedLabels);

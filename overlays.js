@@ -1,4 +1,4 @@
-import { fieldAt, MISSING } from './layers.js?v=thermal-scales';
+import { fieldAt, MISSING } from './layers.js?v=layer-stack';
 
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;
@@ -654,10 +654,16 @@ export class WindAnimation {
     this.particles = [];
     this.request = 0;
     this.last = 0;
-    document.addEventListener('visibilitychange', () => {
+    this.visibilityChanged = () => {
       if (document.hidden) this.stopFrame();
       else this.schedule();
-    });
+    };
+    document.addEventListener('visibilitychange', this.visibilityChanged);
+  }
+
+  dispose() {
+    this.stopFrame();
+    document.removeEventListener('visibilitychange', this.visibilityChanged);
   }
 
   setView(sample, opacity, frame) {

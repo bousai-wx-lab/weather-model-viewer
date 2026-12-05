@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=rain-overlay">
-  <script src="app.js?v=rain-overlay" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=layer-stack">
+  <script src="app.js?v=layer-stack" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -100,15 +100,6 @@
             <label data-vorticity hidden><input type="radio" name="upper-element" value="shear_vorticity" disabled><span>シアー渦度</span></label>
           </div>
         </fieldset>
-        <label class="check" id="pressure-control"><input id="pressure-overlay" type="checkbox"> 等圧線を重ねる</label>
-        <label class="check" id="height-control" hidden><input id="height-overlay" type="checkbox" disabled> 等高度線を重ねる</label>
-        <label class="check"><input id="rain-overlay" type="checkbox" disabled> 降水量を重ねる</label>
-        <label class="check"><input id="wind-barb-overlay" type="checkbox" disabled> 風の矢羽根を重ねる</label>
-        <div id="wind-barb-settings" hidden>
-          <label class="field subfield" for="wind-barb-density">矢羽根の密度</label>
-          <select id="wind-barb-density"><option value="1.45">疎</option><option value="1" selected>標準</option><option value="0.68">密</option></select>
-        </div>
-        <label class="check"><input id="wind-animation-overlay" type="checkbox" disabled> 風のアニメーションを重ねる</label>
         <fieldset class="element-group wind-options" id="wind-options" hidden>
           <legend class="field">風の表示</legend>
           <div class="element-options">
@@ -118,9 +109,20 @@
         </fieldset>
         <p id="layer-status" class="hint" role="status" hidden></p>
       </section>
+      <section class="control-group overlay-controls" aria-labelledby="overlay-label">
+        <h3 id="overlay-label">重ね合わせ</h3>
+        <div class="overlay-actions">
+          <button id="overlay-add" type="button" aria-haspopup="dialog" disabled>＋ レイヤーを追加</button>
+          <button id="rain-overlay" type="button" disabled>＋ 降水量</button>
+        </div>
+        <p class="hint" id="overlay-empty">Surface・Upperから重ねる要素を選べます。</p>
+        <div hidden><h4>アニメーション</h4><ol id="overlay-motion" class="overlay-list"></ol></div>
+        <div hidden><h4>線・記号・風</h4><ol id="overlay-annotations" class="overlay-list"></ol></div>
+        <div hidden><h4>色分け</h4><ol id="overlay-colors" class="overlay-list"></ol></div>
+      </section>
       <section class="control-group">
         <label class="check"><input id="layer-visible" type="checkbox" checked> 気象要素を表示</label>
-        <label class="field subfield" for="opacity">気象要素の濃さ <output id="opacity-value" for="opacity">90%</output></label>
+        <label class="field subfield" for="opacity">主表示の濃さ <output id="opacity-value" for="opacity">90%</output></label>
         <input type="range" id="opacity" min="0" max="100" value="90">
         <label class="check"><input id="inspect" type="checkbox" checked> カーソル・タップ地点の情報</label>
       </section>
@@ -174,17 +176,11 @@
             <div class="legend-label"><strong id="unit">降水量（mm）</strong><span id="legend-detail">灰色　欠測</span></div>
             <div class="legend-bar" id="legend-bar" aria-hidden="true"></div>
             <div class="legend-ticks" id="legend-ticks" aria-hidden="true"></div>
-            <div class="legend-label" id="height-legend" hidden></div>
             <div class="legend-label" id="thermal-contour-legend" hidden></div>
-            <div class="legend-label" id="wind-barb-legend" hidden>矢羽根（kt） 短5・長10・旗50</div>
-            <div class="legend-label" id="wind-animation-legend" hidden>風のアニメーション</div>
-            <div class="overlay-legend" id="rain-legend" hidden>
-              <div class="legend-label"><strong id="rain-legend-title"></strong></div>
-              <div id="rain-legend-scale">
-                <div class="legend-bar" id="rain-legend-bar" aria-hidden="true"></div>
-                <div class="legend-ticks" id="rain-legend-ticks" aria-hidden="true"></div>
-              </div>
-            </div>
+            <details class="overlay-legend" id="overlay-legends" hidden>
+              <summary>重ね合わせの凡例</summary>
+              <div id="overlay-legends-list"></div>
+            </details>
           </aside>
           <div class="map-foot"><div id="scale" class="map-scale"></div><button id="map-help" type="button" aria-haspopup="dialog">地理院ほか ⓘ</button></div>
         </div>
@@ -202,6 +198,38 @@
       </section>
     </section>
   </main>
+  <template id="overlay-row-template">
+    <li class="overlay-row">
+      <div class="overlay-row-heading">
+        <input class="overlay-enabled" type="checkbox">
+        <div class="overlay-name"><strong></strong><small></small></div>
+        <button class="overlay-up" type="button">↑</button>
+        <button class="overlay-down" type="button">↓</button>
+        <button class="overlay-remove" type="button">×</button>
+      </div>
+      <p class="hint overlay-status" hidden></p>
+      <details>
+        <summary>濃さ <output></output></summary>
+        <input class="overlay-opacity" type="range" min="0" max="100" step="1">
+        <label>矢羽根の密度 <select><option value="1.45">疎</option><option value="1" selected>標準</option><option value="0.68">密</option></select></label>
+      </details>
+    </li>
+  </template>
+  <dialog class="overlay-picker" id="overlay-picker" aria-labelledby="overlay-picker-title">
+    <h2 id="overlay-picker-title">レイヤーを追加</h2>
+    <label for="overlay-domain">データの種類</label>
+    <select id="overlay-domain"><option value="surface">Surface</option><option value="upper">Upper</option></select>
+    <div id="overlay-level-control" hidden>
+      <label for="overlay-level">気圧面</label>
+      <select id="overlay-level"></select>
+    </div>
+    <label for="overlay-field">気象要素</label>
+    <select id="overlay-field"></select>
+    <div class="overlay-picker-actions">
+      <button id="overlay-cancel" type="button">閉じる</button>
+      <button id="overlay-confirm" type="button">追加</button>
+    </div>
+  </dialog>
   <dialog id="help" aria-labelledby="help-title">
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。予報時刻はヘッダーのスライダーや左右キーで切り替えられます。地図をクリックまたはタップすると、選んだ気象要素を、最も近い格子の時系列で表示します。</p>
@@ -212,9 +240,9 @@
     <p>500 hPaでは相対渦度、曲率渦度、シアー渦度を切り替えられます。風が曲がることによる曲率渦度と、流れを横切る風速差によるシアー渦度を足すと相対渦度になります。単位は10⁻⁶ s⁻¹です。3種類とも負は青、正は赤で、−500〜＋500の範囲を超える値は両端の色で表示します。灰色は計算できない格子です。</p>
     <p>相当温位（K）は選んだ気圧面の気温と相対湿度から、水面の飽和水蒸気圧を使うBolton（1980）の式で計算し、水色の等値線で3 K間隔に描きます。</p>
     <p>Upperの気温は3℃間隔の等温線で描きます。気温と相当温位の地図は周囲の格子を使って滑らかに描き、地点表示には最寄りのモデル格子の値を使います。</p>
-    <p>「等高度線を重ねる」を選ぶと、500 hPaとそれより上空は30 m間隔、500 hPaより下層は10 m間隔の等高度線を表示します。線は周囲の格子を使って滑らかに描きます。500 hPaでは5400 m線と5700 m線を太く表示します。</p>
+    <p>「レイヤーを追加」で選べる等高度線は、500 hPaとそれより上空では30 m間隔、500 hPaより下層では10 m間隔です。線は周囲の格子を使って滑らかに描きます。500 hPaでは5400 m線と5700 m線を太く表示します。</p>
     <p>風の矢羽根とアニメーションは、Surfaceでは地上10 m、Upperでは選んだ気圧面の風を重ねます。矢羽根の軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。矢羽根の間隔は地図の拡大率と密度設定に応じて変わります。</p>
-    <p>「降水量を重ねる」で、SurfaceとUpperのほかの気象要素に地上の降水量を重ねられます。選んだモデルの同じ初期値と対象時刻を使い、MSMは直前1時間、GSMは直前6時間の降水量を表示します。</p>
+    <p>重ね合わせでは、Surface・Upperからレイヤーを選び、表示のオン・オフと濃さを個別に設定できます。主表示と各レイヤーの濃さは0〜100%で調整でき、0%で透明になります。同じ種類の中で上にあるレイヤーほど手前に描きます。同じモデル・初期値・対象時刻の予報を使います。重ねる降水量は、MSMが直前1時間、GSMが直前6時間です。</p>
     <p>降雪量（推定）は、対象時刻の地上2 m気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算した値です。MSMは前1時間、GSMは前6時間の降水量を使います。雨と雪が混じる場合や積雪の変化は表せません。</p>
     <p>数値予報モデルの計算結果です。警報や防災情報は <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a> を確認してください。</p>
     <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。拡大時の地図 <a href="https://maps.gsi.go.jp/development/vt.html">国土地理院の最適化ベクトルタイル</a>（海岸線・水域・境界を表示）。詳細地図・地形・航空写真は <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院「地理院タイル」</a>（標準地図・色別標高図・陰影起伏図・写真）を使用しています。色別標高図の海域部は海上保安庁海洋情報部の資料を使用して作成しています。標準地図の小縮尺にはGEBCO、海上保安庁、VMAP0に由来する資料を含みます。写真にはLandsat 8画像（GSI、TSIC、GEO Grid/AIST、米国地質調査所）、GEBCOの海底地形、およびNASA LP DAAC・USGS EROSの世界衛星モザイク画像を含みます。GRUS画像（© Axelspace）。広域地図の海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。広域地図の県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>
