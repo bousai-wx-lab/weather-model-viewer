@@ -5,15 +5,16 @@ import {
 } from './overlays.js?v=complete-overlays';
 
 const byId = (id) => document.getElementById(id);
-const surfacePrecipitationAndClouds = ['rain', 'cloud_total', 'cloud_high', 'cloud_mid', 'cloud_low'];
+const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
+const quickThetaLevels = [850, 925, 950];
 const vorticityFields = ['vorticity', 'curvature_vorticity', 'shear_vorticity'];
 const upperFields = [
   'theta_e', 'height', 'upper_temperature', 'upper_humidity', 'wet_area', 'omega', ...vorticityFields,
 ];
 const filled = (field) => ({ field, name: ELEMENTS[field].name, kind: 'raster' });
-const surfaceShortcuts = [
-  ...surfacePrecipitationAndClouds.map((field) => ({ ...filled(field), allowOverPrimary: true })),
+const surfacePriorityOptions = [
+  ...['rain', 'cloud_total', ...cloudLevelFields].map((field) => ({ ...filled(field), allowOverPrimary: true })),
   { field: 'pressure', name: 'L・Hスタンプのみ', kind: 'pressure-stamps', allowOverPrimary: true },
   { field: 'pressure', name: '等圧線＋L・Hスタンプ', kind: 'pressure', allowOverPrimary: true },
 ];
@@ -25,7 +26,7 @@ const windOptions = [
 ];
 const options = {
   surface: [
-    ...surfaceShortcuts,
+    ...surfacePriorityOptions,
     ...['rain_total', 'pw'].map((field) => ({ ...filled(field), allowOverPrimary: true })),
     ...['temperature', 'snow', 'humidity', 'shortwave'].map(filled),
     ...windOptions,
@@ -43,8 +44,10 @@ const options = {
 
 const upperChoice = (field, kind = 'raster') => options.upper.find((option) => option.field === field && option.kind === kind);
 const quickSections = [
-  { id: 'quick-surface', domain: 'surface', shortcuts: surfaceShortcuts.map((choice) => ({ choice })) },
-  { id: 'quick-theta', domain: 'upper', shortcuts: thetaLevels
+  { id: 'quick-surface', domain: 'surface', shortcuts: surfacePriorityOptions
+    .filter(({ field }) => !cloudLevelFields.includes(field))
+    .map((choice) => ({ choice, label: choice.kind === 'pressure' ? '等圧線' : choice.name })) },
+  { id: 'quick-theta', domain: 'upper', shortcuts: quickThetaLevels
     .map((level) => ({ choice: upperChoice('theta_e'), level, label: level + ' hPa' })) },
   { id: 'quick-vorticity', domain: 'upper', shortcuts: vorticityFields
     .map((field) => ({ choice: upperChoice(field), level: 500 })) },

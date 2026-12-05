@@ -249,8 +249,14 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
   position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
 }
 
-.overlay-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.overlay-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 6px; margin: 8px 0 4px; }
 .overlay-actions button, .overlay-picker-actions button { min-height: 32px; padding: 4px 8px; font-size: 12px; }
+.overlay-actions button { display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px; white-space: nowrap; }
+#overlay-quick::after {
+  content: ""; width: 5px; height: 5px; flex: none; margin-top: -3px;
+  border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(45deg);
+}
+#overlay-quick[aria-expanded="true"]::after { margin-top: 3px; transform: rotate(225deg); }
 .overlay-quick-panel { border: 1px solid var(--edge); border-radius: var(--radius); margin-top: 7px; padding: 0 7px 7px; }
 .quick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 .quick-grid-levels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
