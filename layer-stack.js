@@ -47,19 +47,17 @@ const quickSections = [
   { id: 'quick-surface', domain: 'surface', shortcuts: surfacePriorityOptions
     .filter(({ field }) => !cloudLevelFields.includes(field))
     .map((choice) => ({ choice, label: choice.kind === 'pressure' ? '等圧線' : choice.name })) },
+  { id: 'quick-upper', domain: 'upper', showPressure: true, shortcuts: [
+    { choice: upperChoice('vorticity'), level: 500, label: '渦度' },
+    { choice: upperChoice('height', 'height'), level: 500 },
+    { choice: upperChoice('omega'), level: 700, label: '鉛直流' },
+  ] },
   { id: 'quick-theta', domain: 'upper', shortcuts: quickThetaLevels
     .map((level) => ({ choice: upperChoice('theta_e'), level, label: level + ' hPa' })) },
-  { id: 'quick-500', domain: 'upper', shortcuts: [
-    { choice: upperChoice('vorticity'), level: 500 },
-    { choice: upperChoice('height', 'height'), level: 500 },
-    { choice: upperChoice('upper_temperature', 'cold-isotherms'), level: 500 },
-  ] },
   { id: 'quick-jet', domain: 'upper', shortcuts: JET_AXIS_LEVELS
     .map((level) => ({ choice: upperChoice('wind', 'jet-axis'), level, label: level + ' hPa' })) },
-  { id: 'quick-upper', domain: 'upper', shortcuts: [
-    { choice: upperChoice('omega'), level: 700, label: '700 hPa 鉛直流' },
-    { choice: upperChoice('upper_temperature', 'cold-isotherms'), level: 850, label: '850 hPa 寒気の等温線' },
-  ] },
+  { id: 'quick-cold', domain: 'upper', shortcuts: COLD_ISOTHERM_LEVELS
+    .map((level) => ({ choice: upperChoice('upper_temperature', 'cold-isotherms'), level, label: level + ' hPa' })) },
 ];
 
 function available({ field, kind }, level, modelKey, forecast) {
@@ -90,7 +88,10 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   const quick = byId('overlay-quick');
   const quickPanel = byId('overlay-quick-panel');
   const legend = byId('overlay-legends');
+  const settings = byId('overlay-settings');
+  const jump = byId('overlay-settings-jump');
   const list = byId('weather-layers');
+  const panel = byId('controls');
   const primaryRow = byId('primary-weather-layer');
   const primary = { row: primaryRow, kind: 'primary',
     up: primaryRow.querySelector('.overlay-up'), down: primaryRow.querySelector('.overlay-down') };
@@ -99,12 +100,19 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   let sequence = 0;
   let choices = [];
   let legendKey = '';
-  const quickButtons = quickSections.flatMap(({ id, domain: domainName, shortcuts }) => shortcuts.map((shortcut) => {
+  let drag;
+  const quickButtons = quickSections.flatMap(({ id, domain: domainName, showPressure, shortcuts }) => shortcuts.map((shortcut) => {
     const { choice, label } = shortcut;
     const levelValue = shortcut.level?.toString();
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = label ?? choice.name;
+    if (showPressure) {
+      const pressure = document.createElement('span');
+      pressure.className = 'quick-pressure';
+      pressure.textContent = shortcut.level + ' hPa';
+      button.prepend(pressure, ' ');
+    }
     button.setAttribute('aria-label', layerName({ ...choice, domain: domainName }, shortcut.level));
     function existing() {
       return layers.find((entry) => equivalent(entry, domainName, choice, levelValue));
@@ -178,7 +186,8 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   }
 
   function updateOrder() {
-    list.hidden = layers.length === 1;
+    cancelDrag();
+    settings.hidden = jump.hidden = layers.length === 1;
     for (const [index, entry] of layers.entries()) {
       if (list.children[index] !== entry.row) list.insertBefore(entry.row, list.children[index] ?? null);
       entry.up.disabled = index === 0;
@@ -188,22 +197,118 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     setAvailable();
   }
 
+  function moveLayer(entry, next) {
+    const index = layers.indexOf(entry);
+    if (index < 0 || next === index || next < 0 || next >= layers.length) return false;
+    layers.splice(index, 1);
+    layers.splice(next, 0, entry);
+    updateOrder();
+    repaint();
+    return true;
+  }
+
   function bindOrder(entry) {
     function move(delta) {
-      const index = layers.indexOf(entry);
-      const next = index + delta;
-      if (next < 0 || next >= layers.length) return;
-      layers.splice(index, 1);
-      layers.splice(next, 0, entry);
-      updateOrder();
+      if (!moveLayer(entry, layers.indexOf(entry) + delta)) return;
       const button = delta < 0 ? entry.up : entry.down;
       const other = delta < 0 ? entry.down : entry.up;
       (button.disabled ? other : button).focus();
-      repaint();
     }
     entry.up.addEventListener('click', () => move(-1));
     entry.down.addEventListener('click', () => move(1));
   }
+
+  function markDrop(row, edge) {
+    if (drag.marker === row && row?.dataset.drop === edge) return;
+    drag.marker?.removeAttribute('data-drop');
+    if (row) row.dataset.drop = edge;
+    drag.marker = row;
+  }
+
+  function updateDrop() {
+    cancelAnimationFrame(drag.scrollFrame);
+    const { x, y, targets, entry } = drag;
+    const viewport = panel.getBoundingClientRect();
+    if (x < viewport.left || x > viewport.right || y < viewport.top || y > viewport.bottom) {
+      drag.index = undefined;
+      markDrop();
+      return;
+    }
+    const next = targets.findIndex(({ row }) => {
+      const { top, height } = row.getBoundingClientRect();
+      return y < top + height / 2;
+    });
+    drag.index = next === -1 ? targets.length : next;
+    if (drag.index === layers.indexOf(entry)) markDrop();
+    else if (next === -1) markDrop(targets.at(-1).row, 'after');
+    else markDrop(targets[next].row, 'before');
+
+    const edge = 42;
+    const scroll = (Math.min(0, y - viewport.top - edge) + Math.max(0, y - viewport.bottom + edge)) / 4;
+    const bounds = list.getBoundingClientRect();
+    if ((scroll < 0 && bounds.top < viewport.top) || (scroll > 0 && bounds.bottom > viewport.bottom)) {
+      drag.scrollFrame = requestAnimationFrame(() => {
+        const top = panel.scrollTop;
+        panel.scrollTop += scroll;
+        if (panel.scrollTop !== top) updateDrop();
+      });
+    }
+  }
+
+  function cancelDrag() {
+    if (!drag) return;
+    const { entry, marker, pointer, scrollFrame } = drag;
+    drag = undefined;
+    cancelAnimationFrame(scrollFrame);
+    marker?.removeAttribute('data-drop');
+    entry.row.classList.remove('is-dragging');
+    list.classList.remove('is-dragging');
+    if (list.hasPointerCapture(pointer)) list.releasePointerCapture(pointer);
+  }
+
+  list.addEventListener('pointerdown', (event) => {
+    const handle = event.target.closest('.overlay-drag');
+    if (!handle || drag || !event.isPrimary || event.button !== 0 || layers.length < 2) return;
+    const entry = layers.find(({ row }) => row === handle.closest('.overlay-row'));
+    event.preventDefault();
+    list.setPointerCapture(event.pointerId);
+    drag = { entry, pointer: event.pointerId, startY: event.clientY,
+      targets: layers.filter((layer) => layer !== entry), scrollFrame: 0 };
+  });
+  list.addEventListener('pointermove', (event) => {
+    if (event.pointerId !== drag?.pointer) return;
+    if (!drag.active && Math.abs(event.clientY - drag.startY) < 5) return;
+    if (!drag.active) {
+      drag.active = true;
+      list.classList.add('is-dragging');
+      drag.entry.row.classList.add('is-dragging');
+    }
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    updateDrop();
+  });
+  list.addEventListener('pointerup', (event) => {
+    if (event.pointerId !== drag?.pointer) return;
+    if (drag.active) {
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      updateDrop();
+    }
+    const { entry, index } = drag;
+    cancelDrag();
+    if (index !== undefined) moveLayer(entry, index);
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    list.addEventListener(type, (event) => {
+      if (event.pointerId === drag?.pointer) cancelDrag();
+    });
+  }
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancelDrag();
+  }, { capture: true });
 
   function addLayer(domainName, choice, levelValue) {
     if (layers.some((entry) => equivalent(entry, domainName, choice, levelValue))) return;
@@ -460,6 +565,10 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   }
 
   add.addEventListener('click', openPicker);
+  jump.addEventListener('click', () => {
+    settings.scrollIntoView({ block: 'start' });
+    byId('overlay-settings-heading').focus({ preventScroll: true });
+  });
   quick.addEventListener('click', () => {
     quickPanel.hidden = !quickPanel.hidden;
     quick.setAttribute('aria-expanded', String(!quickPanel.hidden));

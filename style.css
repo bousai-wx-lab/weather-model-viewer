@@ -252,24 +252,50 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .overlay-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 6px; margin: 8px 0 4px; }
 .overlay-actions button, .overlay-picker-actions button { min-height: 32px; padding: 4px 8px; font-size: 12px; }
 .overlay-actions button { display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px; white-space: nowrap; }
+.overlay-settings-jump {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 34px;
+  padding: 4px 9px; color: var(--accent); font-size: 12px; font-weight: 650; border-color: #3f6460;
+}
 #overlay-quick::after {
   content: ""; width: 5px; height: 5px; flex: none; margin-top: -3px;
   border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(45deg);
 }
 #overlay-quick[aria-expanded="true"]::after { margin-top: 3px; transform: rotate(225deg); }
-.overlay-quick-panel { border: 1px solid var(--edge); border-radius: var(--radius); margin-top: 7px; padding: 0 7px 7px; }
+.overlay-quick-panel { border: 1px solid var(--edge); border-radius: var(--radius); margin-top: 7px; padding: 8px; }
+.quick-domain + .quick-domain { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--edge); }
+.quick-domain > h4 { margin: 0 0 5px; font-size: 13px; font-weight: 700; }
+.quick-domain > h5 { margin: 8px 0 4px; color: var(--muted); font-size: 11px; font-weight: 650; }
 .quick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 .quick-grid-levels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .quick-grid button { min-height: 34px; padding: 4px; font-size: 11px; line-height: 1.25; }
+.quick-pressure { display: block; color: var(--muted); font-size: 10px; }
 .quick-grid button[aria-pressed="true"], #overlay-quick[aria-expanded="true"] {
   color: var(--accent); background: #223735; border-color: #3f6460;
 }
-.overlay-controls h4 { margin: 10px 0 4px; color: var(--muted); font-size: 11px; }
+.overlay-settings { margin-top: 12px; padding-top: 9px; border-top: 1px solid var(--edge); }
+.overlay-settings > h4 { margin: 0 0 4px; font-size: 13px; font-weight: 700; }
 .overlay-list { list-style: none; padding: 0; margin: 8px 0 0; }
-.overlay-row { padding: 6px; border: 1px solid var(--edge); border-radius: 6px; margin-bottom: 4px; }
-.overlay-row-heading { display: grid; grid-template-columns: min-content minmax(0, 1fr) repeat(3, 25px); gap: 4px; align-items: center; }
+.overlay-row { position: relative; padding: 6px; border: 1px solid var(--edge); border-radius: 6px; margin-bottom: 4px; }
+.overlay-row-heading { display: grid; grid-template-columns: 22px min-content minmax(0, 1fr) repeat(3, 25px); gap: 4px; align-items: center; }
 .overlay-row-heading button { height: 28px; padding: 0; }
-#primary-weather-layer .overlay-row-heading { grid-template-columns: minmax(0, 1fr) repeat(2, 25px); }
+#primary-weather-layer .overlay-row-heading { grid-template-columns: 22px minmax(0, 1fr) repeat(2, 25px); }
+.overlay-drag {
+  display: grid; place-items: center; align-self: stretch; min-height: 36px;
+  border-radius: 4px; color: var(--muted); cursor: grab; touch-action: none; user-select: none;
+}
+.overlay-drag::before {
+  content: ""; width: 12px; height: 18px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.4px) 0 0 / 6px 6px;
+}
+.overlay-drag:hover { background: var(--panel); color: var(--accent); }
+.overlay-list.is-dragging, .overlay-list.is-dragging .overlay-drag { cursor: grabbing; }
+.overlay-row.is-dragging { opacity: .55; }
+.overlay-row[data-drop]::after {
+  content: ""; position: absolute; inset-inline: 0; height: 3px;
+  background: var(--accent); border-radius: 2px; pointer-events: none;
+}
+.overlay-row[data-drop="before"]::after { top: -4px; }
+.overlay-row[data-drop="after"]::after { bottom: -4px; }
 .overlay-name strong { display: block; font-size: 12px; }
 .overlay-name small, .overlay-status { display: block; color: var(--muted); font-size: 10px; }
 .overlay-row details { margin-top: 4px; font-size: 11px; }

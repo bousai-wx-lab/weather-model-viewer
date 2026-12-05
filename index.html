@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=overlay-actions">
-  <script src="app.js?v=500hpa-overlays" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=layer-drag">
+  <script src="app.js?v=layer-drag" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -128,28 +128,40 @@
           <button id="overlay-quick" type="button" aria-expanded="false" aria-controls="overlay-quick-panel" disabled>クイック</button>
           <button id="overlay-add" type="button" aria-haspopup="dialog" disabled><span aria-hidden="true">＋</span>すべてから選ぶ</button>
         </div>
+        <button class="overlay-settings-jump" id="overlay-settings-jump" type="button" aria-controls="overlay-settings" hidden>
+          レイヤー調整へ <span aria-hidden="true">↓</span>
+        </button>
         <div class="overlay-quick-panel" id="overlay-quick-panel" hidden>
-          <h4 id="quick-surface-label">Surface</h4>
-          <div class="quick-grid" id="quick-surface" role="group" aria-labelledby="quick-surface-label"></div>
-          <h4 id="quick-theta-label">Upper · 相当温位</h4>
-          <div class="quick-grid quick-grid-levels" id="quick-theta" role="group" aria-labelledby="quick-theta-label"></div>
-          <h4 id="quick-500-label">Upper · 500 hPa</h4>
-          <div class="quick-grid quick-grid-levels" id="quick-500" role="group" aria-labelledby="quick-500-label"></div>
-          <h4 id="quick-jet-label">Upper · 強風軸</h4>
-          <div class="quick-grid" id="quick-jet" role="group" aria-labelledby="quick-jet-label"></div>
-          <h4 id="quick-upper-label">Upper · 鉛直流・等温線</h4>
-          <div class="quick-grid" id="quick-upper" role="group" aria-labelledby="quick-upper-label"></div>
+          <section class="quick-domain" aria-labelledby="quick-surface-label">
+            <h4 id="quick-surface-label">Surface</h4>
+            <div class="quick-grid" id="quick-surface"></div>
+          </section>
+          <section class="quick-domain" aria-labelledby="quick-upper-label">
+            <h4 id="quick-upper-label">Upper</h4>
+            <div class="quick-grid quick-grid-levels" id="quick-upper"></div>
+            <h5 id="quick-theta-label">相当温位</h5>
+            <div class="quick-grid quick-grid-levels" id="quick-theta" role="group" aria-labelledby="quick-theta-label"></div>
+            <h5 id="quick-jet-label">強風軸</h5>
+            <div class="quick-grid" id="quick-jet" role="group" aria-labelledby="quick-jet-label"></div>
+            <h5 id="quick-cold-label">寒気の等温線</h5>
+            <div class="quick-grid" id="quick-cold" role="group" aria-labelledby="quick-cold-label"></div>
+          </section>
         </div>
         <p class="hint" id="overlay-empty">Surface・Upperから重ねる要素を選べます。</p>
-        <ol id="weather-layers" class="overlay-list" aria-label="気象レイヤー（上にあるほど手前）" hidden>
-          <li class="overlay-row" id="primary-weather-layer">
-            <div class="overlay-row-heading">
-              <div class="overlay-name"><strong>主表示</strong><small></small></div>
-              <button class="overlay-up" type="button" aria-label="主表示を前面に移動">↑</button>
-              <button class="overlay-down" type="button" aria-label="主表示を背面に移動">↓</button>
-            </div>
-          </li>
-        </ol>
+        <section class="overlay-settings" id="overlay-settings" aria-labelledby="overlay-settings-heading" hidden>
+          <h4 id="overlay-settings-heading" tabindex="-1">レイヤー調整</h4>
+          <p class="hint" id="overlay-order-hint">上ほど手前。左端のつまみをドラッグ。</p>
+          <ol id="weather-layers" class="overlay-list" aria-label="気象レイヤー" aria-describedby="overlay-order-hint">
+            <li class="overlay-row" id="primary-weather-layer">
+              <div class="overlay-row-heading">
+                <span class="overlay-drag" aria-hidden="true" title="ドラッグして並べ替え"></span>
+                <div class="overlay-name"><strong>主表示</strong><small></small></div>
+                <button class="overlay-up" type="button" aria-label="主表示を前面に移動">↑</button>
+                <button class="overlay-down" type="button" aria-label="主表示を背面に移動">↓</button>
+              </div>
+            </li>
+          </ol>
+        </section>
       </section>
       <section class="control-group">
         <label class="check"><input id="layer-visible" type="checkbox" checked> 気象要素を表示</label>
@@ -230,6 +242,7 @@
   <template id="overlay-row-template">
     <li class="overlay-row">
       <div class="overlay-row-heading">
+        <span class="overlay-drag" aria-hidden="true" title="ドラッグして並べ替え"></span>
         <input class="overlay-enabled" type="checkbox">
         <div class="overlay-name"><strong></strong><small></small></div>
         <button class="overlay-up" type="button">↑</button>
@@ -282,7 +295,7 @@
     <p>「すべてから選ぶ」で選べる等高度線は、500 hPaとそれより上空では30 m間隔、500 hPaより下層では10 m間隔です。線は周囲の格子を使って滑らかに描きます。500 hPaでは5400 m線と5700 m線を太く表示します。</p>
     <p>風の矢羽根とアニメーションは、Surfaceでは地上10 m、Upperでは選んだ気圧面の風を重ねます。矢羽根の軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。矢羽根の間隔は地図の拡大率と密度設定に応じて変わります。</p>
     <p>風のアニメーションは、主表示と重ね合わせの各レイヤーで色を選べます。重ね合わせの色は各レイヤーの「濃さ・色」から設定します。</p>
-    <p>重ね合わせでは、Surface・Upperからレイヤーを選び、表示のオン・オフと濃さを個別に設定できます。主表示と各レイヤーの濃さは0〜100%で調整でき、0%で透明になります。一覧で上にある気象レイヤーほど手前に描きます。↑・↓で主表示を含めて順番を変えられます。同じモデル・初期値・対象時刻の予報を使います。</p>
+    <p>重ね合わせでは、Surface・Upperからレイヤーを選び、表示のオン・オフと濃さを個別に設定できます。主表示と各レイヤーの濃さは0〜100%で調整でき、0%で透明になります。一覧で上にある気象レイヤーほど手前に描きます。主表示も含め、左端のつまみをドラッグするか、↑・↓を押して順番を変えられます。同じモデル・初期値・対象時刻の予報を使います。</p>
     <p>地上の降水量、L・Hスタンプだけ、等圧線とL・Hスタンプ、全・上層・中層・下層の雲量は、Surface・Upperのどの主表示にも重ねられます。「L・Hスタンプのみ」は中心の文字だけを表示します。降水量はMSMが直前1時間、GSMが直前6時間です。</p>
     <p>「クイック」では、地上の降水量・全雲量・等圧線・L/Hスタンプ、850・925・950 hPaの相当温位、500 hPaの相対渦度・等高度線・寒気の等温線、700 hPaの鉛直流、850 hPaの寒気の等温線を各ボタンでオン・オフできます。寒気の等温線は、500 hPaでは−27〜−45 ℃、850 hPaでは0〜−9 ℃を3 ℃刻みの太点線で重ねます。GSMの相当温位は配信のある850・925 hPaをクイックで選べます。</p>
     <p>300・250 hPaの強風軸は、モデル風の35 m/s以上の帯で、流れを横切る向きの風速ピークを追った推定です。300 hPaを黄緑、250 hPaを青緑で描き、矢印は下流を向きます。</p>
