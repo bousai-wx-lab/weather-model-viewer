@@ -109,6 +109,11 @@ export const ELEMENTS = {
 ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温', scale: 10 };
 ELEMENTS.upper_humidity = { ...ELEMENTS.humidity, name: '相対湿度' };
 ELEMENTS.rain_total = { ...ELEMENTS.rain, name: '期間総降水量', limits: [0.1, 5, 10, 20, 50, 100, 200, 300] };
+ELEMENTS.pw = {
+  name: '可降水量', unit: 'mm', extendsBelow: true,
+  colors: ['#394160', '#47638b', '#4b88aa', '#52a6b3', '#62bc9e', '#9acc76', '#e5d87c', '#f2a86a'],
+  limits: [0, 10, 20, 30, 40, 50, 60, 70],
+};
 ELEMENTS.wet_area = { name: '湿域', unit: '℃', scale: 1 };
 export const WET_AREA_LIMIT = 3;
 ELEMENTS.curvature_vorticity = { ...ELEMENTS.vorticity, name: '曲率渦度' };
@@ -344,6 +349,7 @@ export function totalPrecipitation({ gridSize, times, rain }, start, end) {
 
 export async function loadElement(model, key, level, element) {
   if (element === 'rain') return {};
+  if (element === 'pw') return readPrecipitableWater(model, key);
   const vorticity = ['vorticity', 'curvature_vorticity', 'shear_vorticity'].includes(element);
   const theta = element === 'theta_e';
   const wet = element === 'wet_area';
@@ -371,6 +377,17 @@ export async function loadElement(model, key, level, element) {
     cache.set(element, request);
   }
   return { [element]: await cache.get(element) };
+}
+
+async function readPrecipitableWater(model, key) {
+  if (!model.pw_series) return {};
+  const { schema, model: source, run, grid, ends, pw } = await fetchBundle(model.pw_series, 'pw-series-');
+  if (schema !== 1 || source !== key || run !== model.run || !Array.isArray(ends) || !ends.length ||
+      !Array.isArray(grid) || grid.length !== 6 || !grid.every(Number.isFinite) ||
+      !ends.every((end, i) => (i === 0 || end > ends[i - 1]) && model.frames.some((frame) => frame.end === end))) {
+    throw new Error('Precipitable water does not match the run');
+  }
+  return { grid, ends, pw: await decompress(pw, grid[4] * grid[5] * ends.length, grid[4]) };
 }
 
 export function elementFrame(model, position, element, fields) {

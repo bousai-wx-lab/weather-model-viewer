@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=jet-wet';
-import { createLayerStack } from './layer-stack.js?v=jet-wet';
-import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=jet-wet';
+import { WeatherMap } from './map.js?v=layer-order-pwv';
+import { createLayerStack } from './layer-stack.js?v=layer-order-pwv';
+import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=layer-order-pwv';
 import {
   ELEMENTS, cellIndex, colorFor, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
-} from './layers.js?v=jet-wet';
+} from './layers.js?v=layer-order-pwv';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -256,6 +256,7 @@ function updateLegend() {
   const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
   byId('legend-detail').textContent = element === 'omega' ? '− 上昇 ／ ＋ 下降'
     : element === 'wet_area' ? 'T−Td < 3 ℃ · 露点に近いほど白'
+    : element === 'pw' ? '地表〜300 hPa · 推定'
     : vorticityElements.has(element) ? '青は負 ／ 赤は正'
     : element === 'pressure' ? isobarLegend : '灰色　欠測';
   const thermalLegend = byId('thermal-contour-legend');
@@ -321,7 +322,17 @@ function currentBaseData() {
 
 function valuesFor(position) {
   if (element === 'rain_total') return rainPeriod?.model === model ? rainPeriod.fields : {};
-  return elementFrame(model, position, element, currentBaseData() ?? {});
+  const fields = currentBaseData() ?? {};
+  if (element === 'pw') {
+    const frame = fields.ends?.indexOf(model.frames[position].end) ?? -1;
+    const size = fields.grid ? fields.grid[4] * fields.grid[5] : 0;
+    return frame >= 0 ? { pw: fields.pw.subarray(frame * size, (frame + 1) * size) } : {};
+  }
+  return elementFrame(model, position, element, fields);
+}
+
+function primaryGrid() {
+  return element === 'pw' ? currentBaseData()?.grid ?? model.grid : model.grid;
 }
 
 function paintSelectedFrame() {
@@ -332,7 +343,11 @@ function paintSelectedFrame() {
     : [frame.end, level, layerReference()?.sha256];
   const id = [mode, modelKey, model.run, ...signature].join('/');
   const overlays = overlayStack.prepare(layerState(), overlayForecast);
-  map.setFrame(model.grid, id, element, valuesFor(index), windMode, level, overlays, windColor.value);
+  const fields = valuesFor(index);
+  if (element === 'pw' && currentBaseData()) {
+    updateLayerStatus(fields.pw ? '' : '同じ初期値・対象時刻で可降水量を計算できる高層データがありません。', !fields.pw);
+  }
+  map.setFrame(primaryGrid(), id, element, fields, windMode, level, overlays, windColor.value);
 }
 
 function updateLayerStatus(message, failed = false) {
@@ -362,6 +377,12 @@ async function loadSelectedFields() {
     const fields = currentBaseData() ?? await loadElement(model, modelKey, level, element);
     if (token !== activeDraw) return;
     baseData = { ...expected, fields };
+    if (element === 'pw' && fields.ends?.length && !fields.ends.includes(model.frames[index].end)) {
+      const time = Date.parse(model.frames[index].end);
+      const closest = fields.ends.reduce((best, end) =>
+        Math.abs(Date.parse(end) - time) < Math.abs(Date.parse(best) - time) ? end : best);
+      changeTime(model.frames.findIndex((frame) => frame.end === closest));
+    }
     updateLayerStatus('');
     paintSelectedFrame();
     if (selectedPoint) {
@@ -466,7 +487,7 @@ function showHover(point, pixels) {
     hover.hidden = true;
     return;
   }
-  const cell = cellIndex(model.grid, point);
+  const cell = cellIndex(primaryGrid(), point);
   hover.textContent = reading(element, valuesFor(index), cell).label;
   hover.hidden = false;
   const x = Math.max(4, Math.min(pixels[0] + 15, canvas.clientWidth - hover.offsetWidth - 4));
@@ -491,7 +512,7 @@ function clearPoint(returnFocus) {
 }
 
 function renderPoint() {
-  const cell = cellIndex(model.grid, selectedPoint);
+  const cell = cellIndex(primaryGrid(), selectedPoint);
   byId('point-coords').textContent = coords(selectedPoint);
   const source = MODEL[modelKey].label + ' · 初期値 ' + jst(model.run);
   byId('point-note').textContent = cell ? source + ' · 最寄り格子 ' + coords(cell.coordinates) : source + ' · 図の格子データ範囲外';

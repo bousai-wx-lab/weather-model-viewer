@@ -244,8 +244,10 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .rain-period { margin-top: 9px; }
 .rain-period label { display: inline-block; margin: 0 5px 5px 0; font-size: 12px; }
 .rain-period select { width: calc(100% - 38px); min-height: 31px; margin-bottom: 5px; }
-#elements label:has(input[value="rain_total"]) { grid-column: span 6; }
-#motion, .weather-motion, #map-annotations { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#elements label:has(input:is([value="rain_total"], [value="pw"])) { grid-column: span 6; }
+#motion, .weather-motion, .weather-stack-canvas, #map-annotations {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+}
 
 .overlay-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
 .overlay-actions button, .overlay-picker-actions button { min-height: 32px; padding: 4px 8px; font-size: 12px; }
@@ -257,10 +259,11 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
   color: var(--accent); background: #223735; border-color: #3f6460;
 }
 .overlay-controls h4 { margin: 10px 0 4px; color: var(--muted); font-size: 11px; }
-.overlay-list { list-style: none; padding: 0; margin: 0; }
+.overlay-list { list-style: none; padding: 0; margin: 8px 0 0; }
 .overlay-row { padding: 6px; border: 1px solid var(--edge); border-radius: 6px; margin-bottom: 4px; }
 .overlay-row-heading { display: grid; grid-template-columns: min-content minmax(0, 1fr) repeat(3, 25px); gap: 4px; align-items: center; }
 .overlay-row-heading button { height: 28px; padding: 0; }
+#primary-weather-layer .overlay-row-heading { grid-template-columns: minmax(0, 1fr) repeat(2, 25px); }
 .overlay-name strong { display: block; font-size: 12px; }
 .overlay-name small, .overlay-status { display: block; color: var(--muted); font-size: 10px; }
 .overlay-row details { margin-top: 4px; font-size: 11px; }

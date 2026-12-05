@@ -16,6 +16,7 @@ import zlib
 
 SOURCE = 'https://openmeteo.s3.amazonaws.com/data_spatial'
 ARCHIVE = 'https://openmeteo.s3.amazonaws.com/data_run'
+TERRAIN = 'https://openmeteo.s3.amazonaws.com/data'
 PUBLISHED = 'https://bousai-wx-lab.github.io/weather-model-viewer'
 BOUNDS = (122, 150, 24, 47)
 MODELS = {
@@ -109,12 +110,13 @@ def grid_window(key, upper=False):
 
 
 def validate_model(key, model):
-    if not isinstance(model, dict) or set(model) - {'layers', 'rain_series'} != {'run', 'interval', 'grid', 'frames'}:
+    if not isinstance(model, dict) or set(model) - {'layers', 'rain_series', 'pw_series'} != {'run', 'interval', 'grid', 'frames'}:
         raise ValueError('Invalid model metadata')
     if 'layers' in model:
         bundle_name(model['layers'])
-    if 'rain_series' in model:
-        bundle_name(model['rain_series'], rain=True)
+    for kind in ('rain', 'pw'):
+        if f'{kind}_series' in model:
+            bundle_name(model[f'{kind}_series'], series=kind)
     run = instant(model['run'])
     if run.minute or run.second or run.hour % (3 if key == 'msm' else 6):
         raise ValueError('Invalid initialization cycle')
@@ -220,15 +222,16 @@ def bundle_limit(layer):
     return BUNDLE_LIMIT if isinstance(layer, int) else SURFACE_BUNDLE_LIMIT
 
 
-def bundle_name(record, upper=False, rain=False):
+def bundle_name(record, upper=False, series=None):
     if (not isinstance(record, dict) or set(record) - {'revision'} != {'sha256', 'bytes'}
             or ('revision' in record and
-                (upper or rain or type(record['revision']) is not int or not 2 <= record['revision'] <= BUNDLE_REVISION))
+                (upper or series or type(record['revision']) is not int or not 2 <= record['revision'] <= BUNDLE_REVISION))
             or type(record['bytes']) is not int
             or not 0 < record['bytes'] <= (BUNDLE_LIMIT if upper else SURFACE_BUNDLE_LIMIT)
             or not isinstance(record['sha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', record['sha256'])):
         raise ValueError('Invalid forecast layer reference')
-    return ('upper-' if upper else 'rain-series-' if rain else 'layers-') + record['sha256'] + '.json'
+    prefix = f'{series}-series-' if series else 'upper-' if upper else 'layers-'
+    return prefix + record['sha256'] + '.json'
 
 
 def bundle_references(payload):
@@ -236,8 +239,9 @@ def bundle_references(payload):
         for model in [latest, *payload.get('history', {}).get(key, [])]:
             if 'layers' in model:
                 yield key, model, None, bundle_name(model['layers'])
-            if 'rain_series' in model:
-                yield key, model, 'rain', bundle_name(model['rain_series'], rain=True)
+            for kind in ('rain', 'pw'):
+                if (record := model.get(f'{kind}_series')) is not None:
+                    yield key, model, kind, bundle_name(record, series=kind)
     for key, runs in payload.get('upper', {}).items():
         for model in runs:
             for level, ref in model['levels'].items():
@@ -247,6 +251,8 @@ def bundle_references(payload):
 def validate_bundle(raw, key, model, layer=None):
     if layer == 'rain':
         return validate_rain_series(raw, key, model)
+    if layer == 'pw':
+        return validate_pw_series(raw, key, model)
     record = model['levels'][str(layer)] if layer is not None else model['layers']
     if len(raw) != record['bytes'] or sha256(raw).hexdigest() != record['sha256']:
         raise ValueError('Forecast layer fingerprint mismatch')
@@ -295,6 +301,23 @@ def validate_rain_series(raw, key, model):
     validate_encoded_grid(bundle['rain'], model['grid'][4] * model['grid'][5] * len(ends) * 2)
 
 
+def validate_pw_series(raw, key, model):
+    record = model['pw_series']
+    if len(raw) != record['bytes'] or sha256(raw).hexdigest() != record['sha256']:
+        raise ValueError('Precipitable water fingerprint mismatch')
+    bundle = json.loads(raw)
+    grid = grid_window(key, upper=True)[0]
+    if (set(bundle) != {'schema', 'model', 'run', 'grid', 'ends', 'pw'} or
+            bundle['schema'] != 1 or bundle['model'] != key or bundle['run'] != model['run']
+            or bundle['grid'] != grid):
+        raise ValueError('Precipitable water does not match the forecast run')
+    ends = bundle['ends']
+    if (not isinstance(ends, list) or not ends or ends != sorted(set(ends)) or
+            not set(ends) <= {frame['end'] for frame in model['frames']}):
+        raise ValueError('Precipitable water has invalid forecast times')
+    validate_encoded_grid(bundle['pw'], grid[4] * grid[5] * len(ends) * 2)
+
+
 def download_rain_series(key, model, workspace):
     import numpy as np
     from omfiles import OmFileReader
@@ -330,7 +353,7 @@ def download_rain_series(key, model, workspace):
                            'rain': base64.b64encode(zlib.compress(encoded, level=4)).decode('ascii')},
                           separators=(',', ':')) + '\n').encode()
         updated = dict(model, rain_series={'bytes': len(raw), 'sha256': sha256(raw).hexdigest()})
-        name = bundle_name(updated['rain_series'], rain=True)
+        name = bundle_name(updated['rain_series'], series='rain')
         validate_rain_series(raw, key, updated)
         (workspace / name).write_bytes(raw)
         return updated
@@ -346,6 +369,122 @@ def refresh_rain_series(key, model, workspace):
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         print(f'{key.upper()} continuous precipitation not ready ({type(error).__name__})')
         return model
+
+
+def precise_grids(path, model, positions, fields):
+    import numpy as np
+
+    bundle = json.loads(path.read_bytes())
+    width, height = model['grid'][4:]
+    for field in fields:
+        encoded = bundle['fields'][field]
+        packed = np.frombuffer(zlib.decompress(base64.b64decode(encoded)), dtype='<i2')
+        rows = packed.reshape(-1, height, width)[positions]
+        values = np.cumsum(rows, axis=-1, dtype=np.int16)
+        yield np.where(values == MISSING, np.nan, values / 10)
+
+
+def model_elevation(key, workspace):
+    from omfiles import OmFileReader
+
+    domain, _, (_, _, _, _, height, width), _ = MODELS[key]
+    path = workspace / f'{domain}-elevation.om'
+    _, ys, xs = grid_window(key)
+    path.write_bytes(get(f'{TERRAIN}/{domain}/static/HSURF.om', 4_000_000))
+    try:
+        with OmFileReader(str(path)) as source:
+            if source.shape != (height, width):
+                raise ValueError('Model terrain grid mismatch')
+            return source.read_array((ys, xs))
+    finally:
+        path.unlink()
+
+
+def specific_humidity(pressure, temperature, humidity):
+    import numpy as np
+
+    # Bolton's liquid-water saturation pressure. Pressure and vapor pressure share hPa.
+    vapor = humidity / 100 * 6.112 * np.exp(17.67 * temperature / (temperature + 243.5))
+    return np.where((vapor >= 0) & (vapor < pressure), .622 * vapor / (pressure - .378 * vapor), np.nan)
+
+
+def precipitable_water(surface_pressure, surface_q, profile):
+    import numpy as np
+
+    total = np.zeros_like(surface_pressure, dtype=float)
+    previous_pressure = surface_pressure
+    previous_q = surface_q
+    for pressure, q in profile:
+        above_ground = pressure < previous_pressure
+        total += np.where(above_ground, (previous_pressure - pressure) * (previous_q + q) / 2, 0)
+        previous_pressure = np.where(above_ground, pressure, previous_pressure)
+        previous_q = np.where(above_ground, q, previous_q)
+    # Pressure differences in hPa are converted to Pa. 1 kg/m² equals 1 mm of liquid water.
+    return np.where(previous_pressure == 300, total * 100 / 9.80665, np.nan)
+
+
+def build_pw_series(key, surface, upper, elevation, workspace):
+    import numpy as np
+
+    upper_times = {frame['end']: i for i, frame in enumerate(upper['frames'])}
+    paired = [(frame['end'], i, upper_times[frame['end']]) for i, frame in enumerate(surface['frames'])
+              if frame['end'] in upper_times]
+    if not paired:
+        return None
+    ends, ground_positions, upper_positions = zip(*paired)
+    ground_ref = workspace / bundle_name(surface['layers'])
+    t, rh, msl = precise_grids(ground_ref, surface, list(ground_positions), ('temperature', 'humidity', 'pressure'))
+    ground_west, ground_south, ground_dx, ground_dy, ground_width, ground_height = surface['grid']
+    west, south, dx, dy, width, height = upper['grid']
+    columns = np.rint((west + np.arange(width) * dx - ground_west) / ground_dx).astype(int)
+    rows = np.rint((south + np.arange(height) * dy - ground_south) / ground_dy).astype(int)
+    inside = (rows[:, None] >= 0) & (rows[:, None] < ground_height) & (columns >= 0) & (columns < ground_width)
+    indices = np.ix_(np.clip(rows, 0, ground_height - 1), np.clip(columns, 0, ground_width - 1))
+    ts, rhs, pmsl = (values[:, indices[0], indices[1]] for values in (t, rh, msl))
+    zs = elevation[indices]
+    tk = ts + 273.15
+    # Approximate local surface pressure from MSL pressure and model terrain.
+    ps = pmsl * (tk / (tk + .0065 * zs)) ** (9.80665 / (287.05 * .0065))
+    ps = np.where(inside, ps, np.nan)
+
+    def profile():
+        for pressure in sorted((int(level) for level in upper['levels'] if int(level) >= 300), reverse=True):
+            ref = workspace / bundle_name(upper['levels'][str(pressure)], upper=True)
+            temperature, humidity = precise_grids(ref, upper, list(upper_positions), ('upper_temperature', 'upper_humidity'))
+            yield pressure, specific_humidity(pressure, temperature, humidity)
+
+    values = precipitable_water(ps, specific_humidity(ps, ts, rhs), profile())
+    encoded = b''.join(row_deltas(quantize(frame, 0, 200, 10)) for frame in values)
+    raw = (json.dumps({'schema': 1, 'model': key, 'run': surface['run'], 'grid': upper['grid'],
+                       'ends': ends, 'pw': base64.b64encode(zlib.compress(encoded, level=4)).decode('ascii')},
+                      separators=(',', ':')) + '\n').encode()
+    ref = {'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}
+    validate_pw_series(raw, key, dict(surface, pw_series=ref))
+    path = workspace / bundle_name(ref, series='pw')
+    path.write_bytes(raw)
+    surface['pw_series'] = ref
+    return path
+
+
+def add_pw_series(payload, workspace):
+    for key, current in payload['models'].items():
+        upper_runs = {run['run']: run for run in payload['upper'][key]}
+        pending = [model for model in [current, *payload['history'][key]]
+                   if 'pw_series' not in model and model['run'] in upper_runs]
+        if not pending:
+            continue
+        try:
+            elevation = model_elevation(key, workspace)
+        except (OSError, ValueError, RuntimeError) as error:
+            print(f'{key.upper()} terrain for precipitable water not ready ({type(error).__name__})')
+            continue
+        for model in pending:
+            try:
+                path = build_pw_series(key, model, upper_runs[model['run']], elevation, workspace)
+                if path:
+                    yield path
+            except (OSError, ValueError, KeyError, RuntimeError) as error:
+                print(f'{key.upper()} precipitable water not ready ({type(error).__name__})')
 
 
 def quantize(values, low, high, scale):
@@ -635,6 +774,8 @@ def main():
 
             with ThreadPoolExecutor(max_workers=4) as pool:
                 bundles = list(pool.map(collect, bundle_references(payload)))
+            bundles.extend(add_pw_series(payload, workspace))
+            validate_payload(payload)
             for bundle in bundles:
                 bundle.replace(args.output.parent / bundle.name)
             args.output.write_text(json.dumps(payload, separators=(',', ':')) + '\n', encoding='utf-8')

@@ -1,4 +1,4 @@
-import { fieldAt, MISSING } from './layers.js?v=jet-wet';
+import { fieldAt, MISSING } from './layers.js?v=layer-order-pwv';
 
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;
@@ -517,7 +517,7 @@ export function paintUpperContours(context, { bands, isMajor, labelledBands, sty
   context.restore();
 }
 
-export function paintColdIsothermLabels(context, features, map, landMask, placed, centers, blocked, opacity) {
+export function paintColdIsothermLabels(context, features, map, landMask, placed, centers, blocked, opacity, reserved = []) {
   if (!landMask) return;
   context.save();
   context.globalAlpha = opacity;
@@ -530,7 +530,8 @@ export function paintColdIsothermLabels(context, features, map, landMask, placed
     const radiusX = Math.max(12, Math.ceil(context.measureText(label).width / 2) + 6);
     const candidates = contours.flatMap((contour) => visibleContourAnchors(contour, map, radiusX + 15, 19))
       .sort((a, b) => a.distance - b.distance);
-    const allows = ({ x, y }) => !placed.some(([px, py]) => Math.abs(px - x) < radiusX + 27 && Math.abs(py - y) < 20) &&
+    const occupied = [...placed, ...reserved];
+    const allows = ({ x, y }) => !occupied.some(([px, py]) => Math.abs(px - x) < radiusX + 27 && Math.abs(py - y) < 20) &&
       !centers.some((marker) => nearPressureCenter(marker, x, y)) &&
       !blocked.some(([left, top, right, bottom]) => x + radiusX > left && x - radiusX < right && y + 10 > top && y - 10 < bottom);
     const offshore = (gap) => candidates.find((point) => {

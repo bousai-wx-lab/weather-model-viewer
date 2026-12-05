@@ -1,11 +1,11 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
-import { elementScale, fieldAt, paletteColor, WET_AREA_LIMIT } from './layers.js?v=jet-wet';
+import { elementScale, fieldAt, paletteColor, WET_AREA_LIMIT } from './layers.js?v=layer-order-pwv';
 import {
   coldIsothermFeatures, heightFeatures, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
   paintStreamlines,
   paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, thermalContourFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=jet-wet';
+} from './overlays.js?v=layer-order-pwv';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -107,6 +107,7 @@ export class WeatherMap {
     this.rasterLayers = [];
     this.windAnimation = new WindAnimation(motionCanvas, this);
     this.overlayAnimations = new Map();
+    this.stackCanvases = [];
     this.weatherOverlays = [];
     this.frameRequest = 0;
     this.opacity = 0.9;
@@ -329,47 +330,9 @@ export class WeatherMap {
     this.paintDetail(tiles, true);
     const detailTiles = this.rasterBasemap.paint(context, this, this.rasterLayers);
     this.paintGraticule();
-    const visible = this.layerVisible && this.frame;
-    const baseVisible = visible && this.opacity > 0;
-    const overlays = visible ? this.weatherOverlays : [];
-    const thermal = baseVisible && this.element !== 'pressure' ? this.paintField(this, this.opacity) : null;
-    for (const layer of overlays) {
-      if (layer.kind === 'raster') this.paintField(layer, layer.opacity);
-    }
     if (this.land) this.paintBorders(false, tiles);
     this.paintDetail(tiles, false);
-    if (baseVisible && this.element === 'wind' && this.windMode === 'stream') {
-      context.save();
-      context.globalAlpha = this.opacity;
-      paintStreamlines(context, this, this.sampleWind);
-      context.restore();
-    }
-    this.paintMotion(baseVisible, overlays.filter((layer) => layer.kind === 'animation'));
-    const placedLabels = [];
-    const coldLabels = [];
-    if (thermal) this.paintContours(this, tiles, placedLabels, this.opacity, thermal);
-    const centers = baseVisible && this.element === 'pressure' && this.fields.pressure
-      ? this.paintContours(this, tiles, placedLabels, this.opacity) : [];
-    for (const layer of overlays) {
-      if (['pressure', 'pressure-stamps', 'height', 'thermal', 'cold-isotherms'].includes(layer.kind)) {
-        centers.push(...this.paintContours(layer, tiles, placedLabels, layer.opacity, undefined, coldLabels));
-      }
-      if (['streamlines', 'barbs', 'jet-axis'].includes(layer.kind)) {
-        this.paintWindOverlay(layer, placedLabels);
-      }
-    }
-    if (coldLabels.length) {
-      const mask = this.contourLandMask(tiles);
-      const view = this.canvas.getBoundingClientRect();
-      const blocked = [...this.canvas.parentElement.querySelectorAll('.map-caption, .map-buttons, .map-bottom, #map-message')]
-        .filter((control) => !control.hidden).map((control) => {
-          const box = control.getBoundingClientRect();
-          return [box.left - view.left, box.top - view.top, box.right - view.left, box.bottom - view.top];
-        });
-      for (const { features, opacity } of coldLabels) {
-        paintColdIsothermLabels(context, features, this, mask, placedLabels, centers, blocked, opacity);
-      }
-    }
+    const centers = this.paintWeatherStack(tiles);
     this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.annotationContext.clearRect(0, 0, width, height);
     if (this.land) {
@@ -380,49 +343,150 @@ export class WeatherMap {
     this.paintScale();
   }
 
-  paintWindOverlay(layer, placedLabels) {
-    const c = this.context;
-    const { grid, fields: { u, v } } = layer;
-    if (layer.kind === 'jet-axis') {
-      if (!this.jetAxes.has(layer.frame)) {
-        if (this.jetAxes.size >= 12) this.jetAxes.delete(this.jetAxes.keys().next().value);
-        this.jetAxes.set(layer.frame, jetAxisFeatures(grid, u, v));
-      }
-      c.save();
-      c.globalAlpha = layer.opacity;
-      paintJetAxes(c, this.jetAxes.get(layer.frame), this, layer.level, placedLabels);
-      c.restore();
-      return;
-    }
-    c.save();
-    c.globalAlpha = layer.opacity;
-    if (layer.kind === 'barbs') paintWindBarbs(c, this, grid, u, v, layer.spacing);
-    else paintStreamlines(c, this, windSampler(grid, u, v));
-    c.restore();
-  }
+  paintWeatherStack(tiles) {
+    const background = this.context;
+    const layers = this.layerVisible && this.frame ? this.weatherOverlays : [];
+    const stack = layers.filter((layer) => layer.kind !== 'primary' || this.opacity > 0);
+    const placed = [];
+    const centers = [];
+    const cold = stack.some((layer) => layer.kind === 'cold-isotherms')
+      ? this.coldLabelPlacement(stack, tiles) : null;
+    const canvases = [];
+    const activeAnimations = new Set();
+    let staticCount = 0;
+    let requiresCanvas = false;
 
-  paintMotion(baseVisible, layers) {
-    const baseSample = baseVisible && this.windMode === 'animate' ? this.sampleWind : null;
-    if (baseSample || this.windAnimation.sample) this.windAnimation.setView(baseSample, this.opacity, this.frame, this.windColor);
+    const insertMotion = (layer, sample) => {
+      const primary = layer === this;
+      const id = primary ? 'primary' : layer.id;
+      activeAnimations.add(id);
+      let animation = primary ? this.windAnimation : this.overlayAnimations.get(id);
+      if (!animation) {
+        const canvas = document.createElement('canvas');
+        canvas.className = 'weather-motion';
+        canvas.setAttribute('aria-hidden', 'true');
+        animation = new WindAnimation(canvas, this);
+        this.overlayAnimations.set(id, animation);
+      }
+      animation.setView(sample, layer.opacity, layer.frame, layer.windColor);
+      canvases.push(animation.canvas);
+      requiresCanvas = true;
+    };
+
+    try {
+      for (const layer of stack) {
+        if (layer.kind === 'animation') {
+          insertMotion(layer, windSampler(layer.grid, layer.fields.u, layer.fields.v));
+          continue;
+        }
+        if (requiresCanvas) {
+          this.context = this.clearStackCanvas(staticCount++);
+          canvases.push(this.context.canvas);
+          requiresCanvas = false;
+        }
+        if (layer.kind === 'primary') {
+          if (this.element === 'pressure' && this.fields.pressure) {
+            centers.push(...this.paintContours(this, tiles, placed, this.opacity));
+          } else {
+            const thermal = this.paintField(this, this.opacity);
+            if (thermal) this.paintContours(this, tiles, placed, this.opacity, thermal);
+          }
+          if (this.sampleWind && this.windMode === 'animate') insertMotion(this, this.sampleWind);
+          if (this.sampleWind && this.windMode === 'stream') {
+            this.context.save();
+            this.context.globalAlpha = this.opacity;
+            paintStreamlines(this.context, this, this.sampleWind);
+            this.context.restore();
+          }
+        } else if (layer.kind === 'raster') {
+          this.paintField(layer, layer.opacity);
+        } else if (['streamlines', 'barbs', 'jet-axis'].includes(layer.kind)) {
+          this.paintWindOverlay(layer, placed);
+        } else {
+          centers.push(...this.paintContours(layer, tiles, placed, layer.opacity, undefined, cold));
+        }
+      }
+    } finally {
+      this.context = background;
+    }
+
+    if (!activeAnimations.has('primary') && this.windAnimation.sample) {
+      this.windAnimation.setView(null, 0, this.frame);
+    }
     for (const [id, animation] of this.overlayAnimations) {
-      if (layers.some((layer) => layer.id === id)) continue;
+      if (activeAnimations.has(id)) continue;
       animation.dispose();
       animation.canvas.remove();
       this.overlayAnimations.delete(id);
     }
+    for (const unused of this.stackCanvases.splice(staticCount)) unused.canvas.remove();
+
     let nextCanvas = this.annotationCanvas;
-    for (const layer of [...layers].reverse()) {
-      if (!this.overlayAnimations.has(layer.id)) {
-        const canvas = document.createElement('canvas');
-        canvas.className = 'weather-motion';
-        canvas.setAttribute('aria-hidden', 'true');
-        this.overlayAnimations.set(layer.id, new WindAnimation(canvas, this));
-      }
-      const animation = this.overlayAnimations.get(layer.id);
-      if (animation.canvas.nextElementSibling !== nextCanvas) nextCanvas.before(animation.canvas);
-      nextCanvas = animation.canvas;
-      animation.setView(windSampler(layer.grid, layer.fields.u, layer.fields.v), layer.opacity, layer.frame, layer.windColor);
+    for (const canvas of canvases.reverse()) {
+      if (canvas.nextElementSibling !== nextCanvas) nextCanvas.before(canvas);
+      nextCanvas = canvas;
     }
+    return centers;
+  }
+
+  clearStackCanvas(index) {
+    if (!this.stackCanvases[index]) {
+      const canvas = document.createElement('canvas');
+      canvas.className = 'weather-stack-canvas';
+      canvas.setAttribute('aria-hidden', 'true');
+      this.stackCanvases[index] = canvas.getContext('2d');
+    }
+    const context = this.stackCanvases[index];
+    if (context.canvas.width !== this.canvas.width) context.canvas.width = this.canvas.width;
+    if (context.canvas.height !== this.canvas.height) context.canvas.height = this.canvas.height;
+    context.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    context.clearRect(0, 0, this.width, this.height);
+    return context;
+  }
+
+  coldLabelPlacement(stack, tiles) {
+    const mapBox = this.canvas.getBoundingClientRect();
+    const blocked = [...this.canvas.parentElement.querySelectorAll('.map-caption, .map-buttons, .map-bottom, #map-message')]
+      .filter((control) => !control.hidden).map((control) => {
+        const box = control.getBoundingClientRect();
+        return [box.left - mapBox.left, box.top - mapBox.top, box.right - mapBox.left, box.bottom - mapBox.top];
+      });
+    const centers = [];
+    const reserved = [];
+    for (const item of stack) {
+      const layer = item.kind === 'primary' ? this : item;
+      if (layer.element === 'pressure' && layer.fields.pressure) {
+        const features = this.contourFeatures(layer);
+        centers.push(...features.centers.map(({ point }) => {
+          const [x, y] = this.pixel(point);
+          return { x, y };
+        }));
+        if (layer.kind !== 'pressure-stamps') reserved.push(...features.labels.map(({ point }) => this.pixel(point)));
+      }
+      if (layer.kind === 'jet-axis') {
+        for (const axis of this.jetFeatures(layer)) reserved.push(...axis.map((point) => this.pixel(point)));
+      }
+    }
+    return { mask: this.contourLandMask(tiles), blocked, centers, reserved };
+  }
+
+  jetFeatures(layer) {
+    if (!this.jetAxes.has(layer.frame)) {
+      if (this.jetAxes.size >= 12) this.jetAxes.delete(this.jetAxes.keys().next().value);
+      this.jetAxes.set(layer.frame, jetAxisFeatures(layer.grid, layer.fields.u, layer.fields.v));
+    }
+    return this.jetAxes.get(layer.frame);
+  }
+
+  paintWindOverlay(layer, placedLabels) {
+    const c = this.context;
+    const { grid, fields: { u, v } } = layer;
+    c.save();
+    c.globalAlpha = layer.opacity;
+    if (layer.kind === 'jet-axis') paintJetAxes(c, this.jetFeatures(layer), this, layer.level, placedLabels);
+    else if (layer.kind === 'barbs') paintWindBarbs(c, this, grid, u, v, layer.spacing);
+    else paintStreamlines(c, this, windSampler(grid, u, v));
+    c.restore();
   }
 
   tileRect(context, { west, north, east, south }) {
@@ -609,7 +673,7 @@ export class WeatherMap {
     return pixels;
   }
 
-  paintContours({ element: type, grid, fields, frame, level, kind }, tiles, placedLabels, opacity, thermal, coldLabels) {
+  contourFeatures({ element: type, grid, fields, frame, level, kind }, thermal) {
     const cold = kind === 'cold-isotherms';
     const fieldKey = type + '/' + frame;
     const key = cold ? kind + '/' + fieldKey : fieldKey;
@@ -624,15 +688,24 @@ export class WeatherMap {
         : heightFeatures(grid, fields.height, level);
       this.contours.set(key, features);
     }
+    return this.contours.get(key);
+  }
+
+  paintContours(layer, tiles, placed, opacity, thermal, coldPlacement) {
+    const features = this.contourFeatures(layer, thermal);
     const c = this.context;
     c.save();
     c.globalAlpha = opacity;
-    const features = this.contours.get(key);
-    const centers = isPressure
-      ? (kind === 'pressure-stamps' ? paintPressureStamps(c, features, this) : paintIsobars(c, features, this, placedLabels))
-      : [];
-    if (!isPressure) paintUpperContours(c, features, this, cold ? null : this.contourLandMask(tiles), placedLabels);
-    if (cold) coldLabels.push({ features, opacity });
+    let centers = [];
+    if (layer.element === 'pressure') {
+      centers = layer.kind === 'pressure-stamps' ? paintPressureStamps(c, features, this) : paintIsobars(c, features, this, placed);
+    } else if (layer.kind === 'cold-isotherms') {
+      const { mask, centers: pressureMarks, blocked, reserved } = coldPlacement;
+      paintUpperContours(c, features, this, null, placed);
+      paintColdIsothermLabels(c, features, this, mask, placed, pressureMarks, blocked, opacity, reserved);
+    } else {
+      paintUpperContours(c, features, this, this.contourLandMask(tiles), placed);
+    }
     c.restore();
     return centers;
   }

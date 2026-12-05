@@ -1,8 +1,8 @@
-import { ELEMENTS, elementFrame, elementScale, loadElement } from './layers.js?v=jet-wet';
+import { ELEMENTS, elementFrame, elementScale, loadElement } from './layers.js?v=layer-order-pwv';
 import {
   COLD_ISOTHERM_PRESSURE, COLD_ISOTHERMS, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
   JET_AXIS_LEVELS, JET_AXIS_MIN_SPEED, WIND_PARTICLE_COLOR,
-} from './overlays.js?v=jet-wet';
+} from './overlays.js?v=layer-order-pwv';
 
 const byId = (id) => document.getElementById(id);
 const surfacePrecipitationAndClouds = ['rain', 'cloud_total', 'cloud_high', 'cloud_mid', 'cloud_low'];
@@ -56,10 +56,6 @@ const quickSections = [
   ] },
 ];
 
-function groupFor({ kind }) {
-  return kind === 'raster' ? 'raster' : kind === 'animation' ? 'motion' : 'annotations';
-}
-
 function available({ field, kind }, level, modelKey, forecast) {
   if (kind === 'cold-isotherms') return level === COLD_ISOTHERM_PRESSURE;
   if (kind === 'jet-axis') return JET_AXIS_LEVELS.includes(level);
@@ -88,8 +84,12 @@ export function createLayerStack({ repaint, current, renderScale }) {
   const quick = byId('overlay-quick');
   const quickPanel = byId('overlay-quick-panel');
   const legend = byId('overlay-legends');
-  const lists = { raster: byId('overlay-colors'), annotations: byId('overlay-annotations'), motion: byId('overlay-motion') };
-  const groups = { raster: [], annotations: [], motion: [] };
+  const list = byId('weather-layers');
+  const primaryRow = byId('primary-weather-layer');
+  const primary = { row: primaryRow, kind: 'primary',
+    up: primaryRow.querySelector('.overlay-up'), down: primaryRow.querySelector('.overlay-down') };
+  const layers = [primary];
+  bindOrder(primary);
   let sequence = 0;
   let choices = [];
   let legendKey = '';
@@ -101,7 +101,7 @@ export function createLayerStack({ repaint, current, renderScale }) {
     button.textContent = label ?? choice.name;
     button.setAttribute('aria-label', layerName({ ...choice, domain: domainName }, shortcut.level));
     function existing() {
-      return groups[groupFor(choice)].find((entry) => equivalent(entry, domainName, choice, levelValue));
+      return layers.find((entry) => equivalent(entry, domainName, choice, levelValue));
     }
     button.addEventListener('click', () => {
       const entry = existing();
@@ -145,11 +145,10 @@ export function createLayerStack({ repaint, current, renderScale }) {
     const levelValue = domain.value === 'upper' ? levelSelect.value : undefined;
     byId('overlay-level-control').hidden = domain.value !== 'upper';
     const forecast = state?.surface;
-    const used = Object.values(groups).flat();
     choices = options[domain.value].filter((entry) => available(entry, level, state?.key, forecast));
     fieldSelect.replaceChildren(...choices.map((entry, index) => {
       const option = new Option(entry.name, String(index));
-      option.disabled = used.some((added) => equivalent(added, domain.value, entry, levelValue));
+      option.disabled = layers.some((added) => equivalent(added, domain.value, entry, levelValue));
       return option;
     }));
     const selected = Array.from(fieldSelect.options).find((option) => !option.disabled && option.text === previous)
@@ -172,23 +171,36 @@ export function createLayerStack({ repaint, current, renderScale }) {
     domain.focus();
   }
 
-  function updateGroup(kind) {
-    const group = groups[kind];
-    const list = lists[kind];
-    list.parentElement.hidden = !group.length;
-    for (const [index, entry] of group.entries()) {
+  function updateOrder() {
+    list.hidden = layers.length === 1;
+    for (const [index, entry] of layers.entries()) {
       if (list.children[index] !== entry.row) list.insertBefore(entry.row, list.children[index] ?? null);
       entry.up.disabled = index === 0;
-      entry.down.disabled = index === group.length - 1;
+      entry.down.disabled = index === layers.length - 1;
     }
-    byId('overlay-empty').hidden = Object.values(groups).some((entries) => entries.length);
+    byId('overlay-empty').hidden = layers.length > 1;
     setAvailable();
   }
 
+  function bindOrder(entry) {
+    function move(delta) {
+      const index = layers.indexOf(entry);
+      const next = index + delta;
+      if (next < 0 || next >= layers.length) return;
+      layers.splice(index, 1);
+      layers.splice(next, 0, entry);
+      updateOrder();
+      const button = delta < 0 ? entry.up : entry.down;
+      const other = delta < 0 ? entry.down : entry.up;
+      (button.disabled ? other : button).focus();
+      repaint();
+    }
+    entry.up.addEventListener('click', () => move(-1));
+    entry.down.addEventListener('click', () => move(1));
+  }
+
   function addLayer(domainName, choice, levelValue) {
-    const kind = groupFor(choice);
-    const group = groups[kind];
-    if (group.some((entry) => equivalent(entry, domainName, choice, levelValue))) return;
+    if (layers.some((entry) => equivalent(entry, domainName, choice, levelValue))) return;
     const id = 'weather-overlay-' + ++sequence;
     const row = byId('overlay-row-template').content.firstElementChild.cloneNode(true);
     const find = (selector) => row.querySelector(selector);
@@ -213,7 +225,7 @@ export function createLayerStack({ repaint, current, renderScale }) {
     opacityValue.value = opacity.value + '%';
     opacity.id = id + '-opacity';
     opacityValue.setAttribute('for', opacity.id);
-    details.open = choice.field === 'rain' || group.length === 0;
+    details.open = choice.field === 'rain' || !layers.some((entry) => entry.kind === choice.kind);
     spacing.parentElement.hidden = choice.kind !== 'barbs';
     if (choice.kind === 'animation') {
       entry.windColors = new Map();
@@ -233,27 +245,16 @@ export function createLayerStack({ repaint, current, renderScale }) {
       repaint();
     });
     spacing.addEventListener('change', repaint);
-    function move(delta) {
-      const index = group.indexOf(entry);
-      const next = index + delta;
-      if (next < 0 || next >= group.length) return;
-      group.splice(index, 1);
-      group.splice(next, 0, entry);
-      updateGroup(kind);
-      (delta < 0 ? (up.disabled ? down : up) : (down.disabled ? up : down)).focus();
-      repaint();
-    }
-    up.addEventListener('click', () => move(-1));
-    down.addEventListener('click', () => move(1));
+    bindOrder(entry);
     remove.addEventListener('click', () => {
-      group.splice(group.indexOf(entry), 1);
+      layers.splice(layers.indexOf(entry), 1);
       row.remove();
-      updateGroup(kind);
+      updateOrder();
       add.focus();
       repaint();
     });
-    group.unshift(entry);
-    updateGroup(kind);
+    layers.unshift(entry);
+    updateOrder();
     repaint();
     return entry;
   }
@@ -358,9 +359,12 @@ export function createLayerStack({ repaint, current, renderScale }) {
 
   function prepare(state, forecastFor) {
     setAvailable();
-    const ordered = [...groups.motion, ...groups.annotations, ...groups.raster];
-    const views = ordered.map((entry) => resolve(entry, state, forecastFor));
-    const visible = ordered.flatMap((entry, i) => {
+    const primaryName = state ? layerName({ domain: state.domain, name: ELEMENTS[state.element].name }, state.level) : '';
+    const label = primaryRow.querySelector('small');
+    if (label.textContent !== primaryName) label.textContent = primaryName;
+    const views = layers.map((entry) => entry === primary ? { kind: 'primary' } : resolve(entry, state, forecastFor));
+    const visible = layers.flatMap((entry, i) => {
+      if (entry === primary) return [];
       if (!entry.enabled.checked || entry.opacity.valueAsNumber === 0) return [];
       const view = views[i];
       const scale = view && entry.kind === 'raster' ? elementScale(entry.field, view.level) : null;
@@ -410,6 +414,6 @@ export function createLayerStack({ repaint, current, renderScale }) {
     dialog.close();
     entry?.enabled.focus();
   });
-  setAvailable();
+  updateOrder();
   return { prepare };
 }
