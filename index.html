@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css">
-  <script src="app.js" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=c90a9fa2">
+  <script src="app.js?v=c90a9fa2" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -117,6 +117,7 @@
       <section class="control-group">
         <h3 id="map-layers-label">地図レイヤー</h3>
         <div role="group" aria-labelledby="map-layers-label">
+          <label class="check"><input id="place-labels" type="checkbox"> 地名を表示</label>
           <label class="check"><input id="detail-visible" type="checkbox" aria-controls="detail-settings"> 詳細地図（市町村境・道路）</label>
           <div id="detail-settings" class="basemap-settings" hidden>
             <label class="field subfield" for="detail-opacity">詳細地図の濃さ <output id="detail-opacity-value" for="detail-opacity">70%</output></label>
@@ -142,6 +143,7 @@
       <div class="map-area" id="map-area">
         <canvas id="map" tabindex="0" aria-label="気象予報地図" aria-describedby="map-usage"></canvas>
         <canvas id="motion" aria-hidden="true" hidden></canvas>
+        <canvas id="map-annotations" aria-hidden="true"></canvas>
         <p id="map-usage" class="sr-only">ドラッグで移動し、ホイールまたはピンチで拡大縮小できます。左右キーで予報時刻を切り替え、プラスとマイナスで拡大縮小、ホームで全国表示、Enterで地図中央の地点を選択できます。</p>
         <div class="map-caption">
           <div id="caption-model">MSM</div>

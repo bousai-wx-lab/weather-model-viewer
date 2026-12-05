@@ -1,5 +1,5 @@
-import { WeatherMap } from './map.js';
-import { HEIGHT_CONTOUR_INTERVAL, ISOBAR_INTERVAL } from './overlays.js';
+import { WeatherMap } from './map.js?v=c90a9fa2';
+import { HEIGHT_CONTOUR_INTERVAL, ISOBAR_INTERVAL } from './overlays.js?v=c90a9fa2';
 import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading, relativeVorticity } from './layers.js';
 
 const byId = (id) => document.getElementById(id);
@@ -47,7 +47,7 @@ let activeDraw = 0;
 const fieldLoads = new Map();
 const layerStatus = byId('layer-status');
 
-const map = new WeatherMap(canvas, byId('motion'), byId('scale'), {
+const map = new WeatherMap(canvas, byId('motion'), byId('map-annotations'), byId('scale'), {
   hover: showHover,
   select: selectPoint,
   reset: resetMap,
@@ -563,6 +563,10 @@ for (const id of ['detail', 'terrain', 'aerial']) {
 }
 byId('terrain-style').addEventListener('change', updateBasemapLayers);
 updateBasemapLayers();
+const placeLabels = byId('place-labels');
+const updatePlaceLabels = () => map.setPlaceLabels(placeLabels.checked);
+placeLabels.addEventListener('change', updatePlaceLabels);
+updatePlaceLabels();
 byId('opacity').addEventListener('input', applyAppearance);
 byId('inspect').addEventListener('change', () => {
   if (!byId('inspect').checked) {

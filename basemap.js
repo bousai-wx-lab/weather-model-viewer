@@ -195,46 +195,29 @@ function featureCode(tags, keys, values) {
   return undefined;
 }
 
-function lineInsideTile(a, b, extent) {
-  return !((a[0] <= 0 && b[0] <= 0) || (a[0] >= extent && b[0] >= extent) ||
-    (a[1] <= 0 && b[1] <= 0) || (a[1] >= extent && b[1] >= extent));
-}
-
-function decodeGeometry(bytes, path, edges, extent, project) {
+function decodeGeometry(bytes, path, extent, project) {
   const stream = new Protobuf(bytes);
   let x = 0;
   let y = 0;
-  let start;
-  let previous;
-  const closeEdge = (a, b) => {
-    if (!edges || !a || !b || !lineInsideTile(a.raw, b.raw, extent)) return;
-    edges.moveTo(...a.projected);
-    edges.lineTo(...b.projected);
-  };
   while (stream.position < bytes.length) {
     const command = stream.varint();
     const op = command & 7;
     const count = Math.floor(command / 8);
     if (!count || count > bytes.length || ![1, 2, 7].includes(op)) throw new Error('Invalid map tile geometry');
     if (op === 7) {
-      closeEdge(previous, start);
       path.closePath();
-      previous = start;
       continue;
     }
     for (let i = 0; i < count; i += 1) {
       x += signed(stream.varint());
       y += signed(stream.varint());
       if (Math.abs(x) > extent * 3 || Math.abs(y) > extent * 3) throw new Error('Invalid map tile coordinate');
-      const point = { raw: [x, y], projected: project(x, y) };
+      const point = project(x, y);
       if (op === 1) {
-        path.moveTo(...point.projected);
-        start = point;
+        path.moveTo(...point);
       } else {
-        path.lineTo(...point.projected);
-        closeEdge(previous, point);
+        path.lineTo(...point);
       }
-      previous = point;
     }
   }
 }
@@ -264,27 +247,25 @@ function readLayer(bytes, tile, paths) {
     const geometry = feature.get(4);
     if (!(geometry instanceof Uint8Array)) continue;
     if (name === 'WA' && feature.get(3) === 3) {
-      const code = featureCode(feature.get(2), keys, values);
-      const sea = code >= 5100 && code < 5200;
-      decodeGeometry(geometry, paths.water, sea ? paths.waterEdges : null, extent, project);
+      decodeGeometry(geometry, paths.water, extent, project);
       hasGeometry = true;
     }
     if (name === 'Cstline' && feature.get(3) === 2) {
       const code = featureCode(feature.get(2), keys, values);
       if (code !== 5101 && code !== 5103) continue;
-      decodeGeometry(geometry, paths.coast, null, extent, project);
+      decodeGeometry(geometry, paths.coast, extent, project);
       paths.hasCoast = true;
       hasGeometry = true;
     }
     if (name === 'AdmBdry' && feature.get(3) === 2 && featureCode(feature.get(2), keys, values) === 1211) {
-      decodeGeometry(geometry, paths.boundaries, null, extent, project);
+      decodeGeometry(geometry, paths.boundaries, extent, project);
     }
   }
   return hasGeometry || name === 'AdmBdry';
 }
 
 export function decodeBasemap(buffer, tile) {
-  const paths = { water: new Path2D(), waterEdges: new Path2D(), coast: new Path2D(), boundaries: new Path2D(), hasCoast: false };
+  const paths = { water: new Path2D(), coast: new Path2D(), boundaries: new Path2D(), hasCoast: false };
   let coverage = false;
   for (const [key, layer] of new Protobuf(new Uint8Array(buffer)).fields()) {
     if (key === 3) coverage = readLayer(layer, tile, paths) || coverage;

@@ -1,6 +1,6 @@
-import { BasemapTiles, RasterBasemap } from './basemap.js';
+import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
 import { elementScale, fieldAt, paletteColor } from './layers.js';
-import { heightFeatures, nearPressureCenter, paintHeightContours, paintIsobars, paintStreamlines, pressureFeatures, WindAnimation, windSampler } from './overlays.js';
+import { heightFeatures, nearPressureCenter, paintHeightContours, paintIsobars, paintStreamlines, pressureFeatures, WindAnimation, windSampler } from './overlays.js?v=c90a9fa2';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -28,6 +28,17 @@ function makePath(lines, closed) {
     if (closed) path.closePath();
   }
   return path;
+}
+
+function strokeCoastline(context, path, scale) {
+  context.lineJoin = 'round';
+  context.lineCap = 'round';
+  context.lineWidth = 3.9 / scale;
+  context.strokeStyle = '#e4edf5';
+  context.stroke(path);
+  context.lineWidth = 2.3 / scale;
+  context.strokeStyle = '#000000';
+  context.stroke(path);
 }
 
 function rasterize(grid, element, fields, level) {
@@ -63,9 +74,11 @@ function rasterize(grid, element, fields, level) {
 }
 
 export class WeatherMap {
-  constructor(canvas, motionCanvas, scaleLabel, callbacks) {
+  constructor(canvas, motionCanvas, annotationCanvas, scaleLabel, callbacks) {
     this.canvas = canvas;
     this.context = canvas.getContext('2d');
+    this.annotationCanvas = annotationCanvas;
+    this.annotationContext = annotationCanvas.getContext('2d');
     this.scaleLabel = scaleLabel;
     this.callbacks = callbacks;
     this.view = { lon: 136, lat: 35.5, scale: 1 };
@@ -123,6 +136,11 @@ export class WeatherMap {
     this.draw();
   }
 
+  setPlaceLabels(visible) {
+    this.showPlaceLabels = visible;
+    this.draw();
+  }
+
   setAppearance(visible, opacity) {
     this.layerVisible = visible;
     this.opacity = opacity;
@@ -161,8 +179,10 @@ export class WeatherMap {
     this.width = width;
     this.height = height;
     this.ratio = ratio;
-    this.canvas.width = Math.round(width * ratio);
-    this.canvas.height = Math.round(height * ratio);
+    for (const canvas of [this.canvas, this.annotationCanvas]) {
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+    }
     if (this.fit) this.fitJapan();
     this.callbacks.hover(null);
     this.draw();
@@ -303,7 +323,12 @@ export class WeatherMap {
     const animate = visible && this.element === 'wind' && this.windMode === 'animate' && this.sampleWind;
     if (animate || this.windAnimation.sample) this.windAnimation.setView(animate || null, this.opacity, this.frame);
     const centers = visible && contour && this.fields[contour] ? this.paintContours(contour) : [];
-    if (this.land) this.paintPlaces(centers, detailTiles);
+    this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+    this.annotationContext.clearRect(0, 0, width, height);
+    if (this.land) {
+      this.paintCoastlines(tiles);
+      if (this.showPlaceLabels) this.paintPlaces(centers, detailTiles);
+    }
     if (this.pin) this.paintPin();
     this.paintScale();
   }
@@ -333,13 +358,6 @@ export class WeatherMap {
         c.fillStyle = '#131b25';
         c.fill(tile.water);
       } else {
-        const coast = tile.hasCoast ? tile.coast : tile.waterEdges;
-        c.lineWidth = 2 / scale;
-        c.strokeStyle = '#182530da';
-        c.stroke(coast);
-        c.lineWidth = 1.05 / scale;
-        c.strokeStyle = '#c4d3df';
-        c.stroke(coast);
         c.lineWidth = .77 / scale;
         c.strokeStyle = '#677e90';
         c.stroke(tile.boundaries);
@@ -348,31 +366,54 @@ export class WeatherMap {
     }
   }
 
+  clipOutsideTiles(context, tiles) {
+    if (!tiles.length) return;
+    context.beginPath();
+    context.rect(0, 0, this.width, this.height);
+    for (const tile of tiles) this.tileRect(context, tile);
+    context.clip('evenodd');
+  }
+
   paintBorders(land, tiles) {
     const c = this.context;
     const [originX, originY] = this.pixel([0, 0]);
     const { scale } = this.view;
     c.save();
-    if (tiles.length) {
-      c.beginPath();
-      c.rect(0, 0, this.width, this.height);
-      for (const tile of tiles) this.tileRect(c, tile);
-      c.clip('evenodd');
-    }
+    this.clipOutsideTiles(c, tiles);
     c.translate(originX, originY);
     c.scale(scale * LON_SCALE, -scale);
     if (land) {
       c.fillStyle = '#262f38';
       c.fill(this.land, 'evenodd');
     } else {
-      c.lineWidth = .62 / scale;
-      c.strokeStyle = '#7a8b9b';
-      c.stroke(this.land);
       c.lineWidth = .55 / scale;
       c.strokeStyle = '#6a7b8a';
       c.stroke(this.borders);
     }
     c.restore();
+  }
+
+  paintCoastlines(tiles) {
+    const c = this.annotationContext;
+    const [originX, originY] = this.pixel([0, 0]);
+    const { scale } = this.view;
+    const detailedCoasts = tiles.filter((tile) => tile.hasCoast);
+    c.save();
+    this.clipOutsideTiles(c, detailedCoasts);
+    c.translate(originX, originY);
+    c.scale(scale * LON_SCALE, -scale);
+    strokeCoastline(c, this.land, scale);
+    c.restore();
+    for (const tile of detailedCoasts) {
+      c.save();
+      c.beginPath();
+      this.tileRect(c, tile);
+      c.clip();
+      c.translate(originX, originY);
+      c.scale(scale * LON_SCALE, -scale);
+      strokeCoastline(c, tile.coast, scale);
+      c.restore();
+    }
   }
 
   paintGraticule() {
@@ -434,7 +475,7 @@ export class WeatherMap {
   }
 
   paintPlaces(centers, detailTiles) {
-    const c = this.context;
+    const c = this.annotationContext;
     const occupied = [];
     c.font = (this.width < 600 ? '10' : '11') + 'px system-ui';
     c.lineJoin = 'round';
@@ -463,7 +504,7 @@ export class WeatherMap {
 
   paintPin() {
     const [x, y] = this.pixel(this.pin);
-    const c = this.context;
+    const c = this.annotationContext;
     c.beginPath();
     c.arc(x, y, 7, 0, 2 * Math.PI);
     c.strokeStyle = '#0b1318';
