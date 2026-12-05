@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=overlay-actions">
-  <script src="app.js?v=overlay-actions" type="module"></script>
+  <script src="app.js?v=500hpa-overlays" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -133,8 +133,8 @@
           <div class="quick-grid" id="quick-surface" role="group" aria-labelledby="quick-surface-label"></div>
           <h4 id="quick-theta-label">Upper · 相当温位</h4>
           <div class="quick-grid quick-grid-levels" id="quick-theta" role="group" aria-labelledby="quick-theta-label"></div>
-          <h4 id="quick-vorticity-label">Upper · 500 hPa 渦度</h4>
-          <div class="quick-grid quick-grid-levels" id="quick-vorticity" role="group" aria-labelledby="quick-vorticity-label"></div>
+          <h4 id="quick-500-label">Upper · 500 hPa</h4>
+          <div class="quick-grid quick-grid-levels" id="quick-500" role="group" aria-labelledby="quick-500-label"></div>
           <h4 id="quick-jet-label">Upper · 強風軸</h4>
           <div class="quick-grid" id="quick-jet" role="group" aria-labelledby="quick-jet-label"></div>
           <h4 id="quick-upper-label">Upper · 鉛直流・等温線</h4>
@@ -284,7 +284,7 @@
     <p>風のアニメーションは、主表示と重ね合わせの各レイヤーで色を選べます。重ね合わせの色は各レイヤーの「濃さ・色」から設定します。</p>
     <p>重ね合わせでは、Surface・Upperからレイヤーを選び、表示のオン・オフと濃さを個別に設定できます。主表示と各レイヤーの濃さは0〜100%で調整でき、0%で透明になります。一覧で上にある気象レイヤーほど手前に描きます。↑・↓で主表示を含めて順番を変えられます。同じモデル・初期値・対象時刻の予報を使います。</p>
     <p>地上の降水量、L・Hスタンプだけ、等圧線とL・Hスタンプ、全・上層・中層・下層の雲量は、Surface・Upperのどの主表示にも重ねられます。「L・Hスタンプのみ」は中心の文字だけを表示します。降水量はMSMが直前1時間、GSMが直前6時間です。</p>
-    <p>「クイック」では、地上の降水量・全雲量・等圧線・L/Hスタンプ、850・925・950 hPaの相当温位、500 hPaの渦度、700 hPaの鉛直流、850 hPaの寒気の等温線を各ボタンでオン・オフできます。寒気の等温線は0・−3・−6・−9 ℃を太点線で重ねます。GSMの相当温位は配信のある850・925 hPaをクイックで選べます。</p>
+    <p>「クイック」では、地上の降水量・全雲量・等圧線・L/Hスタンプ、850・925・950 hPaの相当温位、500 hPaの相対渦度・等高度線・寒気の等温線、700 hPaの鉛直流、850 hPaの寒気の等温線を各ボタンでオン・オフできます。寒気の等温線は、500 hPaでは−27〜−45 ℃、850 hPaでは0〜−9 ℃を3 ℃刻みの太点線で重ねます。GSMの相当温位は配信のある850・925 hPaをクイックで選べます。</p>
     <p>300・250 hPaの強風軸は、モデル風の35 m/s以上の帯で、流れを横切る向きの風速ピークを追った推定です。300 hPaを黄緑、250 hPaを青緑で描き、矢印は下流を向きます。</p>
     <p>降雪量（推定）は、対象時刻の地上2 m気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算した値です。MSMは前1時間、GSMは前6時間の降水量を使います。雨と雪が混じる場合や積雪の変化は表せません。</p>
     <p>数値予報モデルの計算結果です。警報や防災情報は <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a> を確認してください。</p>

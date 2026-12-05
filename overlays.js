@@ -6,9 +6,19 @@ export const TEMPERATURE_INTERVAL = 3;
 export const WIND_PARTICLE_COLOR = '#e2fff2';
 export const JET_AXIS_LEVELS = [300, 250];
 export const JET_AXIS_MIN_SPEED = 35;
-export const COLD_ISOTHERM_PRESSURE = 850;
-export const COLD_ISOTHERMS = '0・−3・−6・−9 ℃';
-const COLD_ISOTHERM_COLORS = { 0: '#ffbbcf', '-3': '#fb94b1', '-6': '#fa6180', '-9': '#f13a4f' };
+const COLD_ISOTHERM_COLORS = {
+  500: {
+    '-27': '#c3e5ff', '-30': '#a9d3ff', '-33': '#8cbaff', '-36': '#729fff',
+    '-39': '#5983ef', '-42': '#4b63df', '-45': '#3947c4',
+  },
+  850: { 0: '#ffbbcf', '-3': '#fb94b1', '-6': '#fa6180', '-9': '#f13a4f' },
+};
+export const COLD_ISOTHERM_LEVELS = Object.keys(COLD_ISOTHERM_COLORS).map(Number);
+
+export function coldIsothermLegend(pressure) {
+  return Object.keys(COLD_ISOTHERM_COLORS[pressure]).map((value) => value.replace('-', '−')).join('・') + ' ℃';
+}
+
 export const heightContourInterval = (level) => level <= 500 ? 30 : 10;
 const PRESSURE_STEP = ISOBAR_INTERVAL * 10;
 const CENTER_CONTRAST = 8; // 0.8 hPa above a saddle or below a ridge
@@ -135,10 +145,12 @@ export function thermalContourFeatures(grid, values, element) {
   return upperContourFeatures(bands, isMajor, 2 * interval, style);
 }
 
-export function coldIsothermFeatures(grid, values) {
-  const bands = gridContours(grid, values, TEMPERATURE_INTERVAL, -9, 0);
+export function coldIsothermFeatures(grid, values, pressure) {
+  const colors = COLD_ISOTHERM_COLORS[pressure];
+  const temperatures = Object.keys(colors).map(Number);
+  const bands = gridContours(grid, values, TEMPERATURE_INTERVAL, Math.min(...temperatures), Math.max(...temperatures));
   const style = {
-    levelColor: (value) => COLD_ISOTHERM_COLORS[value],
+    levelColor: (value) => colors[value],
     outline: 4.5, width: 2.5, dash: [5, 5],
   };
   return upperContourFeatures(bands, () => false, TEMPERATURE_INTERVAL, style);

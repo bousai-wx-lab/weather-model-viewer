@@ -5,7 +5,7 @@ import {
   paintStreamlines,
   paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, thermalContourFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=complete-overlays';
+} from './overlays.js?v=500hpa-overlays';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -684,7 +684,7 @@ export class WeatherMap {
         ? this.images.get(fieldKey)?.thermal ?? smoothThermalGrid(grid, fields[type], elementScale(type, level).scale)
         : null);
       const features = isPressure ? pressureFeatures(grid, fields.pressure)
-        : display ? (cold ? coldIsothermFeatures(grid, display) : thermalContourFeatures(grid, display, type))
+        : display ? (cold ? coldIsothermFeatures(grid, display, level) : thermalContourFeatures(grid, display, type))
         : heightFeatures(grid, fields.height, level);
       this.contours.set(key, features);
     }

@@ -1,6 +1,6 @@
-import { WeatherMap } from './map.js?v=complete-overlays';
-import { createLayerStack } from './layer-stack.js?v=overlay-actions';
-import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=complete-overlays';
+import { WeatherMap } from './map.js?v=500hpa-overlays';
+import { createLayerStack } from './layer-stack.js?v=500hpa-overlays';
+import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=500hpa-overlays';
 import {
   ELEMENTS, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
 } from './layers.js?v=complete-overlays';
