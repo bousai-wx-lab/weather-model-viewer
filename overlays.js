@@ -7,6 +7,7 @@ const CENTER_CONTRAST = 8; // 0.8 hPa above a saddle or below a ridge
 const CENTER_COLORS = { H: '#83cfff', L: '#ff9b79' };
 const WIND_TIME_SCALE = 1 / 3;
 const PRESSURE_SMOOTHING_KM = 55;
+const HEIGHT_SMOOTHING_KM = 20;
 const KM_PER_DEGREE = 111.32;
 const pairsByCase = [
   [], [[3, 0]], [[0, 1]], [[3, 1]], [[1, 2]], null, [[0, 2]], [[3, 2]],
@@ -51,15 +52,19 @@ function smoothAxis(source, width, height, horizontal, rowWeights) {
   return output;
 }
 
-function smoothPressure(grid, values) {
+function smoothGrid(grid, values, smoothingKm) {
   const [, south, dx, dy, width, height] = grid;
   const native = Float64Array.from(values, (value) => value === MISSING ? NaN : value);
   const zonal = smoothAxis(native, width, height, true, (row) => {
     const latitude = (south + row * dy) * Math.PI / 180;
-    return gaussianWeights(PRESSURE_SMOOTHING_KM / (dx * KM_PER_DEGREE * Math.cos(latitude)));
+    return gaussianWeights(smoothingKm / (dx * KM_PER_DEGREE * Math.cos(latitude)));
   });
-  const meridionalWeights = gaussianWeights(PRESSURE_SMOOTHING_KM / (dy * KM_PER_DEGREE));
-  const smoothed = smoothAxis(zonal, width, height, false, () => meridionalWeights);
+  const meridionalWeights = gaussianWeights(smoothingKm / (dy * KM_PER_DEGREE));
+  return smoothAxis(zonal, width, height, false, () => meridionalWeights);
+}
+
+function smoothPressure(grid, values) {
+  const smoothed = smoothGrid(grid, values, PRESSURE_SMOOTHING_KM);
   for (let i = 0; i < smoothed.length; i += 1) {
     const level = Math.round(smoothed[i] / PRESSURE_STEP) * PRESSURE_STEP;
     // Treat machine rounding at a contour level the same on both sides of an edge.
@@ -100,7 +105,8 @@ export function pressureFeatures(grid, values) {
 }
 
 export function heightFeatures(grid, values, level) {
-  const heights = Float64Array.from(values, (value) => value === MISSING ? NaN : value);
+  // Filter height quantization steps in the contour overlay at the model grid scale.
+  const heights = smoothGrid(grid, values, HEIGHT_SMOOTHING_KM);
   const bands = gridContours(grid, heights, HEIGHT_CONTOUR_INTERVAL);
   const isMajor = (value) => level === 500 && (value === 5400 || value === 5700);
   // Label a subset so the closely spaced contours stay readable.
@@ -254,14 +260,8 @@ function midpoint(a, b) {
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 }
 
-function drawContour(context, pixels, closed, smooth) {
+function drawContour(context, pixels, closed) {
   const last = pixels.length - 1;
-  if (!smooth) {
-    context.moveTo(...pixels[0]);
-    for (let i = 1; i <= last; i += 1) context.lineTo(...pixels[i]);
-    if (closed) context.closePath();
-    return;
-  }
   if (closed && last > 1) {
     context.moveTo(...midpoint(pixels[last], pixels[0]));
     for (let i = 0; i <= last; i += 1) {
@@ -350,7 +350,7 @@ function paintPressureCenters(context, markers) {
   }
 }
 
-function paintContourLines(context, bands, map, isMajor, { smooth, outline, width }) {
+function paintContourLines(context, bands, map, isMajor, { outline, width }) {
   context.lineJoin = 'round';
   context.lineCap = 'round';
   const ordered = [...bands].sort((a, b) => Number(isMajor(a[0])) - Number(isMajor(b[0])));
@@ -359,7 +359,7 @@ function paintContourLines(context, bands, map, isMajor, { smooth, outline, widt
     context.beginPath();
     for (const { points, closed } of contours) {
       const pixels = points.map((point) => map.pixel(point));
-      drawContour(context, pixels, closed, smooth);
+      drawContour(context, pixels, closed);
     }
     context.lineWidth = major ? 2.5 : outline;
     context.strokeStyle = '#111922ce';
@@ -382,7 +382,7 @@ function prepareContourLabels(context) {
 export function paintIsobars(context, { bands, centers, labels }, map) {
   const markers = visibleCenters(centers, map);
   context.save();
-  paintContourLines(context, bands, map, majorIsobar, { smooth: true, outline: 2, width: .85 });
+  paintContourLines(context, bands, map, majorIsobar, { outline: 2, width: .85 });
   prepareContourLabels(context);
   for (const { point, level } of labels) {
     const [x, y] = map.pixel(point);
@@ -398,7 +398,7 @@ export function paintIsobars(context, { bands, centers, labels }, map) {
 
 export function paintHeightContours(context, { bands, isMajor, labels }, map) {
   context.save();
-  paintContourLines(context, bands, map, isMajor, { smooth: false, outline: 1.35, width: .65 });
+  paintContourLines(context, bands, map, isMajor, { outline: 1.35, width: .65 });
   prepareContourLabels(context);
   const placed = [];
   for (const { point, level } of labels) {
