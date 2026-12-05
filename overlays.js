@@ -8,6 +8,7 @@ export const JET_AXIS_LEVELS = [300, 250];
 export const JET_AXIS_MIN_SPEED = 35;
 export const COLD_ISOTHERM_PRESSURE = 850;
 export const COLD_ISOTHERMS = '0・−3・−6・−9 ℃';
+const COLD_ISOTHERM_COLORS = { 0: '#ffbbcf', '-3': '#fb94b1', '-6': '#fa6180', '-9': '#f13a4f' };
 export const heightContourInterval = (level) => level <= 500 ? 30 : 10;
 const PRESSURE_STEP = ISOBAR_INTERVAL * 10;
 const CENTER_CONTRAST = 8; // 0.8 hPa above a saddle or below a ridge
@@ -137,7 +138,7 @@ export function thermalContourFeatures(grid, values, element) {
 export function coldIsothermFeatures(grid, values) {
   const bands = gridContours(grid, values, TEMPERATURE_INTERVAL, -9, 0);
   const style = {
-    lineColor: '#def4ff', labelColor: '#def4ff',
+    levelColor: (value) => COLD_ISOTHERM_COLORS[value],
     outline: 4.5, width: 2.5, dash: [5, 5],
   };
   return upperContourFeatures(bands, () => false, TEMPERATURE_INTERVAL, style);
@@ -393,7 +394,7 @@ export function paintPressureStamps(context, { centers }, map) {
 }
 
 function paintContourLines(context, bands, map, isMajor, {
-  outline, width, majorColor = '#fff2c7', lineColor = '#e1e6ec', dash = [],
+  outline, width, majorColor = '#fff2c7', lineColor = '#e1e6ec', levelColor, dash = [],
 }) {
   context.lineJoin = 'round';
   context.lineCap = 'round';
@@ -410,7 +411,7 @@ function paintContourLines(context, bands, map, isMajor, {
     context.strokeStyle = '#111922ce';
     context.stroke();
     context.lineWidth = major ? 1.25 : width;
-    context.strokeStyle = major ? majorColor : lineColor;
+    context.strokeStyle = levelColor?.(level) ?? (major ? majorColor : lineColor);
     context.stroke();
   }
 }
@@ -424,7 +425,7 @@ function prepareContourLabels(context) {
   context.fillStyle = '#fff1d1';
 }
 
-export function paintIsobars(context, { bands, centers, labels }, map) {
+export function paintIsobars(context, { bands, centers, labels }, map, placed) {
   const markers = visibleCenters(centers, map);
   context.save();
   paintContourLines(context, bands, map, majorIsobar, { outline: 2, width: .85 });
@@ -435,6 +436,7 @@ export function paintIsobars(context, { bands, centers, labels }, map) {
     if (markers.some((marker) => nearPressureCenter(marker, x, y))) continue;
     context.strokeText(level, x, y);
     context.fillText(level, x, y);
+    placed.push([x, y]);
   }
   paintPressureCenters(context, markers, true);
   context.restore();
@@ -511,6 +513,46 @@ export function paintUpperContours(context, { bands, isMajor, labelledBands, sty
         placed.push([x, y]);
       }
     }
+  }
+  context.restore();
+}
+
+export function paintColdIsothermLabels(context, features, map, landMask, placed, centers, blocked, opacity) {
+  if (!landMask) return;
+  context.save();
+  context.globalAlpha = opacity;
+  prepareContourLabels(context);
+  context.setLineDash([]);
+  context.lineWidth = 1.25;
+  context.font = '700 12px system-ui';
+  for (const [level, contours] of features.labelledBands) {
+    const label = String(level).replace('-', '−');
+    const radiusX = Math.max(12, Math.ceil(context.measureText(label).width / 2) + 6);
+    const candidates = contours.flatMap((contour) => visibleContourAnchors(contour, map, radiusX + 15, 19))
+      .sort((a, b) => a.distance - b.distance);
+    const allows = ({ x, y }) => !placed.some(([px, py]) => Math.abs(px - x) < radiusX + 27 && Math.abs(py - y) < 20) &&
+      !centers.some((marker) => nearPressureCenter(marker, x, y)) &&
+      !blocked.some(([left, top, right, bottom]) => x + radiusX > left && x - radiusX < right && y + 10 > top && y - 10 < bottom);
+    const offshore = (gap) => candidates.find((point) => {
+      const { x, y } = point;
+      const marginX = radiusX + gap;
+      const marginY = 10 + gap;
+      return x >= marginX && x < map.width - marginX && y >= marginY && y < map.height - marginY &&
+        allows(point) && clearOfLand(landMask, map.width, x, y, marginX, marginY);
+    });
+    const anchor = offshore(24) ?? offshore(10);
+    if (!anchor) continue;
+    const { x, y } = anchor;
+    const color = features.style.levelColor(level);
+    context.beginPath();
+    context.ellipse(x, y, radiusX, 9, 0, 0, 2 * Math.PI);
+    context.fillStyle = '#17202b';
+    context.fill();
+    context.strokeStyle = color;
+    context.stroke();
+    context.fillStyle = '#fff0f3';
+    context.fillText(label, x, y);
+    placed.push([x, y]);
   }
   context.restore();
 }
@@ -707,7 +749,7 @@ export function jetAxisFeatures(grid, u, v) {
   return axes;
 }
 
-export function paintJetAxes(context, axes, map, level) {
+export function paintJetAxes(context, axes, map, level, placed) {
   const line = new Path2D();
   const heads = new Path2D();
   for (const axis of axes) {
@@ -728,6 +770,7 @@ export function paintJetAxes(context, axes, map, level) {
       heads.lineTo(x - 13 * ux - 6 * uy, y - 13 * uy + 6 * ux);
       heads.lineTo(x - 13 * ux + 6 * uy, y - 13 * uy - 6 * ux);
       heads.closePath();
+      placed.push([x, y]);
       spacing = 0;
     }
   }

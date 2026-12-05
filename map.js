@@ -1,7 +1,8 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
 import { elementScale, fieldAt, paletteColor, WET_AREA_LIMIT } from './layers.js?v=jet-wet';
 import {
-  coldIsothermFeatures, heightFeatures, jetAxisFeatures, nearPressureCenter, paintIsobars, paintJetAxes, paintPressureStamps, paintStreamlines,
+  coldIsothermFeatures, heightFeatures, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
+  paintStreamlines,
   paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, thermalContourFeatures, WindAnimation, windSampler,
 } from './overlays.js?v=jet-wet';
@@ -345,15 +346,28 @@ export class WeatherMap {
     }
     this.paintMotion(baseVisible, overlays.filter((layer) => layer.kind === 'animation'));
     const placedLabels = [];
+    const coldLabels = [];
     if (thermal) this.paintContours(this, tiles, placedLabels, this.opacity, thermal);
     const centers = baseVisible && this.element === 'pressure' && this.fields.pressure
       ? this.paintContours(this, tiles, placedLabels, this.opacity) : [];
     for (const layer of overlays) {
       if (['pressure', 'pressure-stamps', 'height', 'thermal', 'cold-isotherms'].includes(layer.kind)) {
-        centers.push(...this.paintContours(layer, tiles, placedLabels, layer.opacity));
+        centers.push(...this.paintContours(layer, tiles, placedLabels, layer.opacity, undefined, coldLabels));
       }
       if (['streamlines', 'barbs', 'jet-axis'].includes(layer.kind)) {
-        this.paintWindOverlay(layer);
+        this.paintWindOverlay(layer, placedLabels);
+      }
+    }
+    if (coldLabels.length) {
+      const mask = this.contourLandMask(tiles);
+      const view = this.canvas.getBoundingClientRect();
+      const blocked = [...this.canvas.parentElement.querySelectorAll('.map-caption, .map-buttons, .map-bottom, #map-message')]
+        .filter((control) => !control.hidden).map((control) => {
+          const box = control.getBoundingClientRect();
+          return [box.left - view.left, box.top - view.top, box.right - view.left, box.bottom - view.top];
+        });
+      for (const { features, opacity } of coldLabels) {
+        paintColdIsothermLabels(context, features, this, mask, placedLabels, centers, blocked, opacity);
       }
     }
     this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -366,7 +380,7 @@ export class WeatherMap {
     this.paintScale();
   }
 
-  paintWindOverlay(layer) {
+  paintWindOverlay(layer, placedLabels) {
     const c = this.context;
     const { grid, fields: { u, v } } = layer;
     if (layer.kind === 'jet-axis') {
@@ -376,7 +390,7 @@ export class WeatherMap {
       }
       c.save();
       c.globalAlpha = layer.opacity;
-      paintJetAxes(c, this.jetAxes.get(layer.frame), this, layer.level);
+      paintJetAxes(c, this.jetAxes.get(layer.frame), this, layer.level, placedLabels);
       c.restore();
       return;
     }
@@ -595,7 +609,7 @@ export class WeatherMap {
     return pixels;
   }
 
-  paintContours({ element: type, grid, fields, frame, level, kind }, tiles, placedLabels, opacity, thermal) {
+  paintContours({ element: type, grid, fields, frame, level, kind }, tiles, placedLabels, opacity, thermal, coldLabels) {
     const cold = kind === 'cold-isotherms';
     const fieldKey = type + '/' + frame;
     const key = cold ? kind + '/' + fieldKey : fieldKey;
@@ -615,9 +629,10 @@ export class WeatherMap {
     c.globalAlpha = opacity;
     const features = this.contours.get(key);
     const centers = isPressure
-      ? (kind === 'pressure-stamps' ? paintPressureStamps(c, features, this) : paintIsobars(c, features, this))
+      ? (kind === 'pressure-stamps' ? paintPressureStamps(c, features, this) : paintIsobars(c, features, this, placedLabels))
       : [];
-    if (!isPressure) paintUpperContours(c, features, this, this.contourLandMask(tiles), placedLabels);
+    if (!isPressure) paintUpperContours(c, features, this, cold ? null : this.contourLandMask(tiles), placedLabels);
+    if (cold) coldLabels.push({ features, opacity });
     c.restore();
     return centers;
   }

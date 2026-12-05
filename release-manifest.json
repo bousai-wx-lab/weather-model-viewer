@@ -69,14 +69,14 @@
     },
     {
       "path": "map.js",
-      "bytes": 26070,
-      "sha256": "82e1ec62713c99ca35629278e1a16f4867ce7b78b0521e56bcc487d2bb7203c1",
+      "bytes": 26957,
+      "sha256": "c543b0124ed535bc3f9f0634b603751c0b4edadbf6543c56692c3b8c27b05fa8",
       "mime_type": "text/javascript"
     },
     {
       "path": "overlays.js",
-      "bytes": 34326,
-      "sha256": "bd39b77663afe5d932a3731051ce3f7e9b664ff9177f915f2cd50e34c78aee3c",
+      "bytes": 36349,
+      "sha256": "3cc4afe16ca1754b8002493ad2a148dc3d4691db5503962a00a409a525cc2929",
       "mime_type": "text/javascript"
     },
     {
