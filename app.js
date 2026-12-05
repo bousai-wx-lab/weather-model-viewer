@@ -1,5 +1,5 @@
-import { WeatherMap } from './map.js?v=vorticity-components';
-import { heightContourInterval, ISOBAR_INTERVAL } from './overlays.js?v=vorticity-components';
+import { WeatherMap } from './map.js?v=height-500';
+import { heightContourInterval, ISOBAR_INTERVAL } from './overlays.js?v=height-500';
 import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading, relativeVorticity } from './layers.js?v=vorticity-components';
 
 const byId = (id) => document.getElementById(id);

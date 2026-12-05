@@ -1,7 +1,7 @@
 import { fieldAt, MISSING } from './layers.js?v=vorticity-components';
 
 export const ISOBAR_INTERVAL = 2;
-export const heightContourInterval = (level) => level < 500 ? 30 : 10;
+export const heightContourInterval = (level) => level <= 500 ? 30 : 10;
 const PRESSURE_STEP = ISOBAR_INTERVAL * 10;
 const CENTER_CONTRAST = 8; // 0.8 hPa above a saddle or below a ridge
 const CENTER_COLORS = { H: '#83cfff', L: '#ff9b79' };
