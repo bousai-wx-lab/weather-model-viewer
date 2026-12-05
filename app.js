@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=layer-order-pwv';
-import { createLayerStack } from './layer-stack.js?v=layer-order-pwv';
-import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=layer-order-pwv';
+import { WeatherMap } from './map.js?v=complete-overlays';
+import { createLayerStack } from './layer-stack.js?v=complete-overlays';
+import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=complete-overlays';
 import {
-  ELEMENTS, cellIndex, colorFor, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
-} from './layers.js?v=layer-order-pwv';
+  ELEMENTS, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
+} from './layers.js?v=complete-overlays';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -74,7 +74,7 @@ const coords = ([lon, lat]) => lat.toFixed(3) + '°N  ' + lon.toFixed(3) + '°E'
 const surfaceRuns = (key) => [forecasts.models[key], ...(forecasts.history?.[key] ?? [])];
 const runOptions = (key) => mode === 'upper' ? forecasts.upper?.[key] ?? [] : surfaceRuns(key);
 const layerReference = () => level ? model?.levels[level] : model?.layers;
-const overlayStack = createLayerStack({ repaint: paintSelectedFrame, current: layerState, renderScale });
+const overlayStack = createLayerStack({ repaint: paintSelectedFrame, current: layerState, formatTime: jst, renderScale });
 
 function layerState() {
   if (!model) return null;
@@ -322,13 +322,7 @@ function currentBaseData() {
 
 function valuesFor(position) {
   if (element === 'rain_total') return rainPeriod?.model === model ? rainPeriod.fields : {};
-  const fields = currentBaseData() ?? {};
-  if (element === 'pw') {
-    const frame = fields.ends?.indexOf(model.frames[position].end) ?? -1;
-    const size = fields.grid ? fields.grid[4] * fields.grid[5] : 0;
-    return frame >= 0 ? { pw: fields.pw.subarray(frame * size, (frame + 1) * size) } : {};
-  }
-  return elementFrame(model, position, element, fields);
+  return elementFrame(model, position, element, currentBaseData() ?? {});
 }
 
 function primaryGrid() {
@@ -430,10 +424,7 @@ async function setupRainPeriod(token) {
     const series = await loadRainSeries(model, modelKey);
     if (token !== activeDraw) return;
     rainPeriod = { model, series };
-    const count = series.times.length - 1;
-    const currentEnd = series.times.indexOf(model.frames[index].end);
-    const end = Math.max(1, currentEnd, Math.min(count, 24 / model.interval));
-    const start = Math.max(0, end - 24 / model.interval);
+    const { start, end } = defaultRainPeriod(series.times, model.interval, model.frames[index].end);
     rainStart.replaceChildren(...series.times.slice(0, -1).map((time, i) => new Option(jst(time), i)));
     rainStart.value = String(start);
     rainStart.disabled = rainEnd.disabled = false;

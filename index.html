@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=layer-order-pwv">
-  <script src="app.js?v=layer-order-pwv" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=complete-overlays">
+  <script src="app.js?v=complete-overlays" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -238,10 +238,15 @@
       </div>
       <p class="hint overlay-status" hidden></p>
       <details>
-        <summary>濃さ <output></output><span class="overlay-color-summary" hidden> · 色</span></summary>
+        <summary>濃さ <output></output><span class="overlay-details-summary" hidden> · 色</span></summary>
         <input class="overlay-opacity" type="range" min="0" max="100" step="1">
         <label>矢羽根の密度 <select><option value="1.45">疎</option><option value="1" selected>標準</option><option value="0.68">密</option></select></label>
         <label class="wind-color-control" hidden>風の色 <input type="color" class="overlay-wind-color"></label>
+        <fieldset class="element-group rain-period overlay-rain-period" hidden>
+          <legend>積算期間（日本時間）</legend>
+          <label>開始 <select class="overlay-rain-start" disabled></select></label>
+          <label>終了 <select class="overlay-rain-end" disabled></select></label>
+        </fieldset>
       </details>
     </li>
   </template>
@@ -266,6 +271,7 @@
     <p>初期値はモデル計算の開始時刻です。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
     <p>Surfaceの「可降水量」は、気温と相対湿度から求めた比湿を、モデル地形で補正した地表気圧から300 hPaまで積分した水蒸気量（mm）です。地上と高層の予報が同じ初期値・時刻にそろう場合に高層の格子で計算します。</p>
+    <p>「＋ レイヤーを追加」のSurfaceから、期間総降水量と可降水量を重ねられます。期間総降水量の開始と終了は、追加したレイヤーの設定で指定します。</p>
     <p>Surfaceの等圧線は海面更正気圧を平滑化して2 hPa間隔で描き、高気圧は青のH、低気圧は赤橙のLで中心気圧（hPa）を示します。地点の気圧は最寄り格子の値です。気温と相対湿度は地上2 m、風は地上10 mです。風速は1 m/s刻みで、30 m/s以上は同じ色です。</p>
     <p>Surfaceの雲量は、各時刻の全雲量と上層・中層・下層の雲量を％で表示します。MSMの短波日射量は、表示時刻までの1時間の平均（W/m²）です。</p>
     <p>Upperでは、選んだ気圧面の高度、気温、風、鉛直速度、相対湿度を表示します。高度はジオポテンシャル高度（m）、鉛直速度は気圧座標での値（Pa/s）で、負が上昇、正が下降です。相対湿度は1000〜300 hPaの配信面で選べます。上層の風速は2 m/s刻みで、60 m/s以上は同じ色です。風の粒子は、選んだ時刻の風の流れを表します。</p>

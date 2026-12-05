@@ -302,6 +302,7 @@ export function reading(element, fields, cell) {
 const bundles = new Map();
 const derivedFields = new WeakMap();
 const rainSeries = new WeakMap();
+const precipitableWaterSeries = new WeakMap();
 
 export function loadRainSeries(model, key) {
   if (!rainSeries.has(model)) {
@@ -347,9 +348,23 @@ export function totalPrecipitation({ gridSize, times, rain }, start, end) {
   return totals;
 }
 
+export function defaultRainPeriod(times, interval, selectedTime) {
+  const currentEnd = times.findLastIndex((time) => time <= selectedTime);
+  const end = Math.max(currentEnd, Math.min(times.length - 1, 24 / interval));
+  return { start: Math.max(0, end - 24 / interval), end };
+}
+
 export async function loadElement(model, key, level, element) {
   if (element === 'rain') return {};
-  if (element === 'pw') return readPrecipitableWater(model, key);
+  if (element === 'pw') {
+    if (!precipitableWaterSeries.has(model)) {
+      precipitableWaterSeries.set(model, readPrecipitableWater(model, key).catch((error) => {
+        precipitableWaterSeries.delete(model);
+        throw error;
+      }));
+    }
+    return precipitableWaterSeries.get(model);
+  }
   const vorticity = ['vorticity', 'curvature_vorticity', 'shear_vorticity'].includes(element);
   const theta = element === 'theta_e';
   const wet = element === 'wet_area';
@@ -392,6 +407,12 @@ async function readPrecipitableWater(model, key) {
 
 export function elementFrame(model, position, element, fields) {
   if (element === 'rain') return { rain: rainGrid(model.frames[position], model.grid) };
+  if (element === 'pw') {
+    const index = fields.ends?.indexOf(model.frames[position].end) ?? -1;
+    if (index < 0) return {};
+    const size = fields.grid[4] * fields.grid[5];
+    return { pw: fields.pw.subarray(index * size, (index + 1) * size) };
+  }
   const size = model.grid[4] * model.grid[5];
   const start = position * size;
   return Object.fromEntries(Object.entries(fields).map(([name, values]) => [name, values.subarray(start, start + size)]));

@@ -1,8 +1,8 @@
-import { ELEMENTS, elementFrame, elementScale, loadElement } from './layers.js?v=layer-order-pwv';
+import { ELEMENTS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=complete-overlays';
 import {
   COLD_ISOTHERM_PRESSURE, COLD_ISOTHERMS, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
   JET_AXIS_LEVELS, JET_AXIS_MIN_SPEED, WIND_PARTICLE_COLOR,
-} from './overlays.js?v=layer-order-pwv';
+} from './overlays.js?v=complete-overlays';
 
 const byId = (id) => document.getElementById(id);
 const surfacePrecipitationAndClouds = ['rain', 'cloud_total', 'cloud_high', 'cloud_mid', 'cloud_low'];
@@ -26,6 +26,7 @@ const windOptions = [
 const options = {
   surface: [
     ...surfaceShortcuts,
+    ...['rain_total', 'pw'].map((field) => ({ ...filled(field), allowOverPrimary: true })),
     ...['temperature', 'snow', 'humidity', 'shortwave'].map(filled),
     ...windOptions,
   ],
@@ -74,7 +75,7 @@ function layerName(entry, level) {
   return entry.domain === 'surface' ? 'Surface · ' + entry.name : level + ' hPa · ' + entry.name;
 }
 
-export function createLayerStack({ repaint, current, renderScale }) {
+export function createLayerStack({ repaint, current, formatTime, renderScale }) {
   const dialog = byId('overlay-picker');
   const domain = byId('overlay-domain');
   const levelSelect = byId('overlay-level');
@@ -227,10 +228,25 @@ export function createLayerStack({ repaint, current, renderScale }) {
     opacityValue.setAttribute('for', opacity.id);
     details.open = choice.field === 'rain' || !layers.some((entry) => entry.kind === choice.kind);
     spacing.parentElement.hidden = choice.kind !== 'barbs';
+    if (choice.field === 'rain_total') {
+      entry.rainStart = find('.overlay-rain-start');
+      entry.rainEnd = find('.overlay-rain-end');
+      find('.overlay-rain-period').hidden = false;
+      find('.overlay-details-summary').textContent = ' · 期間';
+      find('.overlay-details-summary').hidden = false;
+      details.open = true;
+      for (const control of [entry.rainStart, entry.rainEnd]) {
+        control.addEventListener('change', () => {
+          const start = Number(entry.rainStart.value);
+          setRainPeriod(entry, start, Math.max(start + 1, Number(entry.rainEnd.value)));
+          repaint();
+        });
+      }
+    }
     if (choice.kind === 'animation') {
       entry.windColors = new Map();
       color.parentElement.hidden = false;
-      find('.overlay-color-summary').hidden = false;
+      find('.overlay-details-summary').hidden = false;
       color.addEventListener('input', () => {
         entry.windColors.set(entry.colorLevel, color.value);
         repaint();
@@ -262,6 +278,18 @@ export function createLayerStack({ repaint, current, renderScale }) {
   function setStatus(entry, text) {
     entry.status.hidden = !text;
     if (entry.status.textContent !== text) entry.status.textContent = text;
+    if (entry.rainStart) entry.rainStart.disabled = entry.rainEnd.disabled = Boolean(text) || !entry.load?.series;
+  }
+
+  function setRainPeriod(entry, start, end) {
+    const { series, forecast } = entry.load;
+    entry.rainEnd.replaceChildren(...series.times.slice(start + 1).map((time, i) => new Option(formatTime(time), start + 1 + i)));
+    entry.rainEnd.value = String(end);
+    entry.load.range = [start, end];
+    entry.load.fields = { rain_total: totalPrecipitation(series, start, end) };
+    const hours = (end - start) * forecast.interval;
+    entry.load.periodLabel = formatTime(series.times[start]) + '〜' + formatTime(series.times[end]) +
+      ' JST · ' + hours + '時間積算（mm）';
   }
 
   function resolve(entry, state, forecastFor) {
@@ -306,41 +334,68 @@ export function createLayerStack({ repaint, current, renderScale }) {
       setStatus(entry, 'このモデル・気圧面では配信なし');
       return null;
     }
+    const isPeriod = entry.field === 'rain_total';
+    const isPW = entry.field === 'pw';
     const position = forecast.frames.findIndex((frame) => frame.end === state.end);
-    if (position < 0) {
+    if ((isPeriod && !forecast.rain_series) || (isPW && !forecast.pw_series)) {
+      setStatus(entry, '同じ初期値のデータなし');
+      return null;
+    }
+    if (!isPeriod && position < 0) {
       setStatus(entry, '同じ対象時刻のデータなし');
       return null;
     }
     entry.interval = forecast.interval;
-    const source = level ? forecast.levels[level] : forecast.layers;
+    const source = isPeriod ? forecast.rain_series : isPW ? forecast.pw_series :
+      level ? forecast.levels[level] : forecast.layers;
     if (entry.load?.forecast !== forecast || entry.load?.level !== level) {
       const pending = { forecast, level, fields: entry.field === 'rain' ? {} : null };
       entry.load = pending;
-      if (!pending.fields) loadElement(forecast, state.key, level, entry.field).then((fields) => {
-        pending.fields = fields;
-        if (entry.load === pending && entry.row.isConnected) repaint();
-      }).catch(() => {
-        pending.failed = true;
-        if (entry.load === pending && entry.row.isConnected) repaint();
-      });
+      if (!pending.fields) {
+        const request = isPeriod ? loadRainSeries(forecast, state.key) : loadElement(forecast, state.key, level, entry.field);
+        request.then((data) => {
+          if (entry.load !== pending || !entry.row.isConnected) return;
+          if (isPeriod) {
+            pending.series = data;
+            const { start, end } = defaultRainPeriod(data.times, forecast.interval, state.end);
+            entry.rainStart.replaceChildren(...data.times.slice(0, -1).map((time, i) => new Option(formatTime(time), i)));
+            entry.rainStart.value = String(start);
+            setRainPeriod(entry, start, end);
+          } else {
+            pending.fields = data;
+          }
+          repaint();
+        }).catch(() => {
+          pending.failed = true;
+          if (entry.load === pending && entry.row.isConnected) repaint();
+        });
+      }
     }
     if (!entry.load.fields) {
       setStatus(entry, entry.load.failed ? '取得できません。表示を入れ直すと再試行します' : '読み込み中');
       return null;
     }
+    const fields = isPeriod ? entry.load.fields : elementFrame(forecast, position, entry.field, entry.load.fields);
+    if (isPW && !fields.pw) {
+      setStatus(entry, '同じ対象時刻のデータなし');
+      return null;
+    }
     setStatus(entry, '');
+    const time = isPeriod ? entry.load.range.join('-') : state.end;
     return {
       id: entry.id, kind: entry.kind, element: entry.field, opacity: entry.opacity.valueAsNumber / 100,
       windColor: entry.windColors ? entry.color.value : undefined,
-      spacing: Number(entry.spacing.value), level, grid: forecast.grid,
-      frame: ['overlay', state.key, forecast.run, state.end, level, source?.sha256].join('/'),
-      fields: elementFrame(forecast, position, entry.field, entry.load.fields), hideMissing: true,
+      spacing: Number(entry.spacing.value), level, grid: isPW ? entry.load.fields.grid : forecast.grid,
+      frame: ['overlay', state.key, forecast.run, time, level, source?.sha256].join('/'),
+      fields, hideMissing: true,
     };
   }
 
   function describe(entry, view, scale) {
     if (!view) return entry.status.textContent;
     if (entry.field === 'rain') return '直前' + entry.interval + '時間の降水量（mm）';
+    if (entry.field === 'rain_total') return entry.load.periodLabel;
+    if (entry.field === 'pw') return '地表〜300 hPa · 推定（mm）';
     if (entry.kind === 'pressure') return ISOBAR_INTERVAL + ' hPa間隔';
     if (entry.kind === 'pressure-stamps') return '高・低気圧の中心';
     if (entry.kind === 'height') return heightContourInterval(view.level) + ' m間隔';
