@@ -7,6 +7,7 @@ import {
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
+const RAIN_OVERLAY_OPACITY = .7;
 const JAPAN_BOUNDS = [125, 147, 25, 46];
 const LAND_COLORS = { land: '#262f38', water: '#131b25' };
 const MASK_COLORS = { land: '#fff', water: '#000' };
@@ -46,7 +47,7 @@ function strokeCoastline(context, path, scale) {
   context.stroke(path);
 }
 
-function rasterize(grid, element, fields, spec, thermal) {
+function rasterize(grid, element, fields, spec, thermal, hideMissing) {
   const [, , , , width, height] = grid;
   const raster = document.createElement('canvas');
   raster.width = width;
@@ -60,6 +61,7 @@ function rasterize(grid, element, fields, spec, thermal) {
       const source = rowOffset + x;
       const value = element === 'wind' ? Math.round(Math.hypot(fieldAt(fields.u, source), fieldAt(fields.v, source)) * 10) / 10
         : thermal?.[source] ?? fieldAt(fields[element], source, spec.scale);
+      if (hideMissing && !Number.isFinite(value)) continue;
       if (!palette.has(value)) {
         const color = paletteColor(spec, value);
         palette.set(value, color ? Number.parseInt(color.slice(1), 16) : null);
@@ -124,7 +126,7 @@ export class WeatherMap {
     this.draw();
   }
 
-  setFrame(grid, frame, element, fields, overlay, windMode, level, { barbSpacing = 0, animation = false } = {}) {
+  setFrame(grid, frame, element, fields, overlay, windMode, level, { barbSpacing = 0, animation = false, rain = null } = {}) {
     this.grid = grid;
     this.frame = frame;
     this.element = element;
@@ -132,6 +134,7 @@ export class WeatherMap {
     this.fields = fields;
     this.barbSpacing = barbSpacing;
     this.showWindAnimation = animation;
+    this.rainOverlay = rain;
     this.overlay = overlay;
     this.windMode = windMode;
     this.sampleWind = (animation || element === 'wind') && fields.u && fields.v
@@ -318,7 +321,8 @@ export class WeatherMap {
     const detailTiles = this.rasterBasemap.paint(context, this, this.rasterLayers);
     this.paintGraticule();
     const visible = this.layerVisible && this.opacity > 0 && this.frame;
-    const thermal = visible && this.element !== 'pressure' ? this.paintField() : null;
+    const thermal = visible && this.element !== 'pressure' ? this.paintField(this, this.opacity) : null;
+    if (visible && this.rainOverlay) this.paintField(this.rainOverlay, this.opacity * RAIN_OVERLAY_OPACITY);
     if (this.land) this.paintBorders(false, tiles);
     this.paintDetail(tiles, false);
     const contour = this.element === 'pressure' ? 'pressure' : this.overlay;
@@ -449,25 +453,24 @@ export class WeatherMap {
     c.stroke();
   }
 
-  paintField() {
-    const { fields, element } = this;
+  paintField({ fields, element, grid, frame, level, hideMissing = false }, opacity) {
     if (!(element === 'wind' ? (fields.u && fields.v) : fields[element])) return;
     const c = this.context;
-    const [west, south, dx, dy, nx, ny] = this.grid;
+    const [west, south, dx, dy, nx, ny] = grid;
     const [x1, y1] = this.pixel([west - dx / 2, south + (ny - .5) * dy]);
     const [x2, y2] = this.pixel([west + (nx - .5) * dx, south - dy / 2]);
-    const key = element + '/' + this.frame;
+    const key = element + '/' + frame;
     if (!this.images.has(key)) {
       if (this.images.size >= 18) this.images.delete(this.images.keys().next().value);
-      const spec = elementScale(element, this.level);
+      const spec = elementScale(element, level);
       const thermal = element === 'theta_e' || element === 'upper_temperature'
-        ? smoothThermalGrid(this.grid, fields[element], spec.scale) : null;
-      const image = rasterize(this.grid, element, fields, spec, thermal);
+        ? smoothThermalGrid(grid, fields[element], spec.scale) : null;
+      const image = rasterize(grid, element, fields, spec, thermal, hideMissing);
       this.images.set(key, { image, thermal });
     }
     const { image, thermal } = this.images.get(key);
     c.save();
-    c.globalAlpha = this.opacity * (element === 'wind' ? .72 : 1);
+    c.globalAlpha = opacity * (element === 'wind' ? .72 : 1);
     c.imageSmoothingEnabled = Boolean(thermal);
     c.drawImage(image, x1, y1, x2 - x1, y2 - y1);
     c.restore();

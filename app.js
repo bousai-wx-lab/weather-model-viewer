@@ -1,4 +1,4 @@
-import { WeatherMap } from './map.js?v=pressure-center-stamps';
+import { WeatherMap } from './map.js?v=rain-overlay';
 import { heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=pressure-center-stamps';
 import {
   ELEMENTS, cellIndex, colorFor, elementScale, equivalentPotentialTemperature, layerFile, rainGrid, reading, relativeVorticity,
@@ -9,6 +9,7 @@ const canvas = byId('map');
 const status = byId('status');
 const runControl = byId('run');
 const levelControl = byId('upper-level');
+const rainOverlay = byId('rain-overlay');
 const windBarbs = byId('wind-barb-overlay');
 const windAnimation = byId('wind-animation-overlay');
 const windBarbDensity = byId('wind-barb-density');
@@ -69,9 +70,8 @@ async function loadJson(url) {
 const jst = (value) => dateTime.format(new Date(value));
 const ft = (frame) => Math.round((Date.parse(frame.end) - Date.parse(model.run)) / HOUR);
 const coords = ([lon, lat]) => lat.toFixed(3) + '°N  ' + lon.toFixed(3) + '°E';
-const runOptions = (key) => mode === 'upper'
-  ? forecasts.upper?.[key] ?? []
-  : [forecasts.models[key], ...(forecasts.history?.[key] ?? [])];
+const surfaceRuns = (key) => [forecasts.models[key], ...(forecasts.history?.[key] ?? [])];
+const runOptions = (key) => mode === 'upper' ? forecasts.upper?.[key] ?? [] : surfaceRuns(key);
 const contourOverlay = () => mode === 'upper'
   ? (showHeight && model?.levels?.[level] ? 'height' : null)
   : (showPressure ? 'pressure' : null);
@@ -82,6 +82,7 @@ const runSignature = (run) => [run.run, run.layers?.sha256].join('/');
 
 applyAppearance();
 updateLegend();
+renderSteppedScale(ELEMENTS.rain, byId('rain-legend-bar'), byId('rain-legend-ticks'));
 
 function setStatus(message, warning = false) {
   if (status.textContent !== message) status.textContent = message;
@@ -111,6 +112,7 @@ function reconcileModel(preferred) {
     byId('window').textContent = '上層データなし';
     pointPanel.hidden = true;
     map.setFrame(undefined, '', element, {}, null, windMode, level);
+    updateRainLegend(null);
     updateLegend();
     setStatus('上層データの配信待ち', true);
     updateLayerStatus('このモデルの上層データはまだありません。', true);
@@ -169,6 +171,7 @@ function updateElementControls() {
   byId('pressure-control').hidden = upper || element === 'pressure';
   byId('height-control').hidden = !upper;
   byId('height-overlay').disabled = !model?.levels?.[level];
+  rainOverlay.disabled = !model;
   windBarbs.disabled = windAnimation.disabled = !layerReference();
 }
 
@@ -265,6 +268,10 @@ function updateLegend() {
     }));
     return;
   }
+  renderSteppedScale({ colors, limits, unit, nearest }, bar, ticks);
+}
+
+function renderSteppedScale({ colors, limits, unit, nearest }, bar, ticks) {
   bar.style.backgroundImage = '';
   bar.replaceChildren(...colors.map((color) => {
     const swatch = document.createElement('i');
@@ -278,6 +285,32 @@ function updateLegend() {
       : limit + (i === limits.length - 1 && !bounded ? '+' : '');
     return tick;
   }));
+}
+
+function rainOverlayEnabled() {
+  return rainOverlay.checked && !rainOverlay.disabled && element !== 'rain';
+}
+
+function rainForFrame(frame) {
+  if (!rainOverlayEnabled()) return null;
+  const surface = mode === 'surface' ? model : surfaceRuns(modelKey).find((run) => run.run === model.run);
+  const rain = mode === 'surface' ? frame : surface?.frames.find((candidate) => candidate.end === frame.end);
+  if (!rain) return null;
+  return {
+    grid: surface.grid,
+    frame: ['rain-overlay', modelKey, surface.run, rain.end, surface.layers?.sha256].join('/'),
+    element: 'rain',
+    fields: { rain: rainGrid(rain, surface.grid) },
+    interval: surface.interval,
+    hideMissing: true,
+  };
+}
+
+function updateRainLegend(rain) {
+  byId('rain-legend').hidden = !rainOverlayEnabled();
+  byId('rain-legend-title').textContent = rain ? '重ね合わせ ' + rain.interval + '時間降水量（mm）'
+    : '同じ初期値・対象時刻の降水量なし';
+  byId('rain-legend-scale').hidden = !rain;
 }
 
 function applyAppearance() {
@@ -318,9 +351,12 @@ function paintSelectedFrame() {
   if (!model) return;
   const frame = model.frames[index];
   const id = [mode, modelKey, model.run, frame.end, level, layerReference()?.sha256].join('/');
+  const rain = rainForFrame(frame);
+  updateRainLegend(rain);
   map.setFrame(model.grid, id, element, valuesFor(index), contourOverlay(), windMode, level, {
     barbSpacing: windBarbOverlay() ? Number(windBarbDensity.value) : 0,
     animation: windAnimationOverlay(),
+    rain,
   });
 }
 
@@ -602,6 +638,7 @@ byId('height-overlay').addEventListener('change', (event) => {
   updateLegend();
   loadSelectedFields();
 });
+rainOverlay.addEventListener('change', paintSelectedFrame);
 for (const control of [windBarbs, windAnimation]) {
   control.addEventListener('change', () => {
     updateLegend();
