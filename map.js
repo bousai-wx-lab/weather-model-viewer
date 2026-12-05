@@ -1,9 +1,9 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
 import { elementScale, fieldAt, paletteColor } from './layers.js?v=layer-stack';
 import {
-  heightFeatures, nearPressureCenter, paintIsobars, paintStreamlines, paintUpperContours, paintWindBarbs,
+  heightFeatures, nearPressureCenter, paintIsobars, paintPressureStamps, paintStreamlines, paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, thermalContourFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=layer-stack';
+} from './overlays.js?v=surface-overlays';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -339,7 +339,7 @@ export class WeatherMap {
     const centers = baseVisible && this.element === 'pressure' && this.fields.pressure
       ? this.paintContours(this, tiles, placedLabels, this.opacity) : [];
     for (const layer of overlays) {
-      if (layer.kind === 'pressure' || layer.kind === 'height' || layer.kind === 'thermal') {
+      if (layer.kind === 'pressure' || layer.kind === 'pressure-stamps' || layer.kind === 'height' || layer.kind === 'thermal') {
         centers.push(...this.paintContours(layer, tiles, placedLabels, layer.opacity));
       }
       if (layer.kind === 'streamlines' || layer.kind === 'barbs') {
@@ -555,7 +555,9 @@ export class WeatherMap {
     c.save();
     c.globalAlpha = opacity;
     const features = this.contours.get(key);
-    const centers = isPressure ? paintIsobars(c, features, this) : [];
+    const centers = isPressure
+      ? (kind === 'pressure-stamps' ? paintPressureStamps(c, features, this) : paintIsobars(c, features, this))
+      : [];
     if (!isPressure) paintUpperContours(c, features, this, this.contourLandMask(tiles), placedLabels);
     c.restore();
     return centers;

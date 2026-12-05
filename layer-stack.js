@@ -1,8 +1,8 @@
 import { ELEMENTS, elementFrame, elementScale, loadElement } from './layers.js?v=layer-stack';
-import { heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=layer-stack';
+import { heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=surface-overlays';
 
 const byId = (id) => document.getElementById(id);
-const surfaceFields = ['rain', 'temperature', 'snow', 'humidity', 'cloud_total', 'cloud_high', 'cloud_mid', 'cloud_low', 'shortwave'];
+const surfacePrecipitationAndClouds = ['rain', 'cloud_total', 'cloud_high', 'cloud_mid', 'cloud_low'];
 const upperFields = [
   'theta_e', 'height', 'upper_temperature', 'upper_humidity', 'omega', 'vorticity', 'curvature_vorticity', 'shear_vorticity',
 ];
@@ -15,8 +15,10 @@ const windOptions = [
 ];
 const options = {
   surface: [
-    ...surfaceFields.map(filled),
-    { field: 'pressure', name: '等圧線・H/L', kind: 'pressure' },
+    ...surfacePrecipitationAndClouds.map((field) => ({ ...filled(field), allowOverPrimary: true })),
+    { field: 'pressure', name: 'L・Hスタンプのみ', kind: 'pressure-stamps', allowOverPrimary: true },
+    { field: 'pressure', name: '等圧線＋L・Hスタンプ', kind: 'pressure', allowOverPrimary: true },
+    ...['temperature', 'snow', 'humidity', 'shortwave'].map(filled),
     ...windOptions,
   ],
   upper: [
@@ -208,8 +210,8 @@ export function createLayerStack({ repaint, current, renderScale }) {
       setStatus(entry, '主表示でUpperを選ぶと表示します');
       return null;
     }
-    if (entry.domain === state.domain && level === state.level && entry.field === state.element &&
-        (entry.kind === 'raster' || entry.kind === 'pressure')) {
+    if (!entry.allowOverPrimary && entry.kind === 'raster' && entry.domain === state.domain &&
+        level === state.level && entry.field === state.element) {
       setStatus(entry, '主表示に表示中');
       return null;
     }
@@ -257,6 +259,7 @@ export function createLayerStack({ repaint, current, renderScale }) {
     if (!view) return entry.status.textContent;
     if (entry.field === 'rain') return '直前' + entry.interval + '時間の降水量（mm）';
     if (entry.kind === 'pressure') return ISOBAR_INTERVAL + ' hPa間隔';
+    if (entry.kind === 'pressure-stamps') return '高・低気圧の中心';
     if (entry.kind === 'height') return heightContourInterval(view.level) + ' m間隔';
     if (entry.kind === 'barbs') return '短5・長10・旗50 kt';
     if (entry.kind === 'thermal') {

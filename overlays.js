@@ -352,7 +352,7 @@ function visibleCenters(centers, map) {
   return markers;
 }
 
-function paintPressureCenters(context, markers) {
+function paintPressureCenters(context, markers, showPressure) {
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   for (const { x, y, type, pressure } of markers) {
@@ -362,10 +362,20 @@ function paintPressureCenters(context, markers) {
     context.font = '750 22px system-ui';
     context.strokeText(type, x, y);
     context.fillText(type, x, y);
-    context.font = '670 12px system-ui';
-    context.strokeText(pressure, x, y + 19);
-    context.fillText(pressure, x, y + 19);
+    if (showPressure) {
+      context.font = '670 12px system-ui';
+      context.strokeText(pressure, x, y + 19);
+      context.fillText(pressure, x, y + 19);
+    }
   }
+}
+
+export function paintPressureStamps(context, { centers }, map) {
+  const markers = visibleCenters(centers, map);
+  context.save();
+  paintPressureCenters(context, markers, false);
+  context.restore();
+  return markers;
 }
 
 function paintContourLines(context, bands, map, isMajor, {
@@ -411,7 +421,7 @@ export function paintIsobars(context, { bands, centers, labels }, map) {
     context.strokeText(level, x, y);
     context.fillText(level, x, y);
   }
-  paintPressureCenters(context, markers);
+  paintPressureCenters(context, markers, true);
   context.restore();
   return markers;
 }

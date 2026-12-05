@@ -1,6 +1,6 @@
-import { WeatherMap } from './map.js?v=layer-stack';
-import { createLayerStack } from './layer-stack.js?v=layer-stack';
-import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=layer-stack';
+import { WeatherMap } from './map.js?v=surface-overlays';
+import { createLayerStack } from './layer-stack.js?v=surface-overlays';
+import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=surface-overlays';
 import {
   ELEMENTS, cellIndex, colorFor, elementFrame, elementScale, loadElement, reading,
 } from './layers.js?v=layer-stack';
