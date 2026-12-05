@@ -1,9 +1,9 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
-import { elementScale, fieldAt, paletteColor } from './layers.js?v=vorticity-components';
+import { elementScale, fieldAt, paletteColor } from './layers.js?v=theta-e';
 import {
-  heightFeatures, nearPressureCenter, paintHeightContours, paintIsobars, paintStreamlines, paintWindBarbs,
-  pressureFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=offshore-height-labels';
+  heightFeatures, nearPressureCenter, paintIsobars, paintStreamlines, paintUpperContours, paintWindBarbs,
+  pressureFeatures, thetaEFeatures, WindAnimation, windSampler,
+} from './overlays.js?v=theta-e';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -332,7 +332,9 @@ export class WeatherMap {
     const animate = visible && (this.showWindAnimation || (this.element === 'wind' && this.windMode === 'animate'))
       && this.sampleWind;
     if (animate || this.windAnimation.sample) this.windAnimation.setView(animate || null, this.opacity, this.frame);
-    const centers = visible && contour && this.fields[contour] ? this.paintContours(contour, tiles) : [];
+    const placedLabels = [];
+    if (visible && this.element === 'theta_e' && this.fields.theta_e) this.paintContours('theta_e', tiles, placedLabels);
+    const centers = visible && contour && this.fields[contour] ? this.paintContours(contour, tiles, placedLabels) : [];
     this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.annotationContext.clearRect(0, 0, width, height);
     if (visible && this.barbSpacing && this.fields.u && this.fields.v) {
@@ -489,12 +491,13 @@ export class WeatherMap {
     return pixels;
   }
 
-  paintContours(type, tiles) {
+  paintContours(type, tiles, placedLabels) {
     const key = type + '/' + this.frame;
     const isPressure = type === 'pressure';
     if (!this.contours.has(key)) {
       if (this.contours.size >= 6) this.contours.delete(this.contours.keys().next().value);
       const features = isPressure ? pressureFeatures(this.grid, this.fields.pressure)
+        : type === 'theta_e' ? thetaEFeatures(this.grid, this.fields.theta_e)
         : heightFeatures(this.grid, this.fields.height, this.level);
       this.contours.set(key, features);
     }
@@ -503,7 +506,7 @@ export class WeatherMap {
     c.globalAlpha = this.opacity;
     const features = this.contours.get(key);
     const centers = isPressure ? paintIsobars(c, features, this) : [];
-    if (!isPressure) paintHeightContours(c, features, this, this.contourLandMask(tiles));
+    if (!isPressure) paintUpperContours(c, features, this, this.contourLandMask(tiles), placedLabels);
     c.restore();
     return centers;
   }

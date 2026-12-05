@@ -1,6 +1,8 @@
-import { WeatherMap } from './map.js?v=offshore-height-labels';
-import { heightContourInterval, ISOBAR_INTERVAL } from './overlays.js?v=offshore-height-labels';
-import { ELEMENTS, cellIndex, colorFor, elementScale, layerFile, rainGrid, reading, relativeVorticity } from './layers.js?v=vorticity-components';
+import { WeatherMap } from './map.js?v=theta-e';
+import { heightContourInterval, ISOBAR_INTERVAL, THETA_E_INTERVAL } from './overlays.js?v=theta-e';
+import {
+  ELEMENTS, cellIndex, colorFor, elementScale, equivalentPotentialTemperature, layerFile, rainGrid, reading, relativeVorticity,
+} from './layers.js?v=theta-e';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -147,6 +149,8 @@ function updateElementControls() {
   const humidity = level >= 300;
   byId('upper-humidity-option').hidden = !humidity;
   byId('upper-humidity-option').firstElementChild.disabled = !humidity;
+  byId('theta-e-option').firstElementChild.disabled = !humidity;
+  byId('theta-e-unavailable').hidden = !upper || !model || humidity;
   const vorticity = upper && level === 500 && levels.includes(500);
   for (const label of vorticityOptions) label.hidden = label.firstElementChild.disabled = !vorticity;
   const hasSurfaceAdditions = !upper && model?.layers?.revision >= 3;
@@ -236,6 +240,9 @@ function updateLegend() {
   const heightLegend = byId('height-legend');
   heightLegend.hidden = contourOverlay() !== 'height';
   heightLegend.textContent = '等高度線 ' + heightContourInterval(level) + ' m間隔';
+  const thetaLegend = byId('theta-e-legend');
+  thetaLegend.hidden = element !== 'theta_e';
+  thetaLegend.textContent = '相当温位線 ' + THETA_E_INTERVAL + ' K間隔';
   byId('wind-barb-legend').hidden = byId('wind-barb-settings').hidden = !windBarbOverlay();
   byId('wind-animation-legend').hidden = !windAnimationOverlay();
   const bar = byId('legend-bar');
@@ -281,7 +288,9 @@ function applyAppearance() {
 
 function selectedFieldNames() {
   const usesWind = element === 'wind' || vorticityElements.has(element);
-  const names = usesWind ? ['u', 'v'] : element === 'rain' ? [] : [element];
+  const names = usesWind ? ['u', 'v']
+    : element === 'theta_e' ? ['upper_temperature', 'upper_humidity']
+    : element === 'rain' ? [] : [element];
   if (!usesWind && (windBarbOverlay() || windAnimationOverlay())) names.push('u', 'v');
   const overlay = contourOverlay();
   if (overlay && overlay !== element) names.push(overlay);
@@ -295,7 +304,7 @@ function valuesFor(position) {
   if (!loaded) return fields;
   const gridSize = model.grid[4] * model.grid[5];
   const names = selectedFieldNames();
-  if (vorticityElements.has(element)) names.push(element);
+  if (vorticityElements.has(element) || element === 'theta_e') names.push(element);
   for (const name of names) {
     if (loaded.has(name)) fields[name] = loaded.get(name).subarray(position * gridSize, (position + 1) * gridSize);
   }
@@ -334,7 +343,7 @@ async function loadSelectedFields() {
   }
   const loaded = fieldLoads.get(ref);
   const needed = selectedFieldNames().filter((name) => !loaded.has(name));
-  const vorticity = vorticityElements.has(element) && !loaded.has(element) ? element : null;
+  const derived = (vorticityElements.has(element) || element === 'theta_e') && !loaded.has(element) ? element : null;
   paintSelectedFrame();
   if (needed.length) updateLayerStatus('気象データを読み込み中');
   if (selectedPoint) {
@@ -348,12 +357,14 @@ async function loadSelectedFields() {
       needed.forEach((name, i) => loaded.set(name, fields[i]));
     }
     if (token !== activeDraw || expected !== model) return;
-    if (vorticity) {
-      loaded.set(vorticity, relativeVorticity(expected.grid, loaded.get('u'), loaded.get('v'), vorticity));
+    if (derived === 'theta_e') {
+      loaded.set(derived, equivalentPotentialTemperature(expectedLevel, loaded.get('upper_temperature'), loaded.get('upper_humidity')));
+    } else if (derived) {
+      loaded.set(derived, relativeVorticity(expected.grid, loaded.get('u'), loaded.get('v'), derived));
     }
     updateLayerStatus('');
     paintSelectedFrame();
-    if (selectedPoint && (needed.length || vorticity)) {
+    if (selectedPoint && (needed.length || derived)) {
       renderPoint();
       updatePointTime();
     }

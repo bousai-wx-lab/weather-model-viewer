@@ -53,6 +53,11 @@ export const ELEMENTS = {
     name: '高度', unit: 'm', scale: 1, digits: 0, extendsBelow: true,
     colors: ['#574687', '#466ab6', '#4a8fc9', '#5fadc6', '#89c8ad', '#c5d389', '#efd179', '#edab64', '#d87265'],
   },
+  theta_e: {
+    name: '相当温位', unit: 'K', scale: 1, extendsBelow: true,
+    colors: ['#42346a', '#475392', '#4f78ab', '#66a4b5', '#94b791', '#c6be75', '#ebad64', '#df7c55', '#ac4847'],
+    limits: [240, 258, 276, 294, 312, 330, 348, 366, 384],
+  },
   omega: {
     name: '鉛直速度', unit: 'Pa/s', scale: 100, digits: 2, extendsBelow: true,
     colors: ['#3455a0', '#487ccc', '#6aaddc', '#a4d0e1', '#e5e4e1', '#e5b894', '#d98963', '#c3614f', '#a54248'],
@@ -143,6 +148,27 @@ export function rainGrid(frame, grid) {
 export function fieldAt(values, index, scale = 10) {
   const value = values?.[index];
   return value === undefined || value === MISSING ? NaN : value / scale;
+}
+
+export function equivalentPotentialTemperature(pressure, temperature, humidity) {
+  const kappa = 2 / 7;
+  return Float32Array.from(temperature, (_, index) => {
+    const celsius = fieldAt(temperature, index);
+    const relative = fieldAt(humidity, index) / 100;
+    if (!Number.isFinite(celsius) || !(relative >= 0 && relative <= 1)) return NaN;
+    const kelvin = celsius + 273.15;
+    if (relative === 0) return kelvin * (1000 / pressure) ** kappa;
+
+    // Bolton (1980): liquid-water vapor pressure, LCL temperature and equivalent potential temperature.
+    const logVapor = Math.log(relative) + 17.67 * celsius / (celsius + 243.5);
+    const vapor = 6.112 * Math.exp(logVapor);
+    if (vapor >= pressure) return NaN;
+    const dewpoint = 273.15 + 243.5 * logVapor / (17.67 - logVapor);
+    const lcl = 56 + 1 / (1 / (dewpoint - 56) + Math.log(kelvin / dewpoint) / 800);
+    const mixingRatio = .622 * vapor / (pressure - vapor);
+    const lift = kelvin * (1000 / (pressure - vapor)) ** kappa * (kelvin / lcl) ** (.28 * mixingRatio);
+    return lift * Math.exp((3036 / lcl - 1.78) * mixingRatio * (1 + .448 * mixingRatio));
+  });
 }
 
 export function relativeVorticity(grid, u, v, component = 'vorticity') {

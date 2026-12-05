@@ -1,6 +1,7 @@
-import { fieldAt, MISSING } from './layers.js?v=vorticity-components';
+import { fieldAt, MISSING } from './layers.js?v=theta-e';
 
 export const ISOBAR_INTERVAL = 2;
+export const THETA_E_INTERVAL = 3;
 export const heightContourInterval = (level) => level <= 500 ? 30 : 10;
 const PRESSURE_STEP = ISOBAR_INTERVAL * 10;
 const CENTER_CONTRAST = 8; // 0.8 hPa above a saddle or below a ridge
@@ -109,10 +110,21 @@ export function heightFeatures(grid, values, level) {
   const heights = smoothGrid(grid, values, HEIGHT_SMOOTHING_KM);
   const bands = gridContours(grid, heights, heightContourInterval(level));
   const isMajor = (value) => level === 500 && (value === 5400 || value === 5700);
+  return upperContourFeatures(bands, isMajor, 60);
+}
+
+export function thetaEFeatures(grid, values) {
+  const bands = gridContours(grid, values, THETA_E_INTERVAL);
+  const isMajor = (value) => value % (4 * THETA_E_INTERVAL) === 0;
+  const style = { lineColor: '#9ce5e6', majorColor: '#bdf3f1', labelColor: '#c5fffa' };
+  return upperContourFeatures(bands, isMajor, 2 * THETA_E_INTERVAL, style);
+}
+
+function upperContourFeatures(bands, isMajor, labelInterval, style = {}) {
   // Label a subset so the closely spaced contours stay readable.
-  const labelledBands = [...bands].filter(([value]) => value % 60 === 0)
+  const labelledBands = [...bands].filter(([value]) => value % labelInterval === 0)
     .sort((a, b) => Number(isMajor(b[0])) - Number(isMajor(a[0])));
-  return { bands, isMajor, labelledBands };
+  return { bands, isMajor, labelledBands, style };
 }
 
 function gridContours(grid, values, step) {
@@ -351,7 +363,9 @@ function paintPressureCenters(context, markers) {
   }
 }
 
-function paintContourLines(context, bands, map, isMajor, { outline, width }) {
+function paintContourLines(context, bands, map, isMajor, {
+  outline, width, majorColor = '#fff2c7', lineColor = '#e1e6ec',
+}) {
   context.lineJoin = 'round';
   context.lineCap = 'round';
   const ordered = [...bands].sort((a, b) => Number(isMajor(a[0])) - Number(isMajor(b[0])));
@@ -366,7 +380,7 @@ function paintContourLines(context, bands, map, isMajor, { outline, width }) {
     context.strokeStyle = '#111922ce';
     context.stroke();
     context.lineWidth = major ? 1.25 : width;
-    context.strokeStyle = major ? '#fff2c7' : '#e1e6ec';
+    context.strokeStyle = major ? majorColor : lineColor;
     context.stroke();
   }
 }
@@ -446,12 +460,12 @@ function clearOfLand(mask, width, x, y, halfWidth, halfHeight) {
   return true;
 }
 
-export function paintHeightContours(context, { bands, isMajor, labelledBands }, map, landMask) {
+export function paintUpperContours(context, { bands, isMajor, labelledBands, style }, map, landMask, placed) {
   context.save();
-  paintContourLines(context, bands, map, isMajor, { outline: 1.35, width: .65 });
+  paintContourLines(context, bands, map, isMajor, { outline: 1.35, width: .65, ...style });
   if (landMask) {
     prepareContourLabels(context);
-    const placed = [];
+    if (style.labelColor) context.fillStyle = style.labelColor;
     const halfHeight = 19;
     for (const [level, contours] of labelledBands) {
       const halfWidth = Math.ceil(context.measureText(level).width / 2) + 12;
