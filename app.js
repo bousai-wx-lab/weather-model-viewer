@@ -1,10 +1,10 @@
-import { WeatherMap } from './map.js?v=rain-snow-palette';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=rain-snow-palette';
+import { WeatherMap } from './map.js?v=snow-lime';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=snow-lime';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import {
   ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, cellIndex, fieldAt, colorFor, defaultRainPeriod, elementFrame, elementScale, isForecastTime, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, totalPrecipitation, totalSnowfall,
-} from './layers.js?v=rain-snow-palette';
+} from './layers.js?v=snow-lime';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -422,10 +422,11 @@ function updateLegend() {
   if (combined) renderScale(elementScale('snow'), byId('snow-legend-bar'), byId('snow-legend-ticks'));
 }
 
-function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnly, legendBreak }, bar, ticks, signed) {
+function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnly, legendBreak, snowPattern }, bar, ticks, signed) {
   const previous = ticks.nextElementSibling;
   if (previous?.classList.contains('legend-continuation')) previous.remove();
   bar.hidden = ticks.hidden = !colors;
+  bar.classList.toggle('snow-legend-bar', Boolean(snowPattern));
   if (!colors) return;
   if (gradientTicks) {
     const min = limits[0];

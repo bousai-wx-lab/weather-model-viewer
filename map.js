@@ -1,5 +1,5 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=marine-sounding';
-import { elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=rain-snow-palette';
+import { elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=snow-lime';
 import {
   coldIsothermFeatures, heightFeatures, isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
   paintStreamlines,
@@ -67,6 +67,7 @@ function rasterize(grid, element, fields, spec, thermal, hideMissing) {
   const palette = new Map();
   const snowSpec = element === 'rain_snow' ? elementScale('snow') : null;
   const snowPalette = snowSpec && new Map();
+  let snowPixels;
   for (let y = 0; y < height; y += 1) {
     const rowOffset = (height - 1 - y) * width;
     for (let x = 0; x < width; x += 1) {
@@ -97,10 +98,21 @@ function rasterize(grid, element, fields, spec, thermal, hideMissing) {
       pixels.data[target + 1] = (rgb >> 8) & 255;
       pixels.data[target + 2] = rgb & 255;
       pixels.data[target + 3] = Number.isFinite(value) ? 255 : 163;
+      if (field === 'snow' && Number.isFinite(value)) {
+        snowPixels ??= context.createImageData(width, height);
+        snowPixels.data[target + 3] = 255;
+      }
     }
   }
   context.putImageData(pixels, 0, 0);
-  return raster;
+  let snowMask;
+  if (snowPixels) {
+    snowMask = document.createElement('canvas');
+    snowMask.width = width;
+    snowMask.height = height;
+    snowMask.getContext('2d').putImageData(snowPixels, 0, 0);
+  }
+  return { image: raster, snowMask };
 }
 
 function rasterizeIsotachs(grid, speed, spec) {
@@ -747,12 +759,11 @@ export class WeatherMap {
     const [x1, y1] = this.pixel([west - dx / 2, south + (ny - .5) * dy]);
     const [x2, y2] = this.pixel([west + (nx - .5) * dx, south - dy / 2]);
     const key = element + '/' + frame;
-    const { image, thermal } = recentDrawing(this.images, key, 40, () => {
+    const { image, snowMask, thermal } = recentDrawing(this.images, key, 40, () => {
       const spec = elementScale(element, level);
       const thermal = element === 'theta_e' || element === 'upper_temperature'
         ? smoothThermalGrid(grid, fields[element], spec.scale) : null;
-      const image = rasterize(grid, element, fields, spec, thermal, hideMissing);
-      return { image, thermal };
+      return { ...rasterize(grid, element, fields, spec, thermal, hideMissing), thermal };
     });
     if (element === 'wet_area') {
       this.paintWetArea(image, opacity, x1, y1, x2 - x1, y2 - y1);
@@ -763,6 +774,7 @@ export class WeatherMap {
     c.imageSmoothingEnabled = Boolean(thermal);
     c.drawImage(image, x1, y1, x2 - x1, y2 - y1);
     c.restore();
+    if (snowMask) this.paintSnowDots(snowMask, opacity, x1, y1, x2 - x1, y2 - y1);
     return thermal;
   }
 
@@ -772,8 +784,9 @@ export class WeatherMap {
     c.imageSmoothingEnabled = false;
     c.globalAlpha = .84 * opacity;
     c.drawImage(image, x, y, width, height);
+    c.restore();
 
-    if (!this.wetDots) {
+    if (!this.wetPattern) {
       const tile = document.createElement('canvas');
       tile.width = tile.height = 7;
       const ink = tile.getContext('2d');
@@ -781,19 +794,45 @@ export class WeatherMap {
       ink.beginPath();
       ink.arc(3.5, 3.5, 1.25, 0, 2 * Math.PI);
       ink.fill();
-      this.wetDots = document.createElement('canvas').getContext('2d');
-      this.wetPattern = this.wetDots.createPattern(tile, 'repeat');
+      this.wetPattern = c.createPattern(tile, 'repeat');
     }
-    const dots = this.wetDots;
+    this.paintStipple(image, this.wetPattern, opacity, x, y, width, height);
+  }
+
+  paintSnowDots(mask, opacity, x, y, width, height) {
+    if (!this.snowPattern) {
+      const tile = document.createElement('canvas');
+      tile.width = tile.height = 10;
+      const ink = tile.getContext('2d');
+      for (const center of [2.5, 7.5]) {
+        ink.fillStyle = '#182f40';
+        ink.beginPath();
+        ink.arc(center, center, 1.55, 0, 2 * Math.PI);
+        ink.fill();
+        ink.fillStyle = '#f1fff8';
+        ink.beginPath();
+        ink.arc(center, center, .8, 0, 2 * Math.PI);
+        ink.fill();
+      }
+      this.snowPattern = this.context.createPattern(tile, 'repeat');
+    }
+    this.paintStipple(mask, this.snowPattern, opacity, x, y, width, height);
+  }
+
+  paintStipple(mask, pattern, opacity, x, y, width, height) {
+    const dots = this.stippleContext ??= document.createElement('canvas').getContext('2d');
     if (dots.canvas.width !== this.width) dots.canvas.width = this.width;
     if (dots.canvas.height !== this.height) dots.canvas.height = this.height;
     dots.globalCompositeOperation = 'copy';
-    dots.fillStyle = this.wetPattern;
+    dots.fillStyle = pattern;
     dots.fillRect(0, 0, this.width, this.height);
     dots.globalCompositeOperation = 'destination-in';
     dots.imageSmoothingEnabled = false;
-    dots.drawImage(image, x, y, width, height);
+    dots.drawImage(mask, x, y, width, height);
+    const c = this.context;
+    c.save();
     c.globalAlpha = opacity;
+    c.imageSmoothingEnabled = false;
     c.drawImage(dots.canvas, 0, 0);
     c.restore();
   }

@@ -65,12 +65,9 @@ export const ELEMENTS = {
     limits: [-20, -10, 0, 5, 10, 20, 25, 30, 35], extendsBelow: true,
   },
   snow: {
-    name: '降雪量（推定）', unit: 'cm', digits: 2, accumulated: true, positiveOnly: true, legendBreak: 10,
-    colors: [
-      '#a477e9', '#9e6de8', '#9764e7', '#905be5', '#8952e3', '#814ae0', '#7943dd', '#713adb', '#6730d7', '#5d27d2',
-      '#5420c9', '#4b1dbf', '#451bb2', '#3e19a4', '#381795', '#321586', '#2d1376', '#271166',
-    ],
-    limits: [0, .1, .2, .3, .4, .5, .6, .7, .8, .9, 1, 1.5, 2, 2.5, 3, 5, 10, 20],
+    name: '降雪量（推定）', unit: 'cm', digits: 2, accumulated: true, positiveOnly: true, snowPattern: true,
+    colors: ['#cbf43c', '#a0ec07', '#66d61e', '#23cb52', '#00b185', '#0095af', '#0068b5', '#253c88'],
+    limits: [0, .5, 1, 2, 3, 5, 7, 10],
   },
   humidity: {
     name: '湿度', unit: '%', detail: '地上2 mの相対湿度',
@@ -125,7 +122,7 @@ ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温', scale: 1
 ELEMENTS.upper_humidity = { ...ELEMENTS.humidity, name: '相対湿度' };
 ELEMENTS.rain_snow = { ...ELEMENTS.rain, name: '降水＆降雪' };
 ELEMENTS.rain_total = { ...ELEMENTS.rain, name: '期間総降水量', limits: [0.1, 5, 10, 20, 50, 100, 200, 300] };
-ELEMENTS.snow_total = { ...ELEMENTS.snow, name: '期間総降雪量（推定）', legendBreak: undefined,
+ELEMENTS.snow_total = { ...ELEMENTS.snow, name: '期間総降雪量（推定）', snowPattern: false,
   colors: ['#fff5c8', '#ffe698', '#ffc956', '#ff9523', '#ed7328', '#d84b32', '#b92d37', '#871535'],
   limits: [0, 1, 3, 5, 10, 20, 50, 100] };
 ELEMENTS.pw = {
