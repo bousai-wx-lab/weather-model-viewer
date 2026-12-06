@@ -1,5 +1,5 @@
 import { WeatherMap } from './map.js?v=wind-core';
-import { createLayerStack } from './layer-stack.js?v=forecast-history';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=weather-presets';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=wind-core';
 import {
   ELEMENTS, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
@@ -9,8 +9,12 @@ const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
 const status = byId('status');
 const runControl = byId('run');
+const runMenu = byId('run-menu');
+const runValue = byId('run-value');
 const runCatalogStatus = byId('run-catalog-status');
 const levelControl = byId('upper-level');
+const presetControls = byId('weather-presets');
+const presetStatus = byId('weather-preset-status');
 const windColor = byId('primary-wind-color');
 const rainStart = byId('rain-start');
 const rainEnd = byId('rain-end');
@@ -59,6 +63,9 @@ const runCatalogs = new Map();
 let pendingRun;
 let runProblem = '';
 let runListKey;
+let runItems = [];
+let activeRunItem;
+let selectedRunItem;
 let playback = 0;
 let seekTimeout;
 let element = DEFAULT_ELEMENTS.surface;
@@ -122,6 +129,7 @@ function setStatus(message, warning = false) {
 
 function reconcileModel(preferred) {
   clearTimeout(seekTimeout);
+  showPresetStatus('');
   const available = runOptions(modelKey);
   const remembered = selectedRuns[mode][modelKey];
   const pair = archivePairByModel[modelKey];
@@ -170,6 +178,7 @@ function showStatus() {
 }
 
 function updateElementControls() {
+  presetControls.disabled = !model;
   const upper = mode === 'upper';
   byId('surface').setAttribute('aria-pressed', !upper);
   byId('upper').setAttribute('aria-pressed', upper);
@@ -267,6 +276,7 @@ function chooseTimes(preferred) {
 
 function changeTime(position) {
   if (!model || !model.frames[position]) return;
+  showPresetStatus('');
   index = position;
   const frame = model.frames[index];
   requestedEnd = frame.end;
@@ -718,13 +728,16 @@ function toggleControls(open) {
   byId('controls').classList.toggle('open', open);
   toggle.setAttribute('aria-expanded', open);
   if (open) byId(modelKey).focus({ preventScroll: true });
-  else if (toggle.checkVisibility()) toggle.focus({ preventScroll: true });
+  else {
+    if (runMenu.matches(':popover-open')) runMenu.hidePopover();
+    if (toggle.checkVisibility()) toggle.focus({ preventScroll: true });
+  }
 }
 
 byId('controls-toggle').addEventListener('click', (event) => toggleControls(event.currentTarget.getAttribute('aria-expanded') !== 'true'));
 byId('controls-close').addEventListener('click', () => toggleControls(false));
 document.addEventListener('keydown', (event) => {
-  if (help.open || byId('overlay-picker').open) return;
+  if (help.open || byId('overlay-picker').open || runMenu.matches(':popover-open')) return;
   if ((event.target === canvas || event.target === document.body) &&
       !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !timeline.disabled) {
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -749,27 +762,123 @@ function renderRunControl() {
   const key = [modelKey, mode, missingRun, ...days].join('/');
   if (runListKey !== key) {
     const groups = new Map();
-    for (const [i, run] of days.entries()) {
+    const previousActive = activeRunItem?.dataset.run;
+    activeRunItem = undefined;
+    selectedRunItem = undefined;
+    runItems = days.map((run, i) => {
       const month = monthAndYear.format(new Date(run));
       if (!groups.has(month)) {
-        const group = document.createElement('optgroup');
-        group.label = month;
+        const group = document.createElement('div');
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', month);
+        const heading = document.createElement('div');
+        heading.className = 'run-group-title';
+        heading.setAttribute('aria-hidden', 'true');
+        heading.textContent = month;
+        group.append(heading);
         groups.set(month, group);
       }
       const suffix = run === missingRun ? ' ・ 配信なし' : i === 0 ? ' ・ 最新' : '';
-      groups.get(month).append(new Option(jst(run) + ' JST' + suffix, run));
-    }
-    runControl.replaceChildren(...groups.values());
+      const choice = document.createElement('div');
+      choice.setAttribute('role', 'option');
+      choice.setAttribute('aria-selected', 'false');
+      choice.dataset.run = run;
+      choice.id = 'run-option-' + i;
+      choice.textContent = jst(run) + ' JST' + suffix;
+      groups.get(month).append(choice);
+      return choice;
+    });
+    runMenu.replaceChildren(...groups.values());
     runListKey = key;
+    if (runMenu.matches(':popover-open')) {
+      highlightRun(runItems.find((item) => item.dataset.run === previousActive || item.dataset.run === selection));
+    }
   }
   runControl.disabled = days.length < 2 && !missingRun;
-  if (runControl.value !== selection) runControl.value = selection;
+  const selected = runItems.find((item) => item.dataset.run === selection);
+  if (selectedRunItem !== selected) {
+    selectedRunItem?.setAttribute('aria-selected', 'false');
+    selected?.setAttribute('aria-selected', 'true');
+    selectedRunItem = selected;
+  }
+  runValue.textContent = selected?.textContent ?? '選択できる初期値なし';
   const message = runProblem || (pendingRun ? jst(pendingRun.run) + ' JSTの予報を読み込み中' :
     catalog?.failed ? '過去の初期値一覧を取得できませんでした。' :
       catalog?.pending && !catalog.runs ? '過去の初期値一覧を読み込み中' : '');
   runCatalogStatus.textContent = message;
   runCatalogStatus.hidden = !message;
   runCatalogStatus.classList.toggle('warn', Boolean(runProblem || catalog?.failed));
+}
+
+function positionRunMenu() {
+  const rect = runControl.getBoundingClientRect();
+  const viewportHeight = document.documentElement.clientHeight;
+  const below = viewportHeight - rect.bottom - 12;
+  const above = rect.top - 12;
+  const openBelow = below >= 260 || below >= above;
+  const height = Math.min(380, openBelow ? below : above);
+  runMenu.style.left = rect.left + 'px';
+  runMenu.style.width = rect.width + 'px';
+  runMenu.style.maxHeight = Math.max(40, height) + 'px';
+  runMenu.style.top = openBelow ? rect.bottom + 4 + 'px' : 'auto';
+  runMenu.style.bottom = openBelow ? 'auto' : viewportHeight - rect.top + 4 + 'px';
+}
+
+function highlightRun(item) {
+  activeRunItem?.classList.remove('run-active');
+  activeRunItem = item ?? runItems[0];
+  if (!activeRunItem) return;
+  activeRunItem.classList.add('run-active');
+  runMenu.setAttribute('aria-activedescendant', activeRunItem.id);
+  const rect = activeRunItem.getBoundingClientRect();
+  const menu = runMenu.getBoundingClientRect();
+  if (rect.top < menu.top) runMenu.scrollTop += rect.top - menu.top - 4;
+  if (rect.bottom > menu.bottom) runMenu.scrollTop += rect.bottom - menu.bottom + 4;
+}
+
+function chooseRunItem(item) {
+  if (!item) return;
+  runMenu.hidePopover();
+  runControl.focus({ preventScroll: true });
+  selectRun(item.dataset.run);
+}
+
+runMenu.addEventListener('beforetoggle', (event) => {
+  if (event.newState === 'open') positionRunMenu();
+});
+runMenu.addEventListener('toggle', () => {
+  const open = runMenu.matches(':popover-open');
+  runControl.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  highlightRun(selectedRunItem);
+  runMenu.focus({ preventScroll: true });
+});
+runMenu.addEventListener('click', (event) => chooseRunItem(event.target.closest('[data-run]')));
+runMenu.addEventListener('keydown', (event) => {
+  const position = Math.max(0, runItems.indexOf(activeRunItem));
+  const page = Math.max(1, Math.floor(runMenu.clientHeight / (activeRunItem?.offsetHeight || 32)) - 1);
+  const jumps = { ArrowDown: position + 1, ArrowUp: position - 1, Home: 0, End: runItems.length - 1,
+    PageUp: position - page, PageDown: position + page };
+  if (Object.hasOwn(jumps, event.key)) {
+    event.preventDefault();
+    highlightRun(runItems[Math.max(0, Math.min(runItems.length - 1, jumps[event.key]))]);
+  } else if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    chooseRunItem(activeRunItem);
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    runMenu.hidePopover();
+    runControl.focus({ preventScroll: true });
+  }
+});
+runMenu.addEventListener('focusout', (event) => {
+  if (event.relatedTarget && !runMenu.contains(event.relatedTarget) && runMenu.matches(':popover-open')) runMenu.hidePopover();
+});
+for (const [target, event] of [[window, 'resize'], [byId('controls'), 'scroll']]) {
+  target.addEventListener(event, () => {
+    if (runMenu.matches(':popover-open')) positionRunMenu();
+  });
 }
 
 function loadRunCatalog(key) {
@@ -846,6 +955,62 @@ async function selectRun(run) {
   }
 }
 
+function showPresetStatus(message, warning = false) {
+  if (presetStatus.textContent !== message) presetStatus.textContent = message;
+  presetStatus.hidden = !message;
+  presetStatus.classList.toggle('warn', warning);
+}
+
+function applyWeatherPreset({ primary, overlays }) {
+  if (!model) return;
+  const run = model.run;
+  const currentEnd = model.frames[index].end;
+  const surface = overlayForecast('surface', run);
+  const upper = overlayForecast('upper', run);
+  if (!surface || !upper) {
+    showPresetStatus('同じ初期値の地上・上層データがそろっていません。', true);
+    return;
+  }
+  const paired = { surface, upper };
+  for (const layer of [primary, ...overlays]) {
+    const { domain, level } = layer;
+    const { field, name } = layer.choice ?? layer;
+    const forecast = paired[domain];
+    const reason = forecast.archive?.reason(level, field);
+    if (reason || (level && !forecast.levels?.[level]) ||
+        (field === 'cloud_total' && !(forecast.layers?.revision >= 3))) {
+      showPresetStatus((level ? level + ' hPaの' : '') + name + 'を表示できません。' +
+        (reason || 'この初期値では配信されていません。'), true);
+      return;
+    }
+  }
+  const upperEnds = new Set(upper.frames.map((frame) => Date.parse(frame.end)));
+  const currentTime = Date.parse(currentEnd);
+  const shared = surface.frames.filter(({ end }) => upperEnds.has(Date.parse(end)));
+  if (!shared.length) {
+    showPresetStatus('地上と上層の予報時刻が重ならないため、クイック設定を適用できません。', true);
+    return;
+  }
+  const nearest = shared.reduce((best, frame) =>
+    Math.abs(Date.parse(frame.end) - currentTime) <= Math.abs(Date.parse(best.end) - currentTime) ? frame : best);
+  cancelRunSelection();
+  stopPlayback();
+  mode = primary.domain;
+  selectedRuns[mode][modelKey] = run === runOptions(modelKey)[0]?.run ? '' : run;
+  selectedElements[mode] = primary.field;
+  if (primary.level) preferredLevel = primary.level;
+  baseOpacityByField.delete([mode, primary.level ?? '', primary.field].join('/'));
+  byId('layer-visible').checked = true;
+  overlayStack.replaceOverlays(overlays);
+  reconcileModel(nearest.end);
+  showPresetStatus(Date.parse(nearest.end) === currentTime ? 'クイック設定を適用しました。' :
+    '地上と上層がそろう ' + jst(nearest.end) + ' JST に合わせました。');
+}
+
+for (const button of presetControls.querySelectorAll('[data-weather-preset]')) {
+  button.addEventListener('click', () => applyWeatherPreset(WEATHER_PRESETS[button.dataset.weatherPreset]));
+}
+
 for (const key of Object.keys(MODEL)) {
   byId(key).addEventListener('click', () => {
     if (!forecasts || key === modelKey) return;
@@ -864,7 +1029,11 @@ for (const choice of ['surface', 'upper']) {
     reconcileModel(requestedEnd);
   });
 }
-runControl.addEventListener('change', () => selectRun(runControl.value));
+runControl.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  event.preventDefault();
+  if (!runMenu.matches(':popover-open')) runControl.click();
+});
 runControl.addEventListener('focus', () => { if (forecasts) loadRunCatalog(modelKey); });
 levelControl.addEventListener('change', () => {
   preferredLevel = Number(levelControl.value);

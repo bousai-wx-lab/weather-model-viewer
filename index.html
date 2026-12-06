@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=run-dropdown">
-  <script src="app.js?v=run-dropdown" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=weather-presets">
+  <script src="app.js?v=weather-presets" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -61,8 +61,12 @@
           <button id="surface" type="button" aria-pressed="true">Surface</button>
           <button id="upper" type="button" aria-pressed="false">Upper</button>
         </div>
-        <label class="field" for="run">初期値 <small>日本時間</small></label>
-        <select id="run" aria-describedby="run-catalog-status" disabled><option>読み込み中</option></select>
+        <label class="field" id="run-label" for="run">初期値 <small>日本時間</small></label>
+        <button type="button" id="run" popovertarget="run-menu" aria-haspopup="listbox" aria-expanded="false"
+          aria-controls="run-menu" aria-labelledby="run-label run-value" aria-describedby="run-catalog-status" disabled>
+          <span id="run-value">読み込み中</span>
+        </button>
+        <div popover="auto" role="listbox" tabindex="0" id="run-menu" aria-labelledby="run-label"></div>
         <p id="run-catalog-status" class="hint run-catalog-status" role="status" hidden></p>
         <p id="status" class="hint status" role="status">データを読み込み中</p>
       </section>
@@ -71,6 +75,21 @@
           <label class="field" for="upper-level">気圧面</label>
           <select id="upper-level" aria-describedby="archive-notice" disabled></select>
         </div>
+        <fieldset class="weather-presets" id="weather-presets" disabled>
+          <legend class="field">クイック設定</legend>
+          <p class="hint" id="weather-preset-hint">選ぶと気象レイヤーがこの組み合わせに切り替わります。</p>
+          <div class="weather-preset-buttons">
+            <button type="button" data-weather-preset="cold-rain" aria-describedby="weather-preset-hint">
+              <strong>寒気・雨・雲</strong>
+              <span>850 hPa寒気の等温線・等圧線＋L/Hスタンプ・降水量・全雲量</span>
+            </button>
+            <button type="button" data-weather-preset="wind-theta" aria-describedby="weather-preset-hint">
+              <strong>寒気・風・相当温位</strong>
+              <span>L/Hスタンプ・850 hPa寒気の等温線・850 hPa風アニメーション・850 hPa相当温位</span>
+            </button>
+          </div>
+          <p class="hint" id="weather-preset-status" role="status" hidden></p>
+        </fieldset>
         <fieldset class="element-group" id="elements">
           <legend class="field">気象要素</legend>
           <div class="element-options">

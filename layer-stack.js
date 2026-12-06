@@ -42,7 +42,28 @@ const options = {
   ],
 };
 
-const upperChoice = (field, kind = 'raster') => options.upper.find((option) => option.field === field && option.kind === kind);
+const layerChoice = (domain, field, kind = 'raster') =>
+  options[domain].find((option) => option.field === field && option.kind === kind);
+const upperChoice = (field, kind) => layerChoice('upper', field, kind);
+
+export const WEATHER_PRESETS = {
+  'cold-rain': {
+    primary: { domain: 'surface', field: 'cloud_total', name: ELEMENTS.cloud_total.name },
+    overlays: [
+      { domain: 'upper', level: 850, choice: upperChoice('upper_temperature', 'cold-isotherms') },
+      { domain: 'surface', choice: layerChoice('surface', 'pressure', 'pressure') },
+      { domain: 'surface', choice: layerChoice('surface', 'rain') },
+    ],
+  },
+  'wind-theta': {
+    primary: { domain: 'upper', level: 850, field: 'theta_e', name: ELEMENTS.theta_e.name },
+    overlays: [
+      { domain: 'surface', choice: layerChoice('surface', 'pressure', 'pressure-stamps') },
+      { domain: 'upper', level: 850, choice: upperChoice('upper_temperature', 'cold-isotherms') },
+      { domain: 'upper', level: 850, choice: upperChoice('wind', 'animation') },
+    ],
+  },
+};
 const quickSections = [
   { id: 'quick-surface', domain: 'surface', shortcuts: surfacePriorityOptions
     .filter(({ field }) => !cloudLevelFields.includes(field))
@@ -220,15 +241,22 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     setAvailable();
   }
 
-  function reset() {
+  function replaceOverlays(overlays) {
     const previous = layers.splice(0, layers.length, primary);
     for (const layer of previous) {
       if (layer !== primary) layer.row.remove();
     }
+    for (const { domain, choice, level } of overlays.slice().reverse()) {
+      layers.unshift(createEntry(domain, choice, level?.toString()));
+    }
+    updateOrder();
+  }
+
+  function reset() {
+    replaceOverlays([]);
     quickPanel.hidden = true;
     quick.setAttribute('aria-expanded', 'false');
     legend.open = false;
-    updateOrder();
   }
 
   function moveLayer(entry, next) {
@@ -346,6 +374,14 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
 
   function addLayer(domainName, choice, levelValue) {
     if (layers.some((entry) => equivalent(entry, domainName, choice, levelValue))) return;
+    const entry = createEntry(domainName, choice, levelValue);
+    layers.unshift(entry);
+    updateOrder();
+    repaint();
+    return entry;
+  }
+
+  function createEntry(domainName, choice, levelValue) {
     const id = 'weather-overlay-' + ++sequence;
     const row = byId('overlay-row-template').content.firstElementChild.cloneNode(true);
     const find = (selector) => row.querySelector(selector);
@@ -413,9 +449,6 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
       add.focus();
       repaint();
     });
-    layers.unshift(entry);
-    updateOrder();
-    repaint();
     return entry;
   }
 
@@ -629,5 +662,5 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     entry?.enabled.focus();
   });
   updateOrder();
-  return { prepare, reset };
+  return { prepare, reset, replaceOverlays };
 }
