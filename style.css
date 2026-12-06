@@ -56,6 +56,9 @@ h1, h2, h3, p { margin: 0; }
 .field { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 7px; gap: 6px; }
 .field small, output { font-size: 11px; font-weight: 500; color: var(--muted); }
 .segmented { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; background: #0e1216; border: 1px solid var(--edge); border-radius: var(--radius); }
+.segmented.element-mode { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.index-elements { display: grid; gap: 4px; }
+#index-parcel-control select { width: 100%; }
 .segmented button { min-height: 32px; font-size: 13px; font-weight: 720; letter-spacing: .075em; background: transparent; border-color: transparent; }
 .segmented button[aria-pressed="true"] { color: var(--accent); background: #223735; border-color: #3f6460; }
 .hint { font-size: 11px; line-height: 1.45; color: var(--muted); }

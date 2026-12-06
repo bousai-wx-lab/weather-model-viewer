@@ -134,6 +134,34 @@ ELEMENTS.pw = {
   colors: ['#394160', '#47638b', '#4b88aa', '#52a6b3', '#62bc9e', '#9acc76', '#e5d87c', '#f2a86a'],
   limits: [0, 10, 20, 30, 40, 50, 60, 70],
 };
+const CAPE = {
+  unit: 'J/kg', scale: 1, digits: 0, extendsBelow: true,
+  colors: ['#293449', '#395c88', '#388baf', '#43b39b', '#e0cf67', '#ec9749', '#d74e50', '#a73c83'],
+  limits: [0, 100, 250, 500, 1000, 1500, 2500, 4000],
+};
+const PARCEL_PRESSURE = {
+  unit: 'hPa', scale: 10, digits: 0, extendsBelow: true,
+  colors: ['#6c4593', '#4c63a6', '#498bb9', '#68b7b2', '#c3cf85', '#e7bc69', '#dc8350', '#b84445'],
+};
+export const INDEX_PARCELS = { sfc: 'SFC', ml: 'ML', fcst: 'FCST', mu: 'MU' };
+const capeNames = { sfc: 'SBCAPE', ml: 'MLCAPE', fcst: 'FCST CAPE', mu: 'MUCAPE' };
+export const PARCEL_PRESSURES = [1000, 975, 950, 925, 900, 850, 800, 700, 600, 500, 400, 300];
+for (const parcel of [...Object.keys(INDEX_PARCELS), ...PARCEL_PRESSURES.map((p) => 'p' + p)]) {
+  const launch = INDEX_PARCELS[parcel] ?? parcel.slice(1) + ' hPa';
+  ELEMENTS['cape_' + parcel] = { ...CAPE, name: capeNames[parcel] ?? launch + ' CAPE' };
+  for (const [field, limits] of [
+    ['lcl', [500, 600, 700, 750, 800, 850, 900, 950]],
+    ['lfc', [400, 500, 600, 650, 700, 800, 900, 950]],
+    ['el', [100, 150, 200, 250, 300, 400, 500, 700]],
+  ]) {
+    ELEMENTS[field + '_' + parcel] = { ...PARCEL_PRESSURE, limits, name: field.toUpperCase() + '（' + launch + '）' };
+  }
+}
+ELEMENTS.ssi = {
+  unit: '℃', name: 'SSI', extendsBelow: true,
+  colors: ['#a5447a', '#ce5356', '#e59657', '#e5c776', '#afc7b7', '#76a9ca', '#5579ad', '#454d86'],
+  limits: [-10, -7, -4, -2, 0, 2, 4, 8],
+};
 ELEMENTS.wet_area = { name: '湿域', unit: '℃', scale: 1 };
 export const WET_AREA_LIMIT = 3;
 ELEMENTS.curvature_vorticity = { ...ELEMENTS.vorticity, name: '曲率渦度' };

@@ -66,7 +66,7 @@ export function moistTemperature(celsius, fromPressure, toPressure) {
   return kelvin - KELVIN;
 }
 
-function condensationLevel(pressure, celsius, dewpoint) {
+export function condensationLevel(pressure, celsius, dewpoint) {
   const temperature = celsius + KELVIN;
   const atDewpoint = dewpoint + KELVIN;
   if (!(pressure > 0) || !Number.isFinite(celsius) || !(atDewpoint > 100) || dewpoint > celsius + .00001 ||
@@ -126,7 +126,7 @@ function levelAt(levels, pressure) {
 }
 
 // Same parcel definitions as SHARPpy, with the Viewer’s own thermodynamic integrator.
-export function boundaryLayerStarts(surface, levels) {
+export function boundaryLayerStarts(surface, levels, parcel) {
   if (!surface || !condensationLevel(surface.pressure, surface.temperature, surface.dewpoint)) return {};
   const pressure = surface.pressure;
   const profile = [surface, ...levels.filter((level) => level.pressure < pressure)];
@@ -137,8 +137,8 @@ export function boundaryLayerStarts(surface, levels) {
     return samples.every(({ pressure, temperature, dewpoint }) => condensationLevel(pressure, temperature, dewpoint))
       ? samples : [];
   };
-  const mixedLayer = layer(100);
-  const unstableLayer = layer(300);
+  const mixedLayer = parcel === undefined || parcel === 'ml' || parcel === 'fcst' ? layer(100) : [];
+  const unstableLayer = parcel === undefined || parcel === 'mu' ? layer(300) : [];
   const starts = {};
   if (mixedLayer.length) {
     const potential = (level) => (level.temperature + KELVIN) * (1000 / level.pressure) ** KAPPA;
@@ -220,7 +220,7 @@ function buoyancyLayer(points, lclPressure) {
 }
 
 // The first LFC and last EL bound the positive-buoyancy layers of the surface parcel.
-export function surfaceParcel(start, levels, environmentStart = start) {
+export function surfaceParcel(start, levels, environmentStart = start, includeChart = true) {
   const lcl = condensationLevel(start.pressure, start.temperature, start.dewpoint);
   if (!lcl) return null;
   const ratioAtStart = humidityRatio(environmentStart.pressure, environmentStart.dewpoint);
@@ -237,9 +237,8 @@ export function surfaceParcel(start, levels, environmentStart = start) {
       virtual: virtualTemperature(level.temperature, Number.isFinite(ratio) ? ratio : 0) });
   }
 
-  const heights = [environmentStart, ...levels.filter((level) => level.pressure < start.pressure)];
   const top = environment.at(-1).pressure;
-  const drawingTop = levels.filter((level) => Number.isFinite(level.temperature)).at(-1)?.pressure;
+  const drawingTop = includeChart ? levels.filter((level) => Number.isFinite(level.temperature)).at(-1)?.pressure : top;
   const trace = parcelTrace(start, Math.min(top, drawingTop ?? top), lcl, environment.map((level) => level.pressure));
   let layer = 0;
   const sampled = trace.filter(({ pressure }) => pressure >= top).map(({ pressure, virtual }) => {
@@ -251,6 +250,11 @@ export function surfaceParcel(start, levels, environmentStart = start) {
     return { pressure, parcelVirtual: virtual, environmentVirtual: reference, delta: virtual - reference };
   });
   const { cape, lfc, el } = buoyancyLayer(sampled, lcl.pressure);
+  const complete = environment.length > 1 && top <= 100;
+  const incomplete = !complete || (lfc !== null && el === null);
+  const energy = lfc !== null || complete ? cape : null;
+  if (!includeChart) return { lcl, lfc, el: complete ? el : null, cape: incomplete ? null : energy };
+  const heights = [environmentStart, ...levels.filter((level) => level.pressure < start.pressure)];
   const mark = (pressure) => pressure === null ? null : { pressure, height: soundingHeight(heights, pressure) };
   const levelOfFreeConvection = mark(lfc?.pressure ?? null);
   if (lfc) {
@@ -260,11 +264,9 @@ export function surfaceParcel(start, levels, environmentStart = start) {
     levelOfFreeConvection.parcelVirtual = lfc.parcelVirtual;
     levelOfFreeConvection.virtualCrossing = lfc.delta === 0;
   }
-  const complete = environment.length > 1 && top <= 100;
   return {
     ...start, trace, virtualProfile: sampled, lcl: mark(lcl.pressure), lfc: levelOfFreeConvection, el: mark(el),
-    cape: lfc !== null || complete ? cape : null,
-    incomplete: !complete || (lfc !== null && el === null),
+    cape: energy, incomplete,
     dryApproximation,
   };
 }

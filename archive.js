@@ -1,4 +1,4 @@
-import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid } from './layers.js?v=point-profile';
+import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid } from './layers.js?v=index-map';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -43,6 +43,8 @@ const rawCache = new Map();
 const catalogCache = new Map();
 const rainSeriesCache = new Map();
 const temperatureSeriesCache = new Map();
+const indexInputsCache = new Map();
+const indexFieldsCache = new Map();
 let worker;
 let requestId = 0;
 const requests = new Map();
@@ -493,6 +495,130 @@ function rainSeries(key, model) {
   });
 }
 
+// Index maps use the same run and valid time from both grids.
+async function readIndexInputs(key, run, end, kind, parcel) {
+  const source = modeFor(Date.parse(run), Date.now());
+  const pair = await openHistory(key, { run, source });
+  const { surface, upper } = pair;
+  if (![surface, upper].every((forecast) => forecast?.archive.meta.times.includes(end))) {
+    throw new Error('同じ初期値・予報時刻の地上・高層データがそろっていません。');
+  }
+  if (kind === 'pw') {
+    if (surface.archive.pwReason) throw new Error(surface.archive.pwReason);
+    return water(key, pair, end);
+  }
+
+  const isobaric = parcel?.startsWith('p');
+  const groundNames = ['temperature_2m', 'pressure_msl'];
+  if (kind !== 'ssi' && !isobaric) groundNames.push('relative_humidity_2m');
+  const airVariables = upper.archive.meta.variables;
+  const temperature = (p) => 'temperature_' + p + 'hPa';
+  const humidity = (p) => 'relative_humidity_' + p + 'hPa';
+  const hasLevel = (p) => airVariables.has(temperature(p)) && (p < 300 || airVariables.has(humidity(p)));
+  const launchPressure = isobaric ? Number(parcel.slice(1)) : null;
+  let required = LEVELS;
+  if (kind === 'ssi') required = [850, 500];
+  if (kind === 'lcl') {
+    required = isobaric ? [launchPressure] : parcel === 'sfc' ? [] : LEVELS.filter((p) => p >= 300);
+  }
+  const levels = kind === 'ssi' || (kind === 'lcl' && (isobaric || parcel === 'sfc')) ? required
+    : upper.archive.spec.levels.filter((p) => hasLevel(p) && (kind !== 'lcl' || p >= 300));
+  const upperNames = levels.flatMap((p) => [temperature(p), ...(
+    kind === 'ssi' ? p === 850 ? [humidity(p)] : []
+      : airVariables.has(humidity(p)) ? [humidity(p)] : [])]);
+  const needsHumidity = (p) => kind === 'ssi' ? p === 850 : p >= 300;
+  const missing = [...new Set([...required, ...(isobaric ? [launchPressure] : [])])]
+    .filter((p) => !airVariables.has(temperature(p)) || (needsHumidity(p) && !airVariables.has(humidity(p))));
+  if (missing.length || groundNames.some((name) => !surface.archive.meta.variables.has(name))) {
+    throw new Error(missing.length
+      ? missing.join('・') + ' hPa の必要な気温・湿度が配信されていません。'
+      : '地上の計算に必要なデータが配信されていません。');
+  }
+  const [ground, { elevation }, air] = await Promise.all([
+    sourceGrid(key, surface, groundNames, [end]),
+    modelTerrain(key, surface.archive.spec),
+    readAirGrid(key, upper, upperNames, end),
+  ]);
+  return { grid: upper.grid, groundGrid: surface.grid, ground, elevation, air, levels };
+}
+
+async function readAirGrid(key, upper, names, end) {
+  if (!names.length) return {};
+  if (upper.archive.source === 'data_spatial') return sourceGrid(key, upper, names, [end]);
+  const air = {};
+  for (let i = 0; i < names.length; i += 4) {
+    Object.assign(air, await sourceGrid(key, upper, names.slice(i, i + 4), [end]));
+  }
+  return air;
+}
+
+function calculateIndexRows(inputs, kind, parcel, firstRow, lastRow, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const calculator = new Worker(new URL('./index-grid.js', import.meta.url), { type: 'module' });
+    function finish(callback, value) {
+      calculator.terminate();
+      signal.removeEventListener('abort', abort);
+      callback(value);
+    }
+    const abort = () => finish(reject, signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    calculator.onmessage = ({ data: { fields, error } }) => error
+      ? finish(reject, new Error(error)) : finish(resolve, fields);
+    calculator.onerror = () => finish(reject, new Error('指数の計算を開始できませんでした。'));
+    calculator.postMessage({ ...inputs, kind, parcel, firstRow, lastRow });
+  });
+}
+
+async function calculateIndex(inputs, kind, parcel, signal) {
+  const [,,,, width, height] = inputs.grid;
+  if (parcel !== 'mu' || width * height < 10000) {
+    return calculateIndexRows(inputs, kind, parcel, 0, height, signal);
+  }
+  const count = Math.min(4, navigator.hardwareConcurrency || 2);
+  const tasks = new AbortController();
+  const combined = AbortSignal.any([signal, tasks.signal]);
+  try {
+    const strips = await Promise.all(Array.from({ length: count }, (_, i) => {
+      const first = Math.floor(i * height / count);
+      const last = Math.floor((i + 1) * height / count);
+      return calculateIndexRows(inputs, kind, parcel, first, last, combined).then((fields) => ({ first, fields }));
+    }));
+    return Object.fromEntries(Object.keys(strips[0].fields).map((field) => {
+      const values = new Float32Array(width * height);
+      for (const { first, fields } of strips) values.set(fields[field], first * width);
+      return [field, values];
+    }));
+  } finally {
+    tasks.abort();
+  }
+}
+
+export async function indexFrame(key, run, end, element, signal) {
+  const [field, parcel] = element.split('_');
+  const kind = ['cape', 'lfc', 'el'].includes(field) ? 'convection' : field;
+  const frame = [key, run, end].join('/');
+  const resultKey = [frame, kind, parcel].join('/');
+  let fields = indexFieldsCache.get(resultKey);
+  if (!fields) {
+    const inputKey = [frame, kind, parcel?.startsWith('p') ? (kind === 'lcl' ? parcel : 'pressure')
+      : kind === 'lcl' && parcel === 'sfc' ? 'surface' : 'ground'].join('/');
+    try {
+      const inputs = await cached(indexInputsCache, 2, inputKey, () => readIndexInputs(key, run, end, kind, parcel));
+      signal.throwIfAborted();
+      if (kind === 'pw') return inputs;
+      fields = await calculateIndex(inputs, kind, parcel, signal);
+    } catch (error) {
+      if (signal.aborted) throw signal.reason;
+      if (/[ぁ-ん一-龯]/.test(error.message)) throw error;
+      throw new Error('指数の入力データを取得または計算できませんでした。時間をおいて選び直してください。', { cause: error });
+    }
+    indexFieldsCache.set(resultKey, fields);
+    if (indexFieldsCache.size > 8) indexFieldsCache.delete(indexFieldsCache.keys().next().value);
+  }
+  return { [element]: fields[field] };
+}
+
 function specificHumidity(pressure, temperature, humidity) {
   const vapor = humidity / 100 * 6.112 * Math.exp(17.67 * temperature / (temperature + 243.5));
   return vapor >= 0 && vapor < pressure ? .622 * vapor / (pressure - .378 * vapor) : NaN;
@@ -508,15 +634,7 @@ async function water(key, { surface, upper }, end) {
   const profileNames = levels.flatMap((level) => ['temperature_' + level + 'hPa', 'relative_humidity_' + level + 'hPa']);
   const ground = sourceGrid(key, surface, names, [end]);
   const terrain = modelTerrain(key, spec);
-  // For the recent archive all profile variables share one object. For the
-  // older GSM archive request two pressure levels at a time.
-  const profile = upper.archive.source === 'data_spatial' ? sourceGrid(key, upper, profileNames, [end]) : (async () => {
-    const fields = {};
-    for (let i = 0; i < profileNames.length; i += 4) {
-      Object.assign(fields, await sourceGrid(key, upper, profileNames.slice(i, i + 4), [end]));
-    }
-    return fields;
-  })();
+  const profile = readAirGrid(key, upper, profileNames, end);
   const [{ temperature_2m: t, relative_humidity_2m: rh, pressure_msl: msl }, { elevation }, air] =
     await Promise.all([ground, terrain, profile]);
   const pw = new Int16Array(width * height).fill(MISSING);

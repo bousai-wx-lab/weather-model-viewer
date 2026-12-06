@@ -1,4 +1,4 @@
-import { ELEMENTS, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=point-profile';
+import { ELEMENTS, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=index-map';
 import {
   COLD_ISOTHERM_LEVELS, coldIsothermLegend, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
   JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR,
@@ -27,10 +27,11 @@ const windOptions = [
 const options = {
   surface: [
     ...surfacePriorityOptions,
-    ...['rain_total', 'pw'].map((field) => ({ ...filled(field), allowOverPrimary: true })),
+    { ...filled('rain_total'), allowOverPrimary: true },
     ...['temperature', 'snow', 'humidity', 'shortwave'].map(filled),
     ...windOptions,
   ],
+  indices: [filled('pw')],
   upper: [
     ...upperFields.map(filled),
     { field: 'height', name: '等高度線', kind: 'height' },
@@ -96,6 +97,7 @@ function allowOverPrimary(entry, level) {
 }
 
 function layerName(entry, level) {
+  if (entry.domain === 'indices') return '指数 · ' + entry.name;
   return entry.domain === 'surface' ? 'Surface · ' + entry.name : level + ' hPa · ' + entry.name;
 }
 
@@ -151,7 +153,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   }));
 
   function selectedLevel() {
-    if (domain.value === 'surface') return undefined;
+    if (domain.value !== 'upper') return undefined;
     return levelSelect.value === 'current' ? current()?.level : Number(levelSelect.value);
   }
 
@@ -161,7 +163,10 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   }
 
   function unavailable({ field }, domainName, level, state) {
-    const forecast = state?.[domainName];
+    const forecast = state?.[domainName === 'indices' ? 'surface' : domainName];
+    if (domainName === 'indices' && !forecast?.pw_series) {
+      return forecast?.archive?.pwReason || '同じ初期値の可降水量のデータなし';
+    }
     return forecast?.archive?.reason(level, field) ?? '';
   }
 
@@ -202,8 +207,8 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     fieldSelect.selectedIndex = selected?.index ?? -1;
     commit.disabled = !selected || (domain.value === 'upper' && !level);
     const notice = byId('overlay-archive-notice');
-    const message = domain.value === 'surface' ? forecast?.archive?.pwReason :
-      state?.missingLevels?.length ? state.missingLevels.join('・') + ' hPa はこの初期値で配信されていません。' : '';
+    const message = domain.value === 'indices' ? unavailable({ field: 'pw' }, 'indices', undefined, state) :
+      domain.value === 'upper' && state?.missingLevels?.length ? state.missingLevels.join('・') + ' hPa はこの初期値で配信されていません。' : '';
     notice.textContent = message ?? '';
     notice.hidden = !message;
   }
@@ -470,7 +475,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   function resolve(entry, state, forecastFor) {
     const level = entry.level === 'current' ? state?.level : Number(entry.level) || undefined;
     const name = layerName(entry, level ?? '—');
-    const scope = entry.domain === 'surface' ? 'Surface'
+    const scope = entry.domain === 'indices' ? '指数' : entry.domain === 'surface' ? 'Surface'
       : entry.level === 'current' ? (level ? level + ' hPa · 主表示に連動' : 'Upper · 主表示に連動')
       : level + ' hPa';
     if (entry.scope.textContent !== scope) {
@@ -502,7 +507,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
       setStatus(entry, '主表示に表示中');
       return null;
     }
-    const forecast = forecastFor(entry.domain, state.run);
+    const forecast = forecastFor(entry.domain === 'indices' ? 'surface' : entry.domain, state.run);
     if (!forecast) {
       setStatus(entry, '同じ初期値のデータなし');
       return null;

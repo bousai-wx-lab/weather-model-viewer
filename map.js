@@ -1,5 +1,5 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=marine-sounding';
-import { elementScale, fieldAt, ISOTACH_LEVELS, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=point-profile';
+import { elementScale, fieldAt, ISOTACH_LEVELS, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=index-map';
 import {
   coldIsothermFeatures, heightFeatures, isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
   paintStreamlines,
