@@ -1,10 +1,10 @@
-import { WeatherMap } from './map.js?v=snow-lime';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=snow-lime';
+import { WeatherMap } from './map.js?v=snow-hue-one';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=snow-hue-one';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import {
   ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, cellIndex, fieldAt, colorFor, defaultRainPeriod, elementFrame, elementScale, isForecastTime, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, totalPrecipitation, totalSnowfall,
-} from './layers.js?v=snow-lime';
+} from './layers.js?v=snow-hue-one';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
