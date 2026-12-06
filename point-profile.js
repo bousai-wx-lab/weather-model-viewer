@@ -1,6 +1,7 @@
 import { MISSING, colorFor, elementScale, equivalentPotentialTemperature, fieldAt, reading, snowGrid, windDirection } from './layers.js?v=point-profile';
 import { addWindBarb } from './overlays.js?v=profile-controls';
-import { boundaryLayerStarts, dewPoint, pressureAtElevation, showalterParcel, soundingCurves, soundingProjection, surfaceParcel, wetBulb } from './profile-thermodynamics.js?v=marine-sounding';
+import { boundaryLayerStarts, dewPoint, pressureAtElevation, showalterParcel, soundingCurves, soundingProjection,
+  surfaceParcel, virtualTemperatureCelsius, wetBulb } from './profile-thermodynamics.js?v=virtual-temperature';
 
 const HOUR = 3600000;
 const ELEVATION_URL = 'https://cyberjapandata2.gsi.go.jp/general/dem/scripts/getelevation.php';
@@ -12,7 +13,12 @@ const upperBands = [[500, 1000], [300, 499], [100, 299]]
 const parcelColor = '#f7fafc';
 const editColor = '#b5ff62';
 const showalterColor = '#ffb76c';
-const parcelMarkers = [['LCL', 'lcl', '#a6f17d'], ['LFC', 'lfc', '#ffe580'], ['EL', 'el', '#f99de1']];
+const lfcColor = '#ffe580';
+const parcelMarkers = [['LCL', 'lcl', '#a6f17d'], ['LFC', 'lfc', lfcColor], ['EL', 'el', '#f99de1']];
+const virtualCurves = [
+  { field: 'environmentVirtual', label: '環境の仮温度', color: '#c3adff', dashes: [7, 3] },
+  { field: 'parcelVirtual', label: 'パーセルの仮温度', color: '#5cebd2', dashes: [2, 3] },
+];
 const elements = {
   temperature: { name: '気温', unit: '℃', digits: 1, surface: ['temperature'], upper: ['upper_temperature'], ground: '地上2 m' },
   rain: { name: '降水量', unit: 'mm', digits: 1, surface: ['rain'], ground: '地上' },
@@ -343,6 +349,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     const parcelControl = dom.querySelector('.profile-parcel-choice');
     const parcelSelect = parcelControl.querySelector('select');
     const edit = dom.querySelector('.profile-parcel-edit');
+    const virtualControl = dom.querySelector('.profile-virtual-temperature');
+    const virtualLines = virtualControl.querySelector('input');
     const chart = dom.querySelector('canvas');
     const note = dom.querySelector('.profile-graph-note');
     const reset = dom.querySelector('.profile-zoom-reset');
@@ -350,10 +358,10 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     const tip = dom.querySelector('.profile-tooltip');
     const horizontal = dom.querySelector('.profile-guide-x');
     const vertical = dom.querySelector('.profile-guide-y');
-    const card = { dom, chart, note, reset, remove, tip, horizontal, vertical, element, format, parcelSelect, edit, hits: [] };
+    const card = { dom, chart, note, reset, remove, tip, horizontal, vertical, element, format, parcelSelect, edit, virtualLines, hits: [] };
     resetZoom(card);
     select.parentElement.hidden = isSounding;
-    formatControl.hidden = parcelControl.hidden = edit.hidden = !isSounding;
+    formatControl.hidden = parcelControl.hidden = edit.hidden = virtualControl.hidden = !isSounding;
     if (isSounding) {
       format.addEventListener('change', () => {
         resetZoom(card);
@@ -378,6 +386,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
         }
         paint();
       });
+      virtualLines.addEventListener('change', () => paintCard(card));
     } else {
       select.replaceChildren(...graphElements.map((key) => new Option(elements[key].name + '（' + elements[key].unit + '）', key)));
       select.value = element;
@@ -1164,6 +1173,31 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     ctx.restore();
   }
 
+  function paintVirtualTemperatures(ctx, profile, lfc, x, y, addHit) {
+    ctx.save();
+    ctx.lineWidth = 1.8;
+    for (const { field, color, dashes } of virtualCurves) {
+      ctx.setLineDash(dashes);
+      line(ctx, profile.map((sample) => [x(virtualTemperatureCelsius(sample[field]), sample.pressure), y(sample.pressure)]), color);
+    }
+    if (lfc) {
+      const temperature = virtualTemperatureCelsius(lfc.parcelVirtual);
+      const px = x(temperature, lfc.pressure);
+      const py = y(lfc.pressure);
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#121922';
+      ctx.fill();
+      ctx.strokeStyle = lfcColor;
+      ctx.stroke();
+      const detail = lfc.virtualCrossing ? '仮温度の交点 ' + number(temperature, 1) + ' ℃'
+        : 'LCLですでに正の浮力';
+      addHit(px, py, 'LFC ' + markValue(lfc) + '\n' + detail);
+    }
+    ctx.restore();
+  }
+
   function pressureChart(card, ctx, width, height, spec, aloft, ground) {
     const element = card.element;
     const freezingScale = element === 'temperature';
@@ -1173,6 +1207,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     ] : [];
     const pressureTop = Number(levelLimit.value);
     const parcels = freezingScale ? parcelsForCurrentTime() : null;
+    const virtualProfile = card.virtualLines.checked ? parcels?.cape?.virtualProfile : null;
+    const showVirtual = virtualProfile?.length > 1 && virtualProfile[0].pressure > pressureTop;
     const bottomPressure = parcels?.start?.pressure > 1000 ? Math.ceil((parcels.start.pressure + 2) / 10) * 10 : 1000;
     const format = freezingScale ? card.format.value : 'emagram';
     const { pressureFraction, temperatureOffset } = soundingProjection(format, pressureTop, bottomPressure);
@@ -1192,11 +1228,21 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
         }
       }
     }
+    if (showVirtual) {
+      for (const sample of virtualProfile) {
+        if (sample.pressure < pressureTop) break;
+        for (const { field } of virtualCurves) {
+          values.push(virtualTemperatureCelsius(sample[field]) + temperatureOffset(sample.pressure));
+        }
+      }
+    }
     const current = aloft.map(({ readings }) => readings[session.position]);
     const groundText = ground ? spec.ground + ' ' + readingLabel(element, ground) : '';
     const diagram = freezingScale ? 'Sounding、' + card.format.selectedOptions[0].text : spec.name + 'の鉛直分布';
-    card.chart.setAttribute('aria-label', diagram + '、FT' + session.hours[session.position] + '。数値は表を参照。');
-    card.note.textContent = [groundText, current.some(Boolean) ? '' : 'この時刻の高層データはありません。'].filter(Boolean).join(' · ');
+    card.chart.setAttribute('aria-label', diagram + '、FT' + session.hours[session.position] +
+      (showVirtual ? '。環境とパーセルの仮温度線を表示' : '') + '。数値は表を参照。');
+    card.note.textContent = [groundText, current.some(Boolean) ? '' : 'この時刻の高層データはありません。',
+      card.virtualLines.checked && !showVirtual ? '表示範囲に比較できる仮温度データがありません。' : ''].filter(Boolean).join(' · ');
     const min = values.length ? Math.min(...values, ...(freezingScale ? [0] : [])) : 0;
     const max = values.length ? Math.max(...values, ...(freezingScale ? [0] : [])) : 1;
     const step = Math.max(10 ** -spec.digits, 10 ** Math.floor(Math.log10(Math.max((max - min) / 3, .1))));
@@ -1279,6 +1325,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
         ['気温', color, false, strokeWidth],
         ...related.map((curve) => [curve.name, curve.color, false, curve.strokeWidth]),
         [parcels.edited ? 'EDITパーセル' : '選択パーセル', parcels.edited ? editColor : parcelColor, true, 1.65],
+        ...(showVirtual ? virtualCurves.map(({ label, color: stroke }) => [label, stroke, true, 1.8]) : []),
         ['SSI 850→500 hPa', showalterColor, true, 1.65],
         ...soundingCurves().map((curve) => [curve.label, curve.color, Boolean(curve.dashes.length)]),
       ]) {
@@ -1332,6 +1379,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     if (parcels) {
       syncParcelControls(card, parcels);
       paintParcels(ctx, card, x, y, parcels, addHit);
+      if (showVirtual) paintVirtualTemperatures(ctx, virtualProfile, parcels.cape.lfc, x, y, addHit);
       if (view !== 'graphs') appendParcelMetrics(card.note, parcels);
     }
     ctx.restore();

@@ -7,6 +7,8 @@ const EPSILON = .622;
 const KAPPA = RD / CP;
 const LATENT_HEAT = 2500840;
 
+export const virtualTemperatureCelsius = (kelvin) => kelvin - KELVIN;
+
 export function soundingProjection(format, topPressure, bottomPressure) {
   const stuve = (pressure) => (pressure / 1000) ** KAPPA;
   const pressureFraction = format === 'stuve'
@@ -202,11 +204,15 @@ function buoyancyLayer(points, lclPressure) {
     if (lower.delta <= 0 && upper.delta <= 0) continue;
     if (lower.delta < 0 || upper.delta < 0) {
       const fraction = lower.delta / (lower.delta - upper.delta);
-      const crossing = { pressure: endpointPressure(lower.pressure, upper.pressure, fraction), delta: 0 };
+      const virtual = lower.parcelVirtual + fraction * (upper.parcelVirtual - lower.parcelVirtual);
+      const crossing = {
+        pressure: endpointPressure(lower.pressure, upper.pressure, fraction),
+        parcelVirtual: virtual, environmentVirtual: virtual, delta: 0,
+      };
       if (lower.delta < 0) lower = crossing;
       else upper = crossing;
     }
-    lfc ??= lower.pressure;
+    lfc ??= lower;
     el = upper.delta > 0 ? null : upper.pressure;
     cape += RD * (lower.delta + upper.delta) / 2 * Math.log(lower.pressure / upper.pressure);
   }
@@ -242,13 +248,21 @@ export function surfaceParcel(start, levels, environmentStart = start) {
     const upper = environment[layer + 1];
     const reference = upper ? lower.virtual + logFraction(pressure, lower.pressure, upper.pressure) *
       (upper.virtual - lower.virtual) : lower.virtual;
-    return { pressure, delta: virtual - reference };
+    return { pressure, parcelVirtual: virtual, environmentVirtual: reference, delta: virtual - reference };
   });
   const { cape, lfc, el } = buoyancyLayer(sampled, lcl.pressure);
   const mark = (pressure) => pressure === null ? null : { pressure, height: soundingHeight(heights, pressure) };
+  const levelOfFreeConvection = mark(lfc?.pressure ?? null);
+  if (lfc) {
+    // A shared vertex keeps the displayed crossing exact on all pressure projections.
+    const next = sampled.findIndex(({ pressure }) => pressure <= lfc.pressure);
+    if (sampled[next]?.pressure !== lfc.pressure) sampled.splice(next, 0, lfc);
+    levelOfFreeConvection.parcelVirtual = lfc.parcelVirtual;
+    levelOfFreeConvection.virtualCrossing = lfc.delta === 0;
+  }
   const complete = environment.length > 1 && top <= 100;
   return {
-    ...start, trace, lcl: mark(lcl.pressure), lfc: mark(lfc), el: mark(el),
+    ...start, trace, virtualProfile: sampled, lcl: mark(lcl.pressure), lfc: levelOfFreeConvection, el: mark(el),
     cape: lfc !== null || complete ? cape : null,
     incomplete: !complete || (lfc !== null && el === null),
     dryApproximation,

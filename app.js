@@ -1,7 +1,7 @@
 import { WeatherMap } from './map.js?v=marine-sounding';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=viewer-controls';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
-import { createPointProfile } from './point-profile.js?v=marine-sounding';
+import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import {
   ELEMENTS, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation, totalSnowfall,
 } from './layers.js?v=point-profile';
