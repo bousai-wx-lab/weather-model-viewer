@@ -303,10 +303,10 @@ async function batch(items, read, signal) {
   signal?.throwIfAborted();
 }
 
-export async function pointFields(key, domain, run, point, fields, minLevel, signal) {
+export async function pointFields(key, domain, run, point, fields, [minLevel, maxLevel], signal) {
   const spec = SPEC[key][domain];
   const cell = cellIndex(spec.grid, point);
-  const rowLevels = spec.levels?.filter((level) => level >= minLevel) ?? [null];
+  const rowLevels = spec.levels?.filter((level) => level >= minLevel && level <= maxLevel) ?? [null];
   const rows = rowLevels.map((level) => ({ level, fields: {} }));
   if (!cell || !fields.length) return { rows, cell, failed: false };
   const runTime = Date.parse(run);

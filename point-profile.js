@@ -1,4 +1,4 @@
-import { equivalentPotentialTemperature, fieldAt, reading, snowGrid, windDirection } from './layers.js?v=point-profile';
+import { MISSING, equivalentPotentialTemperature, fieldAt, reading, snowGrid, windDirection } from './layers.js?v=point-profile';
 
 const HOUR = 3600000;
 const elements = {
@@ -10,6 +10,19 @@ const elements = {
   height: { name: '高度', unit: 'm', digits: 0, upper: ['height'] },
   theta_e: { name: '相当温位', unit: 'K', digits: 0, upper: ['upper_temperature', 'upper_humidity'] },
 };
+const fieldsByDomain = Object.fromEntries(['surface', 'upper'].map((domain) =>
+  [domain, [...new Set(Object.values(elements).flatMap((spec) => spec[domain] ?? []))]]));
+
+export function interpolateUpper(samples) {
+  return Float32Array.from(samples, (value, hour) => {
+    const offset = hour % 3;
+    if (!offset) return value;
+    const before = samples[hour - offset];
+    const after = samples[hour + 3 - offset];
+    if (!Number.isFinite(before) || !Number.isFinite(after) || before === MISSING || after === MISSING) return MISSING;
+    return before + (after - before) * offset / 3;
+  });
+}
 
 function number(value, digits) {
   const factor = 10 ** digits;
@@ -51,6 +64,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   const selector = get('profile-element');
   const allLevels = get('profile-all-levels');
   const viewport = get('profile-viewport');
+  const scroll = get('profile-scroll-slider');
   const table = get('profile-table');
   const chart = get('profile-chart');
   const previous = get('profile-prev');
@@ -60,7 +74,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   let request;
   let session;
   let rows = [];
-  let clock;
+  let groups = {};
+  let clock = [];
   let buttons = new Map();
   let active = -1;
 
@@ -71,12 +86,19 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     session = undefined;
     onClose();
   });
-  selector.addEventListener('change', load);
+  selector.addEventListener('change', updateGraph);
   allLevels.addEventListener('change', load);
   previous.addEventListener('click', () => step(-1));
   next.addEventListener('click', () => step(1));
   get('profile-retry').addEventListener('click', load);
-  new ResizeObserver(() => { if (dialog.open && session) paint(); }).observe(chart);
+  viewport.addEventListener('scroll', syncSlider, { passive: true });
+  scroll.addEventListener('input', () => { viewport.scrollTop = scroll.valueAsNumber; });
+  const resize = new ResizeObserver(() => {
+    if (dialog.open && session) paint();
+    syncSlider();
+  });
+  resize.observe(chart);
+  resize.observe(viewport);
 
   function open(context) {
     request?.abort();
@@ -84,8 +106,17 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     const initialHour = context.hour;
     const hours = Array.from({ length: Math.floor(39 / context.interval) + 1 }, (_, i) => i * context.interval);
     session = { ...context, hours, run, runLabel: context.run, position: hours.reduce((best, hour, i) =>
-      Math.abs(hour - initialHour) < Math.abs(hours[best] - initialHour) ? i : best, 0), cache: new Map() };
+      Math.abs(hour - initialHour) < Math.abs(hours[best] - initialHour) ? i : best, 0) };
     get('profile-location').textContent = context.label + ' · 初期値 ' + formatTime(run) + ' JST · ' + context.coordinates;
+    get('profile-interpolation').hidden = context.key !== 'msm';
+    groups = {};
+    rows = [];
+    makeHeading();
+    for (const body of [...table.tBodies]) body.remove();
+    viewport.hidden = chart.hidden = scroll.hidden = true;
+    graphNote.textContent = '';
+    previous.disabled = next.disabled = true;
+    get('profile-ft').textContent = '';
     if (!dialog.open) dialog.showModal();
     load();
   }
@@ -96,62 +127,60 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     const controller = new AbortController();
     request = controller;
     const { signal } = controller;
-    const element = selector.value;
-    const spec = elements[element];
-    const minLevel = allLevels.checked ? 100 : 300;
-    allLevels.disabled = !spec.upper;
     const context = session;
-    const cacheKey = [element, spec.upper ? minLevel : 0].join('/');
-    const saved = context.cache.get(cacheKey);
-    if (saved) {
-      setData(saved);
-      return;
-    }
-    status.textContent = '地点データを取得中…';
+    const extended = allLevels.checked;
+    const needed = [
+      { name: 'ground', domain: 'surface', levels: [0, 0] },
+      { name: 'upper', domain: 'upper', levels: [300, 1000] },
+      ...(extended ? [{ name: 'extra', domain: 'upper', levels: [100, 299] }] : []),
+    ].filter(({ name }) => !context[name] || context[name].failed);
+    allLevels.disabled = true;
+    if (needed.length) status.textContent = '地点データを取得中…';
     get('profile-retry').hidden = true;
-    viewport.hidden = chart.hidden = true;
-    graphNote.textContent = '';
-    previous.disabled = next.disabled = true;
-    get('profile-ft').textContent = '';
     try {
-      const { pointFields } = await archiveModule();
-      const empty = { rows: [], cell: null, failed: false };
-      const read = (domain) => spec[domain]
-        ? pointFields(context.key, domain, context.runLabel, context.point, spec[domain], minLevel, signal) : empty;
-      const [ground, upper] = await Promise.all([read('surface'), read('upper')]);
+      if (needed.length) {
+        const { pointFields } = await archiveModule();
+        signal.throwIfAborted();
+        await Promise.all(needed.map(async ({ name, domain, levels }) => {
+          context[name] = await pointFields(context.key, domain, context.runLabel, context.point, fieldsByDomain[domain], levels, signal);
+        }));
+      }
       if (signal.aborted) return;
-      const result = { ground, upper };
-      if (!ground.failed && !upper.failed) context.cache.set(cacheKey, result);
-      setData(result);
+      setData(context.ground, context.upper, extended ? context.extra : null);
     } catch {
       if (!signal.aborted) {
         status.textContent = '地点データを取得できませんでした。';
         get('profile-retry').hidden = false;
       }
+    } finally {
+      if (!signal.aborted) allLevels.disabled = false;
     }
   }
 
-  function setData({ ground, upper }) {
-    const element = selector.value;
-    const spec = elements[element];
-    rows = [...upper.rows].reverse().concat(ground.rows).map((row) =>
-      ({ level: row.level, readings: valuesFor(element, row, session.hours) }));
-    const has = (list, i) => list.some(({ readings }) => readings[i] !== null);
-    const upperRows = rows.filter(({ level }) => level !== null);
-    const available = upperRows.some(({ readings }) => readings.some(Boolean)) ? upperRows : rows;
-    clock = session.hours.map((_, i) => i).filter((i) => has(available, i));
-    if (clock.length && !clock.includes(session.position)) {
-      session.position = clock.reduce((nearest, position) =>
-        Math.abs(position - session.position) < Math.abs(nearest - session.position) ? position : nearest);
-    }
-    const failed = ground.failed || upper.failed;
+  function setData(ground, upper, extra) {
+    const aloft = [...upper.rows, ...(extra?.rows ?? [])].reverse().map(({ level, fields }) => ({
+      level,
+      fields: session.key === 'msm' ? Object.fromEntries(
+        Object.entries(fields).map(([name, samples]) => [name, interpolateUpper(samples)])) : fields,
+    }));
+    groups = Object.fromEntries(Object.entries(elements).map(([element, spec]) => {
+      const source = [...(spec.upper ? aloft : []), ...(spec.surface ? ground.rows : [])];
+      return [element, source.map((row) => ({ level: row.level, readings: valuesFor(element, row, session.hours) }))];
+    }));
+    const failed = ground.failed || upper.failed || extra?.failed;
     get('profile-retry').hidden = !failed;
     const cellLabel = ({ cell }, label) => cell ? label + ' ' + cell.coordinates[1].toFixed(3) + '°N ' +
       cell.coordinates[0].toFixed(3) + '°E' : '';
     const sampled = [cellLabel(ground, '地上格子'), cellLabel(upper, '高層格子')].filter(Boolean);
-    const notes = clock.length ? sampled : [sampled.length ? '選択した要素の配信値がありません。' : '地点がモデルの表示範囲外です。'];
+    const hasData = Object.values(groups).some((group) => group.some(({ readings }) => readings.some(Boolean)));
+    const notes = hasData ? sampled : [sampled.length ? 'この地点の配信値がありません。' : '地点がモデルの表示範囲外です。'];
     if (failed) notes.push('一部のデータを取得できませんでした。');
     status.textContent = notes.join(' · ');
+    fillTable();
+    updateGraph();
+  }
+
+  function makeHeading() {
     const columns = session.hours.map((hour, i) => ({ hour, i })).reverse();
     const heading = document.createElement('tr');
     buttons = new Map();
@@ -170,25 +199,72 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       th.append(button);
       heading.append(th);
     }
-    heading.append(rowLabel(spec.unit, 'col'));
-    const body = rows.map(({ level, readings }) => {
-      const row = document.createElement('tr');
-      for (const { i } of columns) {
-        const td = document.createElement('td');
-        td.dataset.column = i;
-        const value = readings[i];
-        td.textContent = value?.label ?? '—';
-        if (value?.noSnow) td.title = '降雪なし';
-        row.append(td);
-      }
-      row.append(rowLabel(level === null ? spec.ground : level + ' hPa', 'row'));
-      return row;
-    });
+    heading.append(rowLabel('要素・気圧面', 'col'));
     table.tHead.replaceChildren(heading);
-    table.tBodies[0].replaceChildren(...body);
+  }
+
+  function fillTable() {
+    const first = viewport.hidden;
+    const left = viewport.scrollLeft;
+    const top = viewport.scrollTop;
+    const bodies = Object.entries(elements).map(([element, spec]) => {
+      const body = document.createElement('tbody');
+      body.dataset.element = element;
+      const heading = document.createElement('tr');
+      heading.className = 'profile-group';
+      const space = document.createElement('td');
+      space.colSpan = session.hours.length;
+      const name = rowLabel(spec.name + '（' + spec.unit + '）', 'rowgroup');
+      heading.append(space, name);
+      body.append(heading);
+      for (const { level, readings } of groups[element]) {
+        const row = document.createElement('tr');
+        for (let i = readings.length - 1; i >= 0; i -= 1) {
+          const td = document.createElement('td');
+          td.dataset.column = i;
+          const value = readings[i];
+          td.textContent = value?.label ?? '—';
+          if (value?.noSnow) td.title = '降雪なし';
+          if (value && level !== null && interpolated(i)) {
+            td.classList.add('profile-interpolated');
+            const mark = document.createElement('sup');
+            mark.textContent = '＊';
+            mark.title = '時刻間の線形補間';
+            td.append(mark);
+          }
+          row.append(td);
+        }
+        row.append(rowLabel(level === null ? spec.ground : level + ' hPa', 'row'));
+        body.append(row);
+      }
+      return body;
+    });
+    table.replaceChildren(table.caption, table.tHead, ...bodies);
     viewport.hidden = chart.hidden = false;
-    viewport.scrollLeft = viewport.scrollWidth;
+    viewport.scrollLeft = first ? viewport.scrollWidth : left;
+    viewport.scrollTop = first ? 0 : top;
     active = -1;
+    syncSlider();
+  }
+
+  function syncSlider() {
+    const max = viewport.scrollHeight - viewport.clientHeight;
+    scroll.hidden = viewport.hidden;
+    scroll.disabled = max <= 0;
+    scroll.max = String(Math.max(0, max));
+    scroll.value = String(viewport.scrollTop);
+  }
+
+  function interpolated(i) {
+    return session.key === 'msm' && session.hours[i] % 3 !== 0;
+  }
+
+  function updateGraph() {
+    if (!session || viewport.hidden) return;
+    rows = groups[selector.value];
+    const upperRows = rows.filter(({ level }) => level !== null);
+    const available = upperRows.some(({ readings }) => readings.some(Boolean)) ? upperRows : rows;
+    clock = session.hours.map((_, i) => i).filter((i) => available.some(({ readings }) => readings[i] !== null));
     show(session.position, false);
   }
 
@@ -267,10 +343,11 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     const values = aloft.flatMap(({ readings }) => readings.filter(Boolean).map(({ value }) => value));
     const current = aloft.map(({ readings }) => readings[session.position]);
     const groundText = ground ? spec.ground + ' ' + ground.label + ' ' + spec.unit : '';
-    chart.setAttribute('aria-label', spec.name + 'の鉛直分布、FT' + session.hours[session.position] + '。数値は右の表を参照。');
-    graphNote.textContent = [groundText, current.some(Boolean)
-      ? selector.value === 'wind' ? '矢印は風が吹いてくる方角' : ''
-      : 'この時刻の高層データはありません。'].filter(Boolean).join(' · ');
+    chart.setAttribute('aria-label', spec.name + 'の鉛直分布、FT' + session.hours[session.position] + '。数値は表を参照。');
+    const hasUpper = current.some(Boolean);
+    graphNote.textContent = [groundText, hasUpper && interpolated(session.position) ? '高層は時刻間の補間値' : '',
+      hasUpper ? selector.value === 'wind' ? '矢印は風が吹いてくる方角' : ''
+        : 'この時刻の高層データはありません。'].filter(Boolean).join(' · ');
     const min = values.length ? Math.min(...values) : 0;
     const max = values.length ? Math.max(...values) : 1;
     const step = Math.max(10 ** -spec.digits, 10 ** Math.floor(Math.log10(Math.max((max - min) / 3, .1))));
@@ -297,10 +374,11 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     }
     ctx.fillText(spec.unit, width - 35, height - 5);
     const points = aloft.map(({ level }, j) => current[j] ? [x(current[j].value), y(level)] : null);
-    line(ctx, points, '#8ae0df');
+    const color = interpolated(session.position) ? '#adbefa' : '#8ae0df';
+    line(ctx, points, color);
     for (const [j, point] of points.entries()) {
       if (!point) continue;
-      ctx.fillStyle = '#8ae0df';
+      ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(...point, 3, 0, Math.PI * 2);
       ctx.fill();
