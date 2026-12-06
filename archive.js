@@ -390,6 +390,30 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
   return { rows, cell, failed };
 }
 
+export async function marinePointFields(key, run, point, seaAt, signal) {
+  const { grid } = SPEC[key].surface;
+  const center = cellIndex(grid, point);
+  if (!center) return null;
+  const [, , dx, dy] = grid;
+  const [lon, lat] = center.coordinates;
+  const lonScale = Math.cos(point[1] * Math.PI / 180);
+  const candidates = [-1, 0, 1].flatMap((row) => [-1, 0, 1].map((col) => [lon + col * dx, lat + row * dy]))
+    .filter((candidate) => cellIndex(grid, candidate))
+    .sort((a, b) => distance(a) - distance(b));
+  function distance([x, y]) {
+    return Math.hypot((x - point[0]) * lonScale, y - point[1]);
+  }
+  let lookupFailed = false;
+  for (const candidate of candidates) {
+    signal.throwIfAborted();
+    const marine = await seaAt(candidate).catch(() => { lookupFailed = true; return false; });
+    signal.throwIfAborted();
+    if (marine) return pointFields(key, 'surface', run, candidate, ['pressure', 'temperature', 'humidity'], [0, 0], signal);
+  }
+  if (lookupFailed) throw new Error('Marine grid lookup unavailable');
+  return null;
+}
+
 export function surfaceTemperatureSeries(key, run, ends) {
   return cached(temperatureSeriesCache, 1, key + '/' + run + '/' + ends.join(','), async () => {
     const spec = SPEC[key].surface;

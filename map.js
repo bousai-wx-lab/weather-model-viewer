@@ -1,4 +1,4 @@
-import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
+import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=marine-sounding';
 import { elementScale, fieldAt, ISOTACH_LEVELS, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=point-profile';
 import {
   coldIsothermFeatures, heightFeatures, isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
@@ -165,9 +165,14 @@ export class WeatherMap {
 
   setGeometry(geometry) {
     this.land = makePath(geometry.coast, true);
+    this.ocean = makePath(geometry.ocean ?? [], true);
     this.borders = makePath(geometry.prefectures, false);
     this.contourLand = null;
     this.draw();
+  }
+
+  async seaAt(point) {
+    return (this.ocean && containsGeographicPoint(this.ocean, point)) || coastalSeaAt(point);
   }
 
   copyDisplayFrom(source) {

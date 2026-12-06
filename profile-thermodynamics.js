@@ -111,6 +111,66 @@ function virtualTemperature(temperature, ratio) {
   return (temperature + KELVIN) * (1 + ratio / EPSILON) / (1 + ratio);
 }
 
+function levelAt(levels, pressure) {
+  const index = levels.findIndex((level) => level.pressure <= pressure);
+  if (index < 0) return null;
+  const upper = levels[index];
+  if (upper.pressure === pressure) return upper;
+  if (!index) return null;
+  const lower = levels[index - 1];
+  const fraction = logFraction(pressure, lower.pressure, upper.pressure);
+  const interpolate = (field) => lower[field] + fraction * (upper[field] - lower[field]);
+  return { pressure, temperature: interpolate('temperature'), dewpoint: interpolate('dewpoint'), height: interpolate('height') };
+}
+
+// Same parcel definitions as SHARPpy, with the Viewer’s own thermodynamic integrator.
+export function boundaryLayerStarts(surface, levels) {
+  if (!surface || !condensationLevel(surface.pressure, surface.temperature, surface.dewpoint)) return {};
+  const pressure = surface.pressure;
+  const profile = [surface, ...levels.filter((level) => level.pressure < pressure)];
+  const layer = (depth) => {
+    const top = levelAt(profile, pressure - depth);
+    if (!top) return [];
+    const samples = [...profile.filter((level) => level.pressure > top.pressure), top];
+    return samples.every(({ pressure, temperature, dewpoint }) => condensationLevel(pressure, temperature, dewpoint))
+      ? samples : [];
+  };
+  const mixedLayer = layer(100);
+  const unstableLayer = layer(300);
+  const starts = {};
+  if (mixedLayer.length) {
+    const potential = (level) => (level.temperature + KELVIN) * (1000 / level.pressure) ** KAPPA;
+    let theta = 0;
+    let mixing = 0;
+    for (let i = 1; i < mixedLayer.length; i += 1) {
+      const [bottom, top] = [mixedLayer[i - 1], mixedLayer[i]];
+      const weight = (bottom.pressure - top.pressure) / 200;
+      theta += (potential(bottom) + potential(top)) * weight;
+      mixing += (humidityRatio(bottom.pressure, bottom.dewpoint) + humidityRatio(top.pressure, top.dewpoint)) * weight;
+    }
+    const dewpoint = mixingTemperature(pressure, mixing);
+    const temperature = theta * (pressure / 1000) ** KAPPA - KELVIN;
+    const top = mixedLayer.at(-1);
+    const forecast = (top.temperature + KELVIN + 2) * (pressure / top.pressure) ** KAPPA - KELVIN;
+    starts.ml = { ...surface, temperature, dewpoint: Math.min(dewpoint, temperature) };
+    starts.fcst = { ...surface, temperature: forecast, dewpoint: Math.min(dewpoint, forecast) };
+  }
+  if (unstableLayer.length) {
+    let best = -Infinity;
+    for (let offset = 0; offset <= 300; offset += 1) {
+      const sample = levelAt(unstableLayer, pressure - offset);
+      const lcl = condensationLevel(sample.pressure, sample.temperature, sample.dewpoint);
+      if (!lcl) continue;
+      const score = moistTemperature(lcl.temperature, lcl.pressure, 1000);
+      if (score > best) {
+        best = score;
+        starts.mu = sample;
+      }
+    }
+  }
+  return starts;
+}
+
 function parcelTrace(start, top, lcl, stops = []) {
   const range = Math.log(start.pressure / top);
   const count = Math.ceil(range / .0125);
@@ -154,10 +214,12 @@ function buoyancyLayer(points, lclPressure) {
 }
 
 // The first LFC and last EL bound the positive-buoyancy layers of the surface parcel.
-export function surfaceParcel(start, levels) {
+export function surfaceParcel(start, levels, environmentStart = start) {
   const lcl = condensationLevel(start.pressure, start.temperature, start.dewpoint);
   if (!lcl) return null;
-  const environment = [{ ...start, virtual: virtualTemperature(start.temperature, humidityRatio(start.pressure, start.dewpoint)) }];
+  const ratioAtStart = humidityRatio(environmentStart.pressure, environmentStart.dewpoint);
+  if (!Number.isFinite(ratioAtStart) || !Number.isFinite(environmentStart.temperature)) return null;
+  const environment = [{ ...environmentStart, virtual: virtualTemperature(environmentStart.temperature, ratioAtStart) }];
   let dryApproximation = false;
   for (const level of levels) {
     if (!(level.pressure < start.pressure)) continue;
@@ -169,7 +231,7 @@ export function surfaceParcel(start, levels) {
       virtual: virtualTemperature(level.temperature, Number.isFinite(ratio) ? ratio : 0) });
   }
 
-  const heights = [start, ...levels.filter((level) => level.pressure < start.pressure)];
+  const heights = [environmentStart, ...levels.filter((level) => level.pressure < start.pressure)];
   const top = environment.at(-1).pressure;
   const drawingTop = levels.filter((level) => Number.isFinite(level.temperature)).at(-1)?.pressure;
   const trace = parcelTrace(start, Math.min(top, drawingTop ?? top), lcl, environment.map((level) => level.pressure));
@@ -184,7 +246,7 @@ export function surfaceParcel(start, levels) {
   });
   const { cape, lfc, el } = buoyancyLayer(sampled, lcl.pressure);
   const mark = (pressure) => pressure === null ? null : { pressure, height: soundingHeight(heights, pressure) };
-  const complete = top <= 100;
+  const complete = environment.length > 1 && top <= 100;
   return {
     ...start, trace, lcl: mark(lcl.pressure), lfc: mark(lfc), el: mark(el),
     cape: lfc !== null || complete ? cape : null,

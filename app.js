@@ -1,7 +1,7 @@
-import { WeatherMap } from './map.js?v=viewer-controls';
+import { WeatherMap } from './map.js?v=marine-sounding';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=viewer-controls';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
-import { createPointProfile } from './point-profile.js?v=viewer-controls';
+import { createPointProfile } from './point-profile.js?v=marine-sounding';
 import {
   ELEMENTS, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation, totalSnowfall,
 } from './layers.js?v=point-profile';
@@ -41,7 +41,7 @@ const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'nu
 const timeOnly = new Intl.DateTimeFormat('ja-JP', formatOptions);
 const dayOnly = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=profile-location');
+const archiveModule = () => import('./archive.js?v=marine-sounding');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_ELEMENTS = { surface: 'rain', upper: 'height' };
@@ -94,7 +94,7 @@ const profileMap = new WeatherMap(byId('profile-map'), byId('profile-map-motion'
 const profile = createPointProfile(byId('profile-dialog'), archiveModule, jstProfile, () => {
   map.setPin(null);
   if (profileMode.getAttribute('aria-pressed') === 'true') canvas.focus({ preventScroll: true });
-});
+}, (point) => map.seaAt(point));
 byId('profile-map-zoom-in').addEventListener('click', () => profileMap.zoom(1.45));
 byId('profile-map-zoom-out').addEventListener('click', () => profileMap.zoom(1 / 1.45));
 

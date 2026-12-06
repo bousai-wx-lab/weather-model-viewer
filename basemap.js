@@ -247,7 +247,10 @@ function readLayer(bytes, tile, paths) {
     const geometry = feature.get(4);
     if (!(geometry instanceof Uint8Array)) continue;
     if (name === 'WA' && feature.get(3) === 3) {
-      decodeGeometry(geometry, paths.water, extent, project);
+      const water = new Path2D();
+      decodeGeometry(geometry, water, extent, project);
+      paths.water.addPath(water);
+      if (featureCode(feature.get(2), keys, values) === 5101) paths.sea.addPath(water);
       hasGeometry = true;
     }
     if (name === 'Cstline' && feature.get(3) === 2) {
@@ -265,12 +268,40 @@ function readLayer(bytes, tile, paths) {
 }
 
 export function decodeBasemap(buffer, tile) {
-  const paths = { water: new Path2D(), coast: new Path2D(), boundaries: new Path2D(), hasCoast: false };
+  const paths = { water: new Path2D(), sea: new Path2D(), coast: new Path2D(), boundaries: new Path2D(), hasCoast: false };
   let coverage = false;
   for (const [key, layer] of new Protobuf(new Uint8Array(buffer)).fields()) {
     if (key === 3) coverage = readLayer(layer, tile, paths) || coverage;
   }
   return coverage ? paths : null;
+}
+
+const vectorArchive = new MapArchive();
+const coastalTiles = new Map();
+let geographicContext;
+
+export function containsGeographicPoint(path, [lon, lat]) {
+  geographicContext ??= document.createElement('canvas').getContext('2d');
+  return geographicContext.isPointInPath(path, lon, lat, 'evenodd');
+}
+
+export async function coastalSeaAt(point) {
+  const z = 12;
+  const count = 2 ** z;
+  const x = Math.floor(xIndex(point[0], count));
+  const y = Math.floor(yIndex(point[1], count));
+  const key = x + '/' + y;
+  if (!coastalTiles.has(key)) {
+    if (coastalTiles.size >= 24) coastalTiles.delete(coastalTiles.keys().next().value);
+    const tile = { z, x, y, count };
+    const pending = vectorArchive.tile(tile).then((bytes) => bytes ? decodeBasemap(bytes, tile) : null).catch((error) => {
+      if (coastalTiles.get(key) === pending) coastalTiles.delete(key);
+      throw error;
+    });
+    coastalTiles.set(key, pending);
+  }
+  const paths = await coastalTiles.get(key);
+  return paths !== null && containsGeographicPoint(paths.sea, point);
 }
 
 const RASTER_ROOT = 'https://cyberjapandata.gsi.go.jp/xyz/';
@@ -386,11 +417,10 @@ class TileCache {
 
 export class BasemapTiles extends TileCache {
   constructor(onChange) {
-    const archive = new MapArchive();
     super(onChange, {
       min: 7, max: 16, parallel: 6, cap: MAX_CACHE,
       load: async (tile) => {
-        const bytes = await archive.tile(tile);
+        const bytes = await vectorArchive.tile(tile);
         return bytes ? decodeBasemap(bytes, tile) : null;
       },
     });

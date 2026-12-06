@@ -269,6 +269,8 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .profile-thermal-key span.dashed::before { border-top-style: dashed; }
 .profile-parcel-metrics { display: flex; flex-wrap: wrap; gap: 1px 9px; margin-block: 2px;
   font-size: 11px; font-variant-numeric: tabular-nums; }
+.profile-parcel-metrics [data-active-parcel] { text-decoration: underline; text-underline-offset: 2px; }
+.profile-parcel-edit[aria-pressed="true"] { color: #b5ff62; border-color: #88bc55; background: #24391e; }
 .profile-parcel-source { display: block; font-size: 10px; }
 .profile-context { display: grid; grid-template-rows: auto minmax(200px, 1fr); gap: 7px; min-width: 0; overflow: auto; }
 .profile-analysis, .profile-location-map { min-width: 0; padding: 8px; border: 1px solid #344350;
@@ -294,6 +296,8 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .profile-plot canvas { display: block; width: 100%; height: 100%; }
 .profile-plot canvas.profile-pan-ready { cursor: grab; }
 .profile-plot canvas.profile-panning { cursor: grabbing; }
+.profile-plot canvas.profile-edit-ready { cursor: ew-resize; touch-action: none; }
+.profile-plot canvas.profile-edit-dragging { cursor: grabbing; }
 .profile-tooltip, .profile-guide { position: absolute; pointer-events: none; }
 .profile-tooltip { z-index: 2; max-width: calc(100% - 4px); white-space: pre-line; font-size: 11px; padding: 3px 5px;
   background: #121923; color: #f1f6fa; border: 1px solid #63788c; border-radius: 4px; }

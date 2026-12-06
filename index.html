@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=viewer-controls">
-  <script src="app.js?v=viewer-controls" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=marine-sounding">
+  <script src="app.js?v=marine-sounding" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -279,7 +279,7 @@
       </p>
       <div class="profile-display" role="group" aria-label="表示する内容">
         <button type="button" data-profile-view="table" aria-pressed="false" autofocus>表のみ</button>
-        <button type="button" data-profile-view="graphs" aria-pressed="false">グラフのみ</button>
+        <button type="button" data-profile-view="graphs" aria-pressed="false">Soundingのみ</button>
         <button type="button" data-profile-view="both" aria-pressed="true">両方</button>
       </div>
       <label class="profile-levels">高層
@@ -354,7 +354,7 @@
   <template id="profile-chart-template">
     <section class="profile-chart-card">
       <div class="profile-chart-controls">
-        <label>要素 <select class="profile-chart-element"></select></label>
+        <label class="profile-chart-element-control">要素 <select class="profile-chart-element"></select></label>
         <label class="profile-sounding-format" hidden>形式
           <select>
             <option value="emagram">エマグラム</option>
@@ -362,6 +362,16 @@
             <option value="stuve">Stüve</option>
           </select>
         </label>
+        <label class="profile-parcel-choice" hidden>出発点
+          <select>
+            <option value="sfc">SFC（地表）</option>
+            <option value="ml">ML（混合層）</option>
+            <option value="fcst">FCST（昇温時）</option>
+            <option value="mu">MU（最不安定）</option>
+            <optgroup label="気圧面"></optgroup>
+          </select>
+        </label>
+        <button class="profile-parcel-edit" type="button" aria-pressed="false" hidden>EDIT</button>
         <button class="profile-zoom-reset" type="button" hidden>倍率を戻す</button>
         <button class="profile-chart-remove" type="button" aria-label="このグラフを閉じる" hidden>×</button>
       </div>
@@ -420,8 +430,16 @@
     <p>初期値はモデル計算の開始時刻です。右の「最新」で、選択中のモデルと地上・上層の最新の初期値に戻れます。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
     <p>「期間総降雪量」は、指定した期間の各時刻の降水量と地上気温から推定した降雪量を積算します。単位はcmです。途中に降雪量を推定できない時間帯がある格子は灰色で表示します。</p>
-    <p>「Sounding」を選んで地図をクリックすると、同じモデル・初期値のFT0〜39を右から左へ並べた表が開きます。表のみ・グラフのみ・両方を選べます。グラフのみの初期表示は100 hPaまでの気温グラフです。解析結果と地点地図を折りたたむと、グラフに画面幅を使えます。「グラフを追加」で別の要素を並べられます。地点地図にはSoundingを開いたときの気象レイヤーを表示し、クリック・タップで解析地点を変更できます。気温グラフの「形式」で、エマグラム・Skew‑T log‑P・Stüveを切り替えられます。グラフはホイールで拡大・縮小し、拡大後はドラッグで移動できます。カーソルを置くと値と軸への補助線が出ます。降水・降雪・地上気圧は表で確認できます。地上気圧は海面更正気圧・気温・モデル格子の標高から推定します。「表に地点標高相当の気圧」を選ぶと、クリック地点の国土地理院の標高を挟む気圧面の高度から、同じ標高での気圧を内挿して表示します。グラフでは選んだ時刻のモデル高度を赤い km 目盛りで気圧軸に併記します。表のみ・両方の初期表示は500 hPaまでです。高層の表示範囲は500・300・100 hPaから選べます。MSMの高層は前後の3時間値がそろう区間を1時間刻みに内挿し、風は東西・南北成分から風向・風速を求めます。GSMは6時間刻みです。</p>
-    <p>地点の気温グラフの白い破線は、地上2 mの気温・露点を出発点とする地上パーセルです。クリック地点の国土地理院の標高を高層のジオポテンシャル高度に対応させ、1000 hPa面より低い地点は1000 hPa面を基準に気温を使って地表気圧を推定します。LCLまでは乾燥断熱、その先は湿潤擬断熱で持ち上げ、SBCAPEはLFC以降の正の浮力を仮温度で積分します。LCL・LFC・ELの高度は海抜です。取得できた範囲で積分が途切れる場合は参考値と表示します。SSIは500 hPaの環境気温から、850 hPaの空気塊を500 hPaまで断熱的に持ち上げた気温を引いた値です。</p>
+    <p>「Sounding」を選んで地図をクリックすると、同じモデル・初期値のFT0〜39を右から左へ並べた表が開きます。表のみ・Soundingのみ・両方を選べます。Soundingのみの初期表示は100 hPaまでです。解析結果と地点地図を折りたたむと、グラフに画面幅を使えます。「グラフを追加」で別の要素を並べられます。地点地図にはSoundingを開いたときの気象レイヤーを表示し、クリック・タップで解析地点を変更できます。「形式」でエマグラム・Skew‑T log‑P・Stüveを切り替えられます。グラフはホイールで拡大・縮小し、拡大後はドラッグで移動できます。カーソルを置くと値と軸への補助線が出ます。降水・降雪・地上気圧は表で確認できます。地上気圧は海面更正気圧・気温・モデル格子の標高から推定します。「表に地点標高相当の気圧」を選ぶと、クリック地点の国土地理院の標高を挟む気圧面の高度から、同じ標高での気圧を内挿して表示します。グラフでは選んだ時刻のモデル高度を赤い km 目盛りで気圧軸に併記します。表のみ・両方の初期表示は500 hPaまでです。高層の表示範囲は500・300・100 hPaから選べます。MSMの高層は前後の3時間値がそろう区間を1時間刻みに内挿し、風は東西・南北成分から風向・風速を求めます。GSMは6時間刻みです。</p>
+    <p>白い破線は選んだ出発点から持ち上げるパーセルです。陸上のSFCでは国土地理院の標高を高層のジオポテンシャル高度に対応させ、1000 hPa面より低い地点では気温を使って地表気圧を推定します。海上のSFCは標高0 mとし、選択地点に近い海上のモデル格子から、同じ時刻の海面更正気圧と2 m気温・湿度を使います。沿岸の判定は国土地理院最適化ベクトルタイル、沖合の判定は<a href="https://www.naturalearthdata.com/downloads/10m-physical-vectors/">Natural Earthの海域データ</a>を使います。</p>
+    <ul>
+      <li>SFCは地表の気温と露点を使います。</li>
+      <li>MLは地表から100 hPaの層で温位と水蒸気混合比を平均します。</li>
+      <li>FCSTは地表より100 hPa上の気温に2℃を加えて地表へ乾燥断熱で戻し、同じ層の平均混合比と組み合わせます。</li>
+      <li>MUは地表から300 hPaの層で湿球温位が最も高い空気を選びます。</li>
+      <li>気圧面を選ぶと、その面の気温と露点を出発点にします。</li>
+    </ul>
+    <p>各方式の出発点は<a href="https://github.com/sharppy/SHARPpy/blob/main/sharppy/sharptab/params.py">SHARPpy</a>を参照しています。EDITで気温・露点の丸を左右にドラッグすると、同じ出発気圧と環境プロファイルで仮の解析を行えます。LCLまでは乾燥断熱、その先は湿潤擬断熱で持ち上げ、CAPEはLFC以降の正の浮力を仮温度で積分します。LCL・LFC・ELの高度は海抜です。取得できた範囲で積分が途切れる場合は参考値です。SSIは500 hPaの環境気温から、850 hPaの空気塊を500 hPaまで持ち上げた気温を引いた値です。</p>
     <p>Surfaceの「可降水量」は、気温と相対湿度から求めた比湿を、モデル地形で補正した地表気圧から300 hPaまで積分した水蒸気量（mm）です。地上と高層の予報が同じ初期値・時刻にそろう場合に高層の格子で計算します。</p>
     <p>「すべてから選ぶ」のSurfaceから、期間総降水量と可降水量を重ねられます。期間総降水量の開始と終了は、追加したレイヤーの設定で指定します。</p>
     <p>Surfaceの等圧線は海面更正気圧を平滑化して2 hPa間隔で描き、高気圧は青のH、低気圧は赤橙のLで中心気圧（hPa）を示します。地点の気圧は最寄り格子の値です。気温と相対湿度は地上2 m、風は地上10 mです。風速は1 m/s刻みで、30 m/s以上は同じ色です。</p>

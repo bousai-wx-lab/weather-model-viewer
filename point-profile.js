@@ -1,6 +1,6 @@
 import { MISSING, colorFor, elementScale, equivalentPotentialTemperature, fieldAt, reading, snowGrid, windDirection } from './layers.js?v=point-profile';
 import { addWindBarb } from './overlays.js?v=profile-controls';
-import { dewPoint, pressureAtElevation, showalterParcel, soundingCurves, soundingProjection, surfaceParcel, wetBulb } from './profile-thermodynamics.js?v=sounding-formats';
+import { boundaryLayerStarts, dewPoint, pressureAtElevation, showalterParcel, soundingCurves, soundingProjection, surfaceParcel, wetBulb } from './profile-thermodynamics.js?v=marine-sounding';
 
 const HOUR = 3600000;
 const ELEVATION_URL = 'https://cyberjapandata2.gsi.go.jp/general/dem/scripts/getelevation.php';
@@ -10,6 +10,7 @@ let municipalityNames;
 const upperBands = [[500, 1000], [300, 499], [100, 299]]
   .map((levels) => ({ name: 'upper' + levels[0], domain: 'upper', levels }));
 const parcelColor = '#f7fafc';
+const editColor = '#b5ff62';
 const showalterColor = '#ffb76c';
 const parcelMarkers = [['LCL', 'lcl', '#a6f17d'], ['LFC', 'lfc', '#ffe580'], ['EL', 'el', '#f99de1']];
 const elements = {
@@ -22,7 +23,8 @@ const elements = {
   height: { name: '高度', unit: 'm', digits: 0, upper: ['height'] },
   theta_e: { name: '相当温位', unit: 'K', digits: 0, upper: ['upper_temperature', 'upper_humidity'] },
 };
-const graphElements = Object.keys(elements).filter((element) => elements[element].upper);
+const graphElements = Object.keys(elements).filter((element) => element !== 'temperature' && elements[element].upper);
+const capeLabels = { sfc: 'SBCAPE', ml: 'MLCAPE', fcst: 'FCST CAPE', mu: 'MUCAPE' };
 const fieldsByDomain = Object.fromEntries(['surface', 'upper'].map((domain) =>
   [domain, [...new Set(Object.values(elements).flatMap((spec) => spec[domain] ?? []))]]));
 const profilePalettes = {
@@ -202,7 +204,7 @@ function valuesFor(element, { level, fields }, hours) {
   });
 }
 
-export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
+export function createPointProfile(dialog, archiveModule, formatTime, onClose, seaAt = async () => false) {
   const get = (id) => document.getElementById(id);
   const levelLimit = get('profile-level-limit');
   const moistureRows = get('profile-moisture-rows');
@@ -227,6 +229,9 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   let graphLevelLimit = '100';
   let tableLevelLimit = levelLimit.value;
   let contextExpanded = true;
+  let parcelChoice = 'sfc';
+  let parcelEditing = false;
+  let editedStart;
   let request;
   let locationRequest;
   let session;
@@ -276,12 +281,13 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     locationRequest?.abort();
     session?.dataController.abort();
     cards.forEach((card) => finishPan(card));
+    cancelParcelEdit();
     session = undefined;
     onClose();
   });
   viewButtons.forEach((button) => button.addEventListener('click', () => setView(button.dataset.profileView)));
   addChart.addEventListener('click', () => {
-    makeCard(graphElements.find((element) => !cards.some((card) => card.element === element)) ?? 'temperature');
+    makeCard(graphElements.find((element) => !cards.some((card) => card.element === element)) ?? graphElements[0]);
     refreshCards();
   });
   contextToggle.addEventListener('click', () => {
@@ -307,12 +313,17 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       session.parcelFailed = false;
       session.parcelRows = undefined;
     }
+    if (session?.marineFailed) loadMarine(session, locationRequest.signal);
     load();
   });
-  const releasePan = (event) => cards.forEach((card) => finishPan(card, event.pointerId));
-  document.addEventListener('pointerup', releasePan, true);
-  document.addEventListener('pointercancel', releasePan, true);
-  window.addEventListener('blur', () => cards.forEach((card) => finishPan(card)));
+  const finishPointer = (card, id) => {
+    finishPan(card, id);
+    finishParcelDrag(card, id);
+  };
+  const releasePointer = (event) => cards.forEach((card) => finishPointer(card, event.pointerId));
+  document.addEventListener('pointerup', releasePointer, true);
+  document.addEventListener('pointercancel', releasePointer, true);
+  window.addEventListener('blur', () => cards.forEach((card) => finishPointer(card)));
   viewport.addEventListener('scroll', syncSlider, { passive: true });
   scroll.addEventListener('input', () => { viewport.scrollTop = scroll.valueAsNumber; });
   const resize = new ResizeObserver(() => {
@@ -324,10 +335,14 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   refreshCards();
 
   function makeCard(element) {
+    const isSounding = element === 'temperature';
     const dom = get('profile-chart-template').content.firstElementChild.cloneNode(true);
     const select = dom.querySelector('.profile-chart-element');
     const formatControl = dom.querySelector('.profile-sounding-format');
     const format = formatControl.querySelector('select');
+    const parcelControl = dom.querySelector('.profile-parcel-choice');
+    const parcelSelect = parcelControl.querySelector('select');
+    const edit = dom.querySelector('.profile-parcel-edit');
     const chart = dom.querySelector('canvas');
     const note = dom.querySelector('.profile-graph-note');
     const reset = dom.querySelector('.profile-zoom-reset');
@@ -335,27 +350,49 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     const tip = dom.querySelector('.profile-tooltip');
     const horizontal = dom.querySelector('.profile-guide-x');
     const vertical = dom.querySelector('.profile-guide-y');
-    const card = { dom, chart, note, reset, remove, tip, horizontal, vertical, element, format, hits: [] };
+    const card = { dom, chart, note, reset, remove, tip, horizontal, vertical, element, format, parcelSelect, edit, hits: [] };
     resetZoom(card);
-    select.replaceChildren(...graphElements.map((key) => new Option(elements[key].name + '（' + elements[key].unit + '）', key)));
-    select.value = element;
-    formatControl.hidden = element !== 'temperature';
-    select.addEventListener('change', () => {
-      card.element = select.value;
-      formatControl.hidden = card.element !== 'temperature';
-      resetZoom(card);
-      updateGraph();
-    });
-    format.addEventListener('change', () => {
-      resetZoom(card);
-      paintCard(card);
-    });
+    select.parentElement.hidden = isSounding;
+    formatControl.hidden = parcelControl.hidden = edit.hidden = !isSounding;
+    if (isSounding) {
+      format.addEventListener('change', () => {
+        resetZoom(card);
+        paintCard(card);
+      });
+      parcelSelect.addEventListener('change', () => {
+        parcelChoice = parcelSelect.value;
+        cancelParcelEdit();
+        const pressure = Number(parcelChoice.slice(2));
+        if (parcelChoice.startsWith('p-') && pressure < Number(levelLimit.value)) {
+          levelLimit.value = pressure >= 300 ? '300' : '100';
+          cards.forEach(resetZoom);
+          load();
+        }
+        paint();
+      });
+      edit.addEventListener('click', () => {
+        if (parcelEditing) cancelParcelEdit();
+        else {
+          parcelEditing = true;
+          resetZoom(card);
+        }
+        paint();
+      });
+    } else {
+      select.replaceChildren(...graphElements.map((key) => new Option(elements[key].name + '（' + elements[key].unit + '）', key)));
+      select.value = element;
+      select.addEventListener('change', () => {
+        card.element = select.value;
+        resetZoom(card);
+        updateGraph();
+      });
+    }
     reset.addEventListener('click', () => {
       resetZoom(card);
       paintCard(card);
     });
     remove.addEventListener('click', () => {
-      if (cards.length < 2) return;
+      if (isSounding) return;
       finishPan(card);
       cards.splice(cards.indexOf(card), 1);
       resize.unobserve(chart);
@@ -363,13 +400,19 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       refreshCards();
     });
     chart.addEventListener('wheel', (event) => zoomChart(card, event), { passive: false });
-    chart.addEventListener('pointerdown', (event) => startPan(card, event));
+    chart.addEventListener('pointerdown', (event) => {
+      if (!startParcelDrag(card, event)) startPan(card, event);
+    });
     chart.addEventListener('pointermove', (event) => {
+      if (card.parcelDrag) {
+        moveParcelDrag(card, event);
+        return;
+      }
       if (card.pan?.id === event.pointerId && !(event.buttons & 1)) finishPan(card, event.pointerId);
       if (card.pan) movePan(card, event);
       else hoverChart(card, event);
     });
-    chart.addEventListener('lostpointercapture', (event) => finishPan(card, event.pointerId));
+    chart.addEventListener('lostpointercapture', (event) => finishPointer(card, event.pointerId));
     chart.addEventListener('pointerleave', () => clearHover(card));
     cards.push(card);
     chartList.append(dom);
@@ -378,6 +421,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
 
   function resetZoom(card) {
     finishPan(card);
+    finishParcelDrag(card);
+    card.editScale = undefined;
     card.zoom = { scale: 1, left: 0, top: 0 };
     card.reset.hidden = true;
     card.chart.classList.remove('profile-pan-ready');
@@ -387,6 +432,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     if (view === 'graphs') graphLevelLimit = levelLimit.value;
     else tableLevelLimit = levelLimit.value;
     view = mode;
+    if (mode === 'table') cancelParcelEdit();
     content.dataset.view = mode;
     viewButtons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.profileView === mode)));
     refreshContext();
@@ -409,28 +455,33 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   }
 
   function refreshCards() {
-    addChart.hidden = view !== 'graphs' || cards.length >= graphElements.length;
+    addChart.hidden = view !== 'graphs' || cards.length > graphElements.length;
     cards.forEach((card, i) => {
       card.dom.hidden = view !== 'graphs' && i > 0;
       if (view === 'table' || card.dom.hidden) finishPan(card);
-      card.remove.hidden = view !== 'graphs' || cards.length <= 1;
+      card.remove.hidden = view !== 'graphs' || i === 0;
     });
     updateGraph();
     syncSlider();
   }
 
-  function updateLocation([lon, lat]) {
+  function updateLocation(point) {
     locationRequest?.abort();
     locationRequest = new AbortController();
     const { signal } = locationRequest;
+    const context = session;
+    const [lon, lat] = point;
     const query = new URLSearchParams({ lon, lat });
     municipality.textContent = '地名取得中…';
     elevation.textContent = '標高取得中…';
     showLocationValue(municipality, municipalityAt(query, signal), '市区町村データなし', '地名を取得できません', signal);
-    const elevationText = elevationAt(query, signal).then((height) => {
-      if (signal.aborted || height === null) return null;
-      session.siteElevation = height;
-      return elevationLabel(height);
+    const elevationText = elevationAt(query, signal).then(async (height) => {
+      const sea = !(height > 0) && await seaAt(point).catch(() => false);
+      signal.throwIfAborted();
+      context.siteSea = sea;
+      context.siteElevation = sea ? 0 : height;
+      if (sea) loadMarine(context, signal);
+      return sea ? '海面 0 m' : height === null ? null : elevationLabel(height);
     }).finally(() => {
       if (signal.aborted) return;
       session.sitePending = false;
@@ -441,9 +492,32 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     showLocationValue(elevation, elevationText, '標高データなし', '標高を取得できません', signal);
   }
 
+  async function loadMarine(context, signal) {
+    if (context.marineLoading) return;
+    context.marineLoading = true;
+    context.marineFailed = false;
+    try {
+      const { marinePointFields } = await archiveModule();
+      const marine = await marinePointFields(context.key, context.runLabel, context.point, seaAt, signal);
+      signal.throwIfAborted();
+      context.marine = marine;
+      context.marineFailed = Boolean(marine?.failed);
+    } catch {
+      if (!signal.aborted) context.marineFailed = true;
+    } finally {
+      if (!signal.aborted) {
+        context.marineLoading = false;
+        context.parcelCache.clear();
+        if (context.marineFailed) get('profile-retry').hidden = false;
+        paint();
+      }
+    }
+  }
+
   function open(context) {
     request?.abort();
     session?.dataController.abort();
+    cancelParcelEdit();
     const run = Date.parse(context.run);
     const initialHour = context.hour;
     const hours = Array.from({ length: Math.floor(39 / context.interval) + 1 }, (_, i) => i * context.interval);
@@ -583,7 +657,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     groups.dewpoint = dewRows;
     groups.wetbulb = wetRows;
     const failed = ground.failed || upper.some((band) => band.failed);
-    get('profile-retry').hidden = !failed && !session.parcelFailed;
+    get('profile-retry').hidden = !failed && !session.parcelFailed && !session.marineFailed;
     const cellLabel = ({ cell }, label) => cell ? label + ' ' + cell.coordinates[1].toFixed(3) + '°N ' +
       cell.coordinates[0].toFixed(3) + '°E' : '';
     const sampled = [cellLabel(ground, '地上格子'), cellLabel(upper[0], '高層格子')].filter(Boolean);
@@ -751,6 +825,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       buttons.get(marked)?.setAttribute('aria-current', 'time');
       active = marked;
     }
+    if (session.position !== position) cancelParcelEdit();
     session.position = position;
     const hour = session.hours[position];
     get('profile-ft').replaceChildren(...timeLabel(hour, { zone: ' JST' }));
@@ -799,9 +874,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     pressureChart(card, ctx, width, height, spec, rows.filter(({ level }) => level !== null), ground?.readings[session.position]);
   }
 
-  function parcelsForCurrentTime() {
-    const hour = session.hours[session.position];
-    if (session.parcelCache.has(hour)) return session.parcelCache.get(hour);
+  function calculateParcels(hour) {
     const fields = session.ground.rows[0].fields;
     const levels = (session.parcelRows ?? session.displayRows).slice().reverse().map(({ level, fields }) => {
       const temperature = fieldAt(fields.upper_temperature, hour);
@@ -811,18 +884,59 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
         temperatureInRun: fields.upper_temperature?.some((sample) => Number.isFinite(sample) && sample !== MISSING),
       };
     });
-    const temperature = fieldAt(fields.temperature, hour);
+    const surfaceFields = session.siteSea ? session.marine?.rows[0].fields ?? {} : fields;
+    const temperature = fieldAt(surfaceFields.temperature, hour);
     const height = session.siteElevation;
-    const dewpoint = dewPoint(temperature, fieldAt(fields.humidity, hour));
-    const pressure = parcelStartPressure(levels, height, temperature);
-    const start = pressure === null ? null : { pressure, temperature, dewpoint, height };
-    const result = {
-      start,
-      cape: start ? surfaceParcel(start, levels.filter(({ temperatureInRun }) => temperatureInRun)) : null,
+    const dewpoint = dewPoint(temperature, fieldAt(surfaceFields.humidity, hour));
+    const pressure = session.siteSea ? fieldAt(surfaceFields.pressure, hour) : parcelStartPressure(levels, height, temperature);
+    const surface = Number.isFinite(pressure) ? { pressure, temperature, dewpoint, height } : null;
+    const environment = levels.filter(({ temperatureInRun }) => temperatureInRun);
+    const pressureLimit = surface?.pressure ?? fieldAt(fields.surface_pressure, hour);
+    const usableLevels = levels.filter((level) => Number.isFinite(level.temperature) && Number.isFinite(level.dewpoint)
+      && (!Number.isFinite(pressureLimit) || level.pressure <= pressureLimit));
+    const launches = { sfc: surface, ...boundaryLayerStarts(surface, environment) };
+    const actualAtStart = (key) => key === 'ml' || key === 'fcst' ? surface : launches[key];
+    const results = new Map(Object.entries(launches).filter(([, launch]) => launch)
+      .map(([key, start]) => [key, { start, environmentStart: actualAtStart(key), cape: surfaceParcel(start, environment, actualAtStart(key)) }]));
+    return {
+      environment, levels, usableLevels, results,
       ssi: showalterParcel(levels, fieldAt(fields.surface_pressure, hour)),
     };
-    session.parcelCache.set(hour, result);
-    return result;
+  }
+
+  function parcelsForCurrentTime() {
+    const hour = session.hours[session.position];
+    if (!session.parcelCache.has(hour)) session.parcelCache.set(hour, calculateParcels(hour));
+    const data = session.parcelCache.get(hour);
+    if (parcelChoice.startsWith('p-') && !data.results.has(parcelChoice)) {
+      const pressure = Number(parcelChoice.slice(2));
+      const start = data.usableLevels.find((level) => level.pressure === pressure);
+      if (start) data.results.set(parcelChoice, { start, environmentStart: start, cape: surfaceParcel(start, data.environment) });
+    }
+    const selected = data.results.get(parcelChoice);
+    const changed = editedStart && selected ? { ...selected.start, ...editedStart } : null;
+    const cape = changed ? surfaceParcel(changed, data.environment, selected.environmentStart) : selected?.cape;
+    return { ...data, start: changed ?? selected?.start, cape, edited: Boolean(changed) };
+  }
+
+  function syncParcelControls(card, parcels) {
+    const enabled = new Set(parcels.usableLevels.map(({ pressure }) => pressure));
+    const levels = parcels.levels.map(({ pressure }) => pressure);
+    const chosen = parcelChoice.startsWith('p-') ? Number(parcelChoice.slice(2)) : 0;
+    if (chosen && !levels.includes(chosen)) levels.push(chosen);
+    const signature = levels.map((pressure) => [pressure, enabled.has(pressure)]).join('/');
+    if (card.levelSignature !== signature) {
+      card.parcelSelect.querySelector('optgroup').replaceChildren(...levels.map((pressure) => {
+        const option = new Option(pressure + ' hPa', 'p-' + pressure);
+        option.disabled = !enabled.has(pressure);
+        return option;
+      }));
+      card.levelSignature = signature;
+    }
+    card.parcelSelect.value = parcelChoice;
+    card.edit.disabled = !Number.isFinite(parcels.start?.dewpoint) || !Number.isFinite(parcels.start?.temperature);
+    card.edit.setAttribute('aria-pressed', String(parcelEditing && !card.edit.disabled));
+    card.chart.classList.toggle('profile-edit-ready', parcelEditing && !card.edit.disabled);
   }
 
   function plotArea(card, left, top, right, bottom) {
@@ -923,31 +1037,53 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     ctx.restore();
   }
 
-  function markLabel(label, mark) {
-    if (!mark) return label + ' —';
+  function markValue(mark) {
+    if (!mark) return '—';
     const height = Number.isFinite(mark.height) ? ' / ' + number(mark.height, 0) + ' m' : '';
-    return label + ' ' + number(mark.pressure, 0) + ' hPa' + height;
+    return number(mark.pressure, 0) + ' hPa' + height;
   }
 
-  function appendParcelMetrics(note, { start, cape, ssi }) {
+  function appendParcelMetrics(note, { start, cape, ssi, results, edited }) {
     const metrics = document.createElement('span');
     metrics.className = 'profile-parcel-metrics';
-    const capeText = cape?.cape == null ? '—' : number(cape.cape, 0) + ' J/kg' + (cape.incomplete ? '（参考）' : '');
-    for (const [label, text, color] of [
-      ['SBCAPE', capeText, parcelColor], ['SSI', ssi ? number(ssi.index, 1) + ' ℃' : '—', showalterColor],
-      ...parcelMarkers.map(([label, key, color]) => [label, markLabel(label, cape?.[key]), color]),
+    const capeText = (result) => result?.cape == null ? '—' :
+      number(result.cape, 0) + ' J/kg' + (result.incomplete ? '（参考）' : '');
+    const specifiedLevel = parcelChoice.startsWith('p-');
+    for (const [label, text, color, selected] of [
+      ...Object.entries(capeLabels).map(([key, label]) => [label, capeText(results.get(key)?.cape), parcelColor, !edited && key === parcelChoice]),
+      ...(specifiedLevel ? [[parcelChoice.slice(2) + ' hPa CAPE', capeText(results.get(parcelChoice)?.cape), parcelColor, !edited]] : []),
+      ...(edited ? [['EDIT CAPE', capeText(cape), editColor, true]] : []),
+      ['SSI', ssi ? number(ssi.index, 1) + ' ℃' : '—', showalterColor, false],
+      ...parcelMarkers.map(([label, key, color]) => [label, markValue(cape?.[key]), color, false]),
     ]) {
       const value = document.createElement('strong');
       value.dataset.index = label;
+      if (selected) value.dataset.activeParcel = '';
       value.style.color = color;
-      value.textContent = label === 'SSI' || label === 'SBCAPE' ? label + ' ' + text : text;
+      value.textContent = label + ' ' + text;
       metrics.append(value);
     }
     note.append(metrics);
     const details = [];
-    if (start) details.push('地表 ' + number(start.height, 0) + ' m / ' + number(start.pressure, 1) + ' hPa');
-    else if (session.sitePending) details.push('地表標高を取得中');
-    else details.push('地表の出発気圧を特定できません');
+    if (start) {
+      const origin = parcelChoice === 'sfc' ? (session.siteSea ? '海面' : '地表') : '出発点';
+      const height = Number.isFinite(start.height) ? number(start.height, 0) + ' m / ' : '';
+      details.push(origin + ' ' + height + number(start.pressure, 1) + ' hPa');
+      if (parcelEditing && Number.isFinite(start.dewpoint)) {
+        details.push('EDIT 気温 ' + number(start.temperature, 1) + ' ℃・露点 ' + number(start.dewpoint, 1) + ' ℃');
+        if (!edited) details.push('丸を左右にドラッグ');
+      } else if (Number.isFinite(start.dewpoint)) {
+        details.push('気温 ' + number(start.temperature, 1) + ' ℃・露点 ' + number(start.dewpoint, 1) + ' ℃');
+      } else details.push('出発点の気温・湿度が不足');
+    } else if (session.sitePending) details.push('地表標高を取得中');
+    else if (session.siteSea && session.marineLoading) details.push('海上格子のデータを取得中');
+    else if (session.siteSea && !session.marine) details.push(session.marineFailed ? '海上格子のデータを取得できません' : '近くに確認できる海上格子がありません');
+    else if (parcelChoice === 'sfc') details.push(session.siteSea ? '海面の気圧データがありません' : '地表の出発気圧を特定できません');
+    else if (!session.parcelLoading) details.push('出発点の気温・露点または必要な層のデータがありません');
+    if (session.marine?.cell) {
+      const [lon, lat] = session.marine.cell.coordinates;
+      details.push('SFCの海上格子 ' + lat.toFixed(3) + '°N ' + lon.toFixed(3) + '°E');
+    }
     if (session.parcelLoading) details.push('CAPE用の高層データを取得中');
     else if (cape?.lfc && !cape.el) details.push('ELはデータ範囲外');
     const hiddenLevels = parcelMarkers.filter(([, key]) => cape?.[key]?.pressure < Number(levelLimit.value))
@@ -960,12 +1096,14 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     note.append(caption);
   }
 
-  function paintParcels(ctx, box, x, y, { start, cape, ssi }, addHit) {
-    const { left, right, top, bottom } = box;
+  function paintParcels(ctx, card, x, y, { start, cape, ssi, edited }, addHit) {
+    const { left, right, top, bottom } = card.box;
+    const pathColor = edited ? editColor : parcelColor;
+    card.parcelHandles = [];
     ctx.save();
     ctx.lineWidth = 1.65;
     ctx.setLineDash([4, 3]);
-    if (cape) line(ctx, cape.trace.map(({ temperature, pressure }) => [x(temperature, pressure), y(pressure)]), parcelColor);
+    if (cape) line(ctx, cape.trace.map(({ temperature, pressure }) => [x(temperature, pressure), y(pressure)]), pathColor);
     ctx.setLineDash([5, 3, 1, 3]);
     if (ssi) line(ctx, ssi.trace.map(({ temperature, pressure }) => [x(temperature, pressure), y(pressure)]), showalterColor);
     ctx.setLineDash([]);
@@ -980,17 +1118,28 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     }
     if (start) {
       const at = y(start.pressure);
-      for (const [name, value, color] of [['地上気温', start.temperature, '#ff626b'], ['地上露点', start.dewpoint, '#63e382']]) {
+      const closeness = Math.abs(x(start.temperature, start.pressure) - x(start.dewpoint, start.pressure));
+      const markers = [
+        ['temperature', '出発点の気温', start.temperature, '#ff626b', 1],
+        ['dewpoint', '出発点の露点', start.dewpoint, '#63e382', -1],
+      ];
+      for (const [field, name, value, color, direction] of markers) {
         if (!Number.isFinite(value)) continue;
-        const px = x(value, start.pressure);
+        const origin = x(value, start.pressure);
+        const spread = parcelEditing && closeness < 15 ? direction * (15 - closeness) / 2 : 0;
+        const px = origin + spread;
+        if (spread) line(ctx, [[origin, at], [px, at]], color);
         ctx.beginPath();
-        ctx.arc(px, at, 3.5, 0, Math.PI * 2);
+        ctx.arc(px, at, parcelEditing ? 5 : 3.5, 0, Math.PI * 2);
         ctx.fillStyle = color;
         ctx.fill();
-        ctx.strokeStyle = parcelColor;
+        ctx.strokeStyle = pathColor;
         ctx.lineWidth = 1;
         ctx.stroke();
-        addHit(px, at, name + ' ' + number(value, 1) + ' ℃ · ' + number(start.height, 0) + ' m');
+        addHit(px, at, name + ' ' + number(value, 1) + ' ℃ · ' + number(start.pressure, 0) + ' hPa');
+        if (parcelEditing && px >= left && px <= right && at >= top - .5 && at <= bottom + .5) {
+          card.parcelHandles.push({ field, x: px, y: at, start });
+        }
       }
     }
     ctx.font = 'bold 10px system-ui, sans-serif';
@@ -1010,7 +1159,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       line(ctx, [[end - 15, at], [end, at]], color);
       ctx.fillStyle = color;
       ctx.fillText(label, end, at < top + 13 ? at + 11 : at - 3);
-      addHit(end - 8, at, markLabel(label, mark));
+      addHit(end - 8, at, label + ' ' + markValue(mark));
     }
     ctx.restore();
   }
@@ -1045,16 +1194,20 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     }
     const current = aloft.map(({ readings }) => readings[session.position]);
     const groundText = ground ? spec.ground + ' ' + readingLabel(element, ground) : '';
-    const diagram = freezingScale ? '、' + card.format.selectedOptions[0].text : '';
-    card.chart.setAttribute('aria-label', spec.name + 'の鉛直分布' + diagram + '、FT' + session.hours[session.position] + '。数値は表を参照。');
+    const diagram = freezingScale ? 'Sounding、' + card.format.selectedOptions[0].text : spec.name + 'の鉛直分布';
+    card.chart.setAttribute('aria-label', diagram + '、FT' + session.hours[session.position] + '。数値は表を参照。');
     card.note.textContent = [groundText, current.some(Boolean) ? '' : 'この時刻の高層データはありません。'].filter(Boolean).join(' · ');
     const min = values.length ? Math.min(...values, ...(freezingScale ? [0] : [])) : 0;
     const max = values.length ? Math.max(...values, ...(freezingScale ? [0] : [])) : 1;
     const step = Math.max(10 ** -spec.digits, 10 ** Math.floor(Math.log10(Math.max((max - min) / 3, .1))));
-    const start = element === 'humidity' ? 0 : Math.floor(min / step) * step;
+    let start = element === 'humidity' ? 0 : Math.floor(min / step) * step;
     const topOffset = temperatureOffset(pressureTop);
     const stride = Math.max(step, Math.ceil(Math.max(max - start, topOffset) / (4 * step)) * step);
-    const span = element === 'humidity' ? 100 : 4 * stride;
+    let span = element === 'humidity' ? 100 : 4 * stride;
+    if (freezingScale && parcelEditing) {
+      card.editScale ??= { start, span };
+      ({ start, span } = card.editScale);
+    }
     const left = width >= 260 ? 74 : 62;
     const right = width - 50;
     const top = 17;
@@ -1062,6 +1215,13 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     const plot = plotArea(card, left, top, right, bottom);
     const x = (value, level) => plot.x((value + temperatureOffset(level) - start) / span);
     const y = (level) => plot.y(pressureFraction(level));
+    if (parcels?.start) {
+      const minimum = start + span * card.zoom.left - temperatureOffset(parcels.start.pressure);
+      card.parcelProjection = {
+        degreesPerPixel: span / ((right - left) * card.zoom.scale),
+        minimum, maximum: minimum + span / card.zoom.scale,
+      };
+    }
     const tickLevels = card.zoom.scale === 1 ? [100, 200, 300, 500, 700, 850, 1000] : aloft.map(({ level }) => level);
     if (bottomPressure > 1000) tickLevels.push(bottomPressure);
     let lastY = -Infinity;
@@ -1118,7 +1278,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       for (const [name, stroke, dashed, width] of [
         ['気温', color, false, strokeWidth],
         ...related.map((curve) => [curve.name, curve.color, false, curve.strokeWidth]),
-        ['地上パーセル', parcelColor, true, 1.65],
+        [parcels.edited ? 'EDITパーセル' : '選択パーセル', parcels.edited ? editColor : parcelColor, true, 1.65],
         ['SSI 850→500 hPa', showalterColor, true, 1.65],
         ...soundingCurves().map((curve) => [curve.label, curve.color, Boolean(curve.dashes.length)]),
       ]) {
@@ -1170,7 +1330,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       }
     }
     if (parcels) {
-      paintParcels(ctx, card.box, x, y, parcels, addHit);
+      syncParcelControls(card, parcels);
+      paintParcels(ctx, card, x, y, parcels, addHit);
       if (view !== 'graphs') appendParcelMetrics(card.note, parcels);
     }
     ctx.restore();
@@ -1180,7 +1341,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   function zoomChart(card, event) {
     if (!card.box || card.chart.hidden) return;
     event.preventDefault();
-    if (card.pan) return;
+    if (card.pan || card.parcelDrag) return;
     const { left, top, right, bottom } = card.box;
     const bounds = card.chart.getBoundingClientRect();
     const x = clamp((event.clientX - bounds.left - left) / (right - left), 0, 1);
@@ -1226,6 +1387,53 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     if (!card.pan || pointerId !== card.pan.id) return;
     card.pan = null;
     card.chart.classList.remove('profile-panning');
+    if (card.chart.hasPointerCapture(pointerId)) card.chart.releasePointerCapture(pointerId);
+  }
+
+  function cancelParcelEdit() {
+    parcelEditing = false;
+    editedStart = undefined;
+    for (const card of cards) {
+      card.editScale = undefined;
+      finishParcelDrag(card);
+    }
+  }
+
+  function startParcelDrag(card, event) {
+    if (!parcelEditing || card.element !== 'temperature' || event.button !== 0 || card.parcelDrag) return false;
+    const bounds = card.chart.getBoundingClientRect();
+    const x = event.clientX - bounds.left;
+    const y = event.clientY - bounds.top;
+    const distance = (point) => Math.hypot(x - point.x, y - point.y);
+    const hit = (card.parcelHandles ?? []).filter((point) => distance(point) <= 11)
+      .sort((a, b) => distance(a) - distance(b))[0];
+    if (!hit) return false;
+    event.preventDefault();
+    card.parcelDrag = { id: event.pointerId, x: event.clientX, field: hit.field, start: hit.start, ...card.parcelProjection };
+    card.chart.setPointerCapture(event.pointerId);
+    card.chart.classList.add('profile-edit-dragging');
+    clearHover(card);
+    return true;
+  }
+
+  function moveParcelDrag(card, event) {
+    const drag = card.parcelDrag;
+    if (drag.id !== event.pointerId) return;
+    const { temperature, dewpoint } = drag.start;
+    const minimum = Math.max(drag.minimum, drag.field === 'temperature' ? dewpoint : -100);
+    const maximum = Math.min(drag.maximum, drag.field === 'dewpoint' ? temperature : 75);
+    const raw = drag.start[drag.field] + (event.clientX - drag.x) * drag.degreesPerPixel;
+    const value = clamp(Math.round(raw * 10) / 10, minimum, maximum);
+    const revised = { temperature, dewpoint, [drag.field]: value };
+    if (editedStart?.temperature === revised.temperature && editedStart?.dewpoint === revised.dewpoint) return;
+    editedStart = revised;
+    paint();
+  }
+
+  function finishParcelDrag(card, pointerId = card.parcelDrag?.id) {
+    if (!card.parcelDrag || card.parcelDrag.id !== pointerId) return;
+    card.parcelDrag = null;
+    card.chart.classList.remove('profile-edit-dragging');
     if (card.chart.hasPointerCapture(pointerId)) card.chart.releasePointerCapture(pointerId);
   }
 
