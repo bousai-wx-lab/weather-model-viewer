@@ -123,10 +123,7 @@ export const ELEMENTS = {
 
 ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温', scale: 10 };
 ELEMENTS.upper_humidity = { ...ELEMENTS.humidity, name: '相対湿度' };
-ELEMENTS.rain_snow = {
-  ...ELEMENTS.rain, name: '降水＆降雪',
-  colors: ['#4c68a0', '#416fba', '#327dc9', '#268fda', '#19a5e1', '#28bce8', '#5bd1ef', '#a1e8fa'],
-};
+ELEMENTS.rain_snow = { ...ELEMENTS.rain, name: '降水＆降雪' };
 ELEMENTS.rain_total = { ...ELEMENTS.rain, name: '期間総降水量', limits: [0.1, 5, 10, 20, 50, 100, 200, 300] };
 ELEMENTS.snow_total = { ...ELEMENTS.snow, name: '期間総降雪量（推定）', legendBreak: undefined,
   colors: ['#fff5c8', '#ffe698', '#ffc956', '#ff9523', '#ed7328', '#d84b32', '#b92d37', '#871535'],
