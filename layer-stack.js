@@ -1,8 +1,8 @@
-import { ELEMENTS, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=rain-snow';
+import { ELEMENTS, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=surface-wind-snow-bands';
 import {
   COLD_ISOTHERM_LEVELS, coldIsothermLegend, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
   JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR,
-} from './overlays.js?v=rain-snow';
+} from './overlays.js?v=surface-wind-snow-bands';
 
 const byId = (id) => document.getElementById(id);
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
@@ -50,6 +50,10 @@ export const WEATHER_PRESETS = {
   'cold-rain': {
     primary: { domain: 'surface', field: 'cloud_total', name: ELEMENTS.cloud_total.name },
     overlays: [
+      {
+        domain: 'surface',
+        choice: { ...layerChoice('surface', 'wind', 'animation'), initialOpacity: 100, initialWindColor: '#fdff2e' },
+      },
       { domain: 'upper', level: 850, choice: upperChoice('upper_temperature', 'cold-isotherms') },
       { domain: 'surface', choice: layerChoice('surface', 'pressure', 'pressure') },
       { domain: 'surface', choice: layerChoice('surface', 'rain') },
@@ -402,7 +406,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     };
     nameLabel.textContent = choice.name;
     enabled.checked = true;
-    opacity.value = choice.field === 'rain' ? 70 : choice.kind === 'raster' ? 55 : 90;
+    opacity.value = choice.initialOpacity ?? (choice.field === 'rain' ? 70 : choice.kind === 'raster' ? 55 : 90);
     opacityValue.value = opacity.value + '%';
     opacity.id = id + '-opacity';
     opacityValue.setAttribute('for', opacity.id);
@@ -479,7 +483,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
       entry.scope.textContent = scope;
       if (entry.windColors) {
         entry.colorLevel = level;
-        entry.color.value = entry.windColors.get(level) ?? WIND_PARTICLE_COLOR;
+        entry.color.value = entry.windColors.get(level) ?? entry.initialWindColor ?? WIND_PARTICLE_COLOR;
         entry.color.setAttribute('aria-label', name + 'の色');
       }
       for (const [control, action] of [
@@ -635,8 +639,8 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
           bar.className = 'legend-bar';
           ticks.className = 'legend-ticks';
           block.classList.toggle('gradient-legend', Boolean(scale.gradientTicks));
-          renderScale(scale, bar, ticks, entry.field.endsWith('vorticity'));
           block.append(bar, ticks);
+          renderScale(scale, bar, ticks, entry.field.endsWith('vorticity'));
         }
         return block;
       }));

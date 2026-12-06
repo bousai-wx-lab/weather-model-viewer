@@ -63,9 +63,12 @@ export const ELEMENTS = {
     limits: [-20, -10, 0, 5, 10, 20, 25, 30, 35], extendsBelow: true,
   },
   snow: {
-    name: '降雪量（推定）', unit: 'cm', digits: 2, accumulated: true, positiveOnly: true,
-    colors: ['#ffe6a3', '#ffd067', '#ffb13a', '#fb8b29', '#ec632c', '#cf3d33', '#a82138'],
-    limits: [0, 1, 2, 3, 5, 10, 20],
+    name: '降雪量（推定）', unit: 'cm', digits: 2, accumulated: true, positiveOnly: true, legendBreak: 10,
+    colors: [
+      '#fff5c8', '#ffeeaf', '#ffe698', '#ffdc80', '#ffd46a', '#ffc956', '#ffbd43', '#ffb137', '#ffa42b', '#ff9523',
+      '#f98a22', '#f37925', '#ea6929', '#e15b2d', '#d84b32', '#c93934', '#b92d37', '#a82138',
+    ],
+    limits: [0, .1, .2, .3, .4, .5, .6, .7, .8, .9, 1, 1.5, 2, 2.5, 3, 5, 10, 20],
   },
   humidity: {
     name: '湿度', unit: '%', detail: '地上2 mの相対湿度',

@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=rain-snow';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=rain-snow';
-import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=rain-snow';
+import { WeatherMap } from './map.js?v=surface-wind-snow-bands';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=surface-wind-snow-bands';
+import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=surface-wind-snow-bands';
 import {
   ELEMENTS, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
-} from './layers.js?v=rain-snow';
+} from './layers.js?v=surface-wind-snow-bands';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -38,7 +38,7 @@ const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'nu
 const timeOnly = new Intl.DateTimeFormat('ja-JP', formatOptions);
 const dayOnly = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=rain-snow');
+const archiveModule = () => import('./archive.js?v=surface-wind-snow-bands');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_ELEMENTS = { surface: 'rain', upper: 'height' };
@@ -336,7 +336,9 @@ function updateLegend() {
   if (combined) renderScale(elementScale('snow'), byId('snow-legend-bar'), byId('snow-legend-ticks'));
 }
 
-function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnly }, bar, ticks, signed) {
+function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnly, legendBreak }, bar, ticks, signed) {
+  const previous = ticks.nextElementSibling;
+  if (previous?.classList.contains('legend-continuation')) previous.remove();
   bar.hidden = ticks.hidden = !colors;
   if (!colors) return;
   if (gradientTicks) {
@@ -354,10 +356,25 @@ function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnl
     }));
     return;
   }
-  renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar, ticks);
+  if (!legendBreak) {
+    renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar, ticks);
+    return;
+  }
+  renderSteppedScale({ colors: colors.slice(0, legendBreak), limits: limits.slice(0, legendBreak),
+    unit, nearest, positiveOnly }, bar, ticks, false);
+  const continuation = document.createElement('div');
+  continuation.className = 'legend-continuation';
+  const nextBar = document.createElement('div');
+  nextBar.className = 'legend-bar';
+  const nextTicks = document.createElement('div');
+  nextTicks.className = 'legend-ticks';
+  continuation.setAttribute('aria-hidden', 'true');
+  continuation.append(nextBar, nextTicks);
+  ticks.after(continuation);
+  renderSteppedScale({ colors: colors.slice(legendBreak), limits: limits.slice(legendBreak), unit, nearest }, nextBar, nextTicks);
 }
 
-function renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar, ticks) {
+function renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar, ticks, openEnded = true) {
   bar.style.backgroundImage = '';
   bar.replaceChildren(...colors.map((color) => {
     const swatch = document.createElement('i');
@@ -368,7 +385,7 @@ function renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar
     const tick = document.createElement('span');
     const bounded = unit === '%' && limit === 100;
     tick.textContent = positiveOnly && i === 0 ? '>0' : nearest ? String(limit).replace('-', '−')
-      : limit + (i === limits.length - 1 && !bounded ? '+' : '');
+      : limit + (openEnded && i === limits.length - 1 && !bounded ? '+' : '');
     return tick;
   }));
 }

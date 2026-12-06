@@ -1,4 +1,4 @@
-import { MISSING, dewpointDepression, equivalentPotentialTemperature, relativeVorticity, snowGrid } from './layers.js?v=rain-snow';
+import { MISSING, dewpointDepression, equivalentPotentialTemperature, relativeVorticity, snowGrid } from './layers.js?v=surface-wind-snow-bands';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
