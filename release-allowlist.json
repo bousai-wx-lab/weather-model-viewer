@@ -30,6 +30,7 @@
     "scripts/privacy_gate.py",
     "scripts/requirements.txt",
     "scripts/test_release.py",
+    "sounding-cursor.png",
     "style.css"
   ],
   "allowed_external_hosts": [
@@ -67,6 +68,16 @@
       "mime_type": "application/wasm",
       "bytes": 2107536,
       "sha256": "652e69246d6aea8d0aa8fca1ee0ebc68f574bffb4727417385bc5ce0a2e5a8d1"
+    },
+    {
+      "path": "sounding-cursor.png",
+      "bytes": 127,
+      "sha256": "8f031fcf1e7b9424956780275ddec8216b7ba5cf4638221827346f09ef2f16d6",
+      "mime_type": "image/png",
+      "width": 25,
+      "height": 25,
+      "bit_depth": 8,
+      "color_type": 6
     }
   ],
   "allowed_historical_binary_assets": [],

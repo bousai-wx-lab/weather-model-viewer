@@ -1,7 +1,7 @@
-import { WeatherMap } from './map.js?v=point-profile';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=point-profile';
+import { WeatherMap } from './map.js?v=viewer-controls';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=viewer-controls';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
-import { createPointProfile } from './point-profile.js?v=sounding-formats';
+import { createPointProfile } from './point-profile.js?v=viewer-controls';
 import {
   ELEMENTS, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation, totalSnowfall,
 } from './layers.js?v=point-profile';
@@ -10,6 +10,7 @@ const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
 const status = byId('status');
 const runControl = byId('run');
+const latestRunButton = byId('run-latest');
 const runMenu = byId('run-menu');
 const runValue = byId('run-value');
 const runCatalogStatus = byId('run-catalog-status');
@@ -32,8 +33,8 @@ const help = byId('help');
 const profileMode = byId('profile-mode');
 const HOUR = 3600000;
 const MODEL = {
-  msm: { label: 'MSM', grid: 'メソモデル · 約5 km格子', age: 10 },
-  gsm: { label: 'GSM', grid: '全球モデル · 0.5°格子', age: 15 },
+  msm: { label: 'MSM', age: 10 },
+  gsm: { label: 'GSM', age: 15 },
 };
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
@@ -84,10 +85,18 @@ const map = new WeatherMap(canvas, byId('motion'), byId('map-annotations'), byId
   select: selectPoint,
   reset: resetMap,
 });
+const profileMap = new WeatherMap(byId('profile-map'), byId('profile-map-motion'), byId('profile-map-annotations'),
+  byId('profile-map-scale'), {
+    hover: () => {},
+    select: selectProfileLocation,
+    reset: () => { if (profileMap.pin) profileMap.centerOn(profileMap.pin); },
+  });
 const profile = createPointProfile(byId('profile-dialog'), archiveModule, jstProfile, () => {
   map.setPin(null);
   if (profileMode.getAttribute('aria-pressed') === 'true') canvas.focus({ preventScroll: true });
 });
+byId('profile-map-zoom-in').addEventListener('click', () => profileMap.zoom(1.45));
+byId('profile-map-zoom-out').addEventListener('click', () => profileMap.zoom(1 / 1.45));
 
 function jstProfile(time) {
   return dateTime.format(new Date(time));
@@ -134,6 +143,7 @@ updateLegend();
 
 function setStatus(message, warning = false) {
   if (status.textContent !== message) status.textContent = message;
+  status.hidden = !message;
   status.classList.toggle('warn', warning);
 }
 
@@ -148,8 +158,6 @@ function reconcileModel(preferred) {
   if (remembered && !missingDomain && model?.run !== remembered) delete selectedRuns[mode][modelKey];
   archivePoint = new Map();
   for (const key of Object.keys(MODEL)) byId(key).setAttribute('aria-pressed', key === modelKey);
-  byId('model-info').textContent = mode === 'upper' && modelKey === 'msm'
-    ? 'メソモデル · 0.1° × 0.125°格子' : MODEL[modelKey].grid;
   updateElementControls();
   renderRunControl();
   loadRunCatalog(modelKey);
@@ -185,7 +193,7 @@ function showStatus() {
     setStatus('過去の初期値を表示中');
   } else {
     const stale = Date.now() - Date.parse(model.run) > MODEL[modelKey].age * HOUR;
-    setStatus(stale ? '新しい初期値の配信待ち' : '最新の配信版', stale);
+    setStatus(stale ? '新しい初期値の配信待ち' : '', stale);
   }
 }
 
@@ -664,6 +672,10 @@ function selectPoint(point) {
     clearPoint(false);
     stopPlayback();
     map.setPin(point, false);
+    profileMap.copyDisplayFrom(map);
+    profileMap.centerOn(point, map.view.scale);
+    profileMap.setPin(point);
+    byId('profile-map-context').textContent = fieldLabel() + ' · ' + byId('period').textContent;
     profile.open({ point, key: modelKey, run: model.run, interval: model.interval,
       label: MODEL[modelKey].label, coordinates: coords(point), hour: ft(model.frames[index]) });
     return;
@@ -676,9 +688,15 @@ function selectPoint(point) {
   map.setPin(point, true);
 }
 
+function selectProfileLocation(point) {
+  if (!profile.selectLocation(point, coords(point))) return;
+  profileMap.setPin(point);
+  map.setPin(point, false);
+}
+
 function setProfileMode(enabled) {
   profileMode.setAttribute('aria-pressed', String(enabled));
-  byId('profile-hint').hidden = !enabled;
+  canvas.classList.toggle('sounding-select', enabled);
   if (enabled) showHover(null);
 }
 
@@ -831,6 +849,9 @@ function renderRunControl() {
   for (const run of available) names.add(run.run);
   if (selection) names.add(selection);
   const days = [...names].sort().reverse();
+  const latestRun = days.find((run) => run !== missingRun);
+  latestRunButton.value = latestRun ?? '';
+  latestRunButton.disabled = !latestRun || pendingRun?.run === latestRun;
   const key = [modelKey, mode, missingRun, ...days].join('/');
   if (runListKey !== key) {
     const groups = new Map();
@@ -850,7 +871,7 @@ function renderRunControl() {
         group.append(heading);
         groups.set(month, group);
       }
-      const suffix = run === missingRun ? ' ・ 配信なし' : i === 0 ? ' ・ 最新' : '';
+      const suffix = run === missingRun ? ' ・ 配信なし' : '';
       const choice = document.createElement('div');
       choice.setAttribute('role', 'option');
       choice.setAttribute('aria-selected', 'false');
@@ -1033,34 +1054,32 @@ function showPresetStatus(message, warning = false) {
   presetStatus.classList.toggle('warn', warning);
 }
 
-function applyWeatherPreset({ primary, overlays }) {
+function applyWeatherPreset({ primary, overlays, description }) {
   if (!model) return;
   const run = model.run;
-  const currentEnd = model.frames[index].end;
-  const surface = overlayForecast('surface', run);
-  const upper = overlayForecast('upper', run);
-  if (!surface || !upper) {
-    showPresetStatus('同じ初期値の地上・上層データがそろっていません。', true);
-    return;
-  }
-  const paired = { surface, upper };
-  for (const layer of [primary, ...overlays]) {
+  const currentTime = Date.parse(model.frames[index].end);
+  const layers = [primary, ...overlays];
+  const domains = new Set(layers.map(({ domain }) => domain));
+  const byDomain = Object.fromEntries([...domains].map((domain) => [domain, overlayForecast(domain, run)]));
+  for (const layer of layers) {
     const { domain, level } = layer;
     const { field, name } = layer.choice ?? layer;
-    const forecast = paired[domain];
+    const forecast = byDomain[domain];
+    if (!forecast) {
+      showPresetStatus('この初期値の' + (domain === 'upper' ? '上層' : '地上') + 'データがありません。', true);
+      return;
+    }
     const reason = forecast.archive?.reason(level, field);
-    if (reason || (level && !forecast.levels?.[level]) ||
-        (field === 'cloud_total' && !(forecast.layers?.revision >= 3))) {
+    if (reason || (level && !forecast.levels?.[level])) {
       showPresetStatus((level ? level + ' hPaの' : '') + name + 'を表示できません。' +
         (reason || 'この初期値では配信されていません。'), true);
       return;
     }
   }
-  const upperEnds = new Set(upper.frames.map((frame) => Date.parse(frame.end)));
-  const currentTime = Date.parse(currentEnd);
-  const shared = surface.frames.filter(({ end }) => upperEnds.has(Date.parse(end)));
+  const frameTimes = Object.values(byDomain).map((forecast) => new Set(forecast.frames.map(({ end }) => Date.parse(end))));
+  const shared = byDomain[primary.domain].frames.filter(({ end }) => frameTimes.every((times) => times.has(Date.parse(end))));
   if (!shared.length) {
-    showPresetStatus('地上と上層の予報時刻が重ならないため、クイック設定を適用できません。', true);
+    showPresetStatus('表示に使える予報時刻がありません。', true);
     return;
   }
   const nearest = shared.reduce((best, frame) =>
@@ -1075,8 +1094,9 @@ function applyWeatherPreset({ primary, overlays }) {
   byId('layer-visible').checked = true;
   overlayStack.replaceOverlays(overlays);
   reconcileModel(nearest.end);
-  showPresetStatus(Date.parse(nearest.end) === currentTime ? 'クイック設定を適用しました。' :
-    '地上と上層がそろう ' + jst(nearest.end) + ' JST に合わせました。');
+  const adjustedTime = Date.parse(nearest.end) === currentTime ? '' :
+    ' 予報時刻を ' + jst(nearest.end) + ' JST に合わせました。';
+  showPresetStatus(description + adjustedTime);
 }
 
 for (const button of presetControls.querySelectorAll('[data-weather-preset]')) {
@@ -1107,7 +1127,9 @@ runControl.addEventListener('keydown', (event) => {
   if (!runMenu.matches(':popover-open')) runControl.click();
 });
 runControl.addEventListener('focus', () => { if (forecasts) loadRunCatalog(modelKey); });
+latestRunButton.addEventListener('click', () => selectRun(latestRunButton.value));
 levelControl.addEventListener('change', () => {
+  showPresetStatus('');
   preferredLevel = Number(levelControl.value);
   updateElementControls();
   updateLegend();
@@ -1152,6 +1174,7 @@ byId('zoom-out').addEventListener('click', () => map.zoom(1 / 1.45));
 byId('layer-visible').addEventListener('change', applyAppearance);
 for (const id of ['elements', 'upper-elements']) {
   byId(id).addEventListener('change', (event) => {
+    showPresetStatus('');
     selectedElements[mode] = event.target.value;
     updateElementControls();
     updateLegend();

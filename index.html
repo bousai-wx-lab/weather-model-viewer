@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=sounding-formats">
-  <script src="app.js?v=sounding-formats" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=viewer-controls">
+  <script src="app.js?v=viewer-controls" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -56,40 +56,38 @@
           <button id="msm" type="button" aria-pressed="true">MSM</button>
           <button id="gsm" type="button" aria-pressed="false">GSM</button>
         </div>
-        <p id="model-info" class="hint">メソモデル · 約5 km格子</p>
-        <div class="segmented" role="group" aria-label="地上と上層">
-          <button id="surface" type="button" aria-pressed="true">Surface</button>
-          <button id="upper" type="button" aria-pressed="false">Upper</button>
-        </div>
         <label class="field" id="run-label" for="run">初期値 <small>日本時間</small></label>
-        <button type="button" id="run" popovertarget="run-menu" aria-haspopup="listbox" aria-expanded="false"
-          aria-controls="run-menu" aria-labelledby="run-label run-value" aria-describedby="run-catalog-status" disabled>
-          <span id="run-value">読み込み中</span>
-        </button>
+        <div class="run-picker">
+          <button type="button" id="run" popovertarget="run-menu" aria-haspopup="listbox" aria-expanded="false"
+            aria-controls="run-menu" aria-labelledby="run-label run-value" aria-describedby="run-catalog-status" disabled>
+            <span id="run-value">読み込み中</span>
+          </button>
+          <button type="button" id="run-latest" aria-label="最新の初期値を選択" disabled>最新</button>
+        </div>
         <div popover="auto" role="listbox" tabindex="0" id="run-menu" aria-labelledby="run-label"></div>
         <p id="run-catalog-status" class="hint run-catalog-status" role="status" hidden></p>
         <p id="status" class="hint status" role="status">データを読み込み中</p>
       </section>
-      <section class="control-group">
+      <section class="control-group" aria-labelledby="weather-presets-label">
+        <h3 id="weather-presets-label">クイック設定</h3>
+        <fieldset class="weather-presets" id="weather-presets" disabled>
+          <div class="weather-preset-buttons">
+            <button type="button" data-weather-preset="surface-precipitation">地上気圧・降水・降雪</button>
+            <button type="button" data-weather-preset="warm-moist-flow">850hPa暖湿流</button>
+          </div>
+        </fieldset>
+        <p class="hint" id="weather-preset-status" role="status" hidden></p>
+      </section>
+      <section class="control-group" aria-labelledby="element-controls-label">
+        <h3 id="element-controls-label">要素ごとに見る</h3>
+        <div class="segmented element-mode" role="group" aria-label="地上と上層">
+          <button id="surface" type="button" aria-pressed="true">Surface</button>
+          <button id="upper" type="button" aria-pressed="false">Upper</button>
+        </div>
         <div id="upper-level-control" hidden>
           <label class="field" for="upper-level">気圧面</label>
           <select id="upper-level" aria-describedby="archive-notice" disabled></select>
         </div>
-        <fieldset class="weather-presets" id="weather-presets" disabled>
-          <legend class="field">クイック設定</legend>
-          <p class="hint" id="weather-preset-hint">選ぶと気象レイヤーがこの組み合わせに切り替わります。</p>
-          <div class="weather-preset-buttons">
-            <button type="button" data-weather-preset="cold-rain" aria-describedby="weather-preset-hint">
-              <strong>寒気・雨・雲</strong>
-              <span>850 hPa寒気の等温線・等圧線＋L/Hスタンプ・降水量・全雲量・地上風アニメーション</span>
-            </button>
-            <button type="button" data-weather-preset="wind-theta" aria-describedby="weather-preset-hint">
-              <strong>寒気・風・相当温位</strong>
-              <span>L/Hスタンプ・850 hPa寒気の等温線・850 hPa風アニメーション・850 hPa相当温位</span>
-            </button>
-          </div>
-          <p class="hint" id="weather-preset-status" role="status" hidden></p>
-        </fieldset>
         <fieldset class="element-group" id="elements">
           <legend class="field">気象要素</legend>
           <div class="element-options">
@@ -237,7 +235,6 @@
           <button id="reset" type="button">全国表示</button>
           <button id="profile-mode" type="button" aria-pressed="false" aria-controls="profile-dialog" disabled>Sounding</button>
         </div>
-        <p id="profile-hint" role="status" hidden>地図で地点を選択</p>
         <div id="map-message" class="map-message" role="status">降水分布を読み込み中</div>
         <div id="hover" class="map-hover" hidden aria-hidden="true"></div>
         <div class="map-bottom">
@@ -318,10 +315,34 @@
             <output id="profile-ft" aria-live="polite"></output>
             <button id="profile-next" type="button">次のFT</button>
           </div>
-          <button id="profile-add-chart" type="button" hidden>グラフを追加</button>
+          <div class="profile-graph-actions">
+            <button id="profile-context-toggle" type="button" aria-controls="profile-context" aria-expanded="true" hidden>解析・地図を折りたたむ</button>
+            <button id="profile-add-chart" type="button" hidden>グラフを追加</button>
+          </div>
         </div>
         <div id="profile-charts"></div>
       </section>
+      <aside class="profile-context" id="profile-context" aria-label="解析結果と地点地図" hidden>
+        <section class="profile-analysis" aria-labelledby="profile-analysis-title">
+          <h3 id="profile-analysis-title">解析結果</h3>
+          <div id="profile-analysis-results"></div>
+        </section>
+        <section class="profile-location-map" aria-labelledby="profile-map-title">
+          <h3 id="profile-map-title">地点地図</h3>
+          <p class="hint" id="profile-map-context"></p>
+          <div class="profile-map-area">
+            <canvas id="profile-map" class="sounding-select" tabindex="0" aria-label="地点地図" aria-describedby="profile-map-usage"></canvas>
+            <canvas id="profile-map-motion" class="weather-motion" aria-hidden="true" hidden></canvas>
+            <canvas id="profile-map-annotations" aria-hidden="true"></canvas>
+            <div class="profile-map-buttons" role="group" aria-label="地点地図の倍率">
+              <button id="profile-map-zoom-in" type="button" aria-label="地点地図を拡大">＋</button>
+              <button id="profile-map-zoom-out" type="button" aria-label="地点地図を縮小">−</button>
+            </div>
+            <span id="profile-map-scale" class="map-scale" aria-hidden="true"></span>
+          </div>
+          <p class="sr-only" id="profile-map-usage">クリックまたはタップで地点を変更。ドラッグで移動し、ホイール・ピンチで拡大縮小できます。Enterで地図中央を選択します。</p>
+        </section>
+      </aside>
       <div class="profile-table-pane">
         <div id="profile-viewport" class="profile-scroll" tabindex="0" aria-label="右のFT0から左へ進む地点予報表" hidden>
           <table id="profile-table"><caption class="sr-only">選択地点に最も近い格子の予報時系列（日本時間）</caption><thead></thead><tbody></tbody></table>
@@ -396,10 +417,10 @@
   <dialog id="help" aria-labelledby="help-title">
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。予報時刻はヘッダーのスライダーや左右キーで切り替えられます。地図をクリックまたはタップすると、選んだ気象要素を、最も近い格子の時系列で表示します。</p>
-    <p>初期値はモデル計算の開始時刻です。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
+    <p>初期値はモデル計算の開始時刻です。右の「最新」で、選択中のモデルと地上・上層の最新の初期値に戻れます。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
     <p>「期間総降雪量」は、指定した期間の各時刻の降水量と地上気温から推定した降雪量を積算します。単位はcmです。途中に降雪量を推定できない時間帯がある格子は灰色で表示します。</p>
-    <p>「Sounding」を選んで地図をクリックすると、同じモデル・初期値のFT0〜39を右から左へ並べた表が開きます。表のみ・グラフのみ・両方を選べます。グラフのみでは要素を選んで複数のグラフを並べられます。気温グラフの「形式」で、エマグラム・Skew‑T log‑P・Stüveを切り替えられます。グラフはホイールで拡大・縮小し、拡大後はドラッグで移動できます。カーソルを置くと値と軸への補助線が出ます。降水・降雪・地上気圧は表で確認できます。地上気圧は海面更正気圧・気温・モデル格子の標高から推定します。「表に地点標高相当の気圧」を選ぶと、クリック地点の国土地理院の標高を挟む気圧面の高度から、同じ標高での気圧を内挿して表示します。グラフでは選んだ時刻のモデル高度を赤い km 目盛りで気圧軸に併記します。高層は標準で500 hPaまでで、300・100 hPaまでに切り替えられます。MSMの高層は前後の3時間値がそろう区間を1時間刻みに内挿し、風は東西・南北成分から風向・風速を求めます。GSMは6時間刻みです。</p>
+    <p>「Sounding」を選んで地図をクリックすると、同じモデル・初期値のFT0〜39を右から左へ並べた表が開きます。表のみ・グラフのみ・両方を選べます。グラフのみの初期表示は100 hPaまでの気温グラフです。解析結果と地点地図を折りたたむと、グラフに画面幅を使えます。「グラフを追加」で別の要素を並べられます。地点地図にはSoundingを開いたときの気象レイヤーを表示し、クリック・タップで解析地点を変更できます。気温グラフの「形式」で、エマグラム・Skew‑T log‑P・Stüveを切り替えられます。グラフはホイールで拡大・縮小し、拡大後はドラッグで移動できます。カーソルを置くと値と軸への補助線が出ます。降水・降雪・地上気圧は表で確認できます。地上気圧は海面更正気圧・気温・モデル格子の標高から推定します。「表に地点標高相当の気圧」を選ぶと、クリック地点の国土地理院の標高を挟む気圧面の高度から、同じ標高での気圧を内挿して表示します。グラフでは選んだ時刻のモデル高度を赤い km 目盛りで気圧軸に併記します。表のみ・両方の初期表示は500 hPaまでです。高層の表示範囲は500・300・100 hPaから選べます。MSMの高層は前後の3時間値がそろう区間を1時間刻みに内挿し、風は東西・南北成分から風向・風速を求めます。GSMは6時間刻みです。</p>
     <p>地点の気温グラフの白い破線は、地上2 mの気温・露点を出発点とする地上パーセルです。クリック地点の国土地理院の標高を高層のジオポテンシャル高度に対応させ、1000 hPa面より低い地点は1000 hPa面を基準に気温を使って地表気圧を推定します。LCLまでは乾燥断熱、その先は湿潤擬断熱で持ち上げ、SBCAPEはLFC以降の正の浮力を仮温度で積分します。LCL・LFC・ELの高度は海抜です。取得できた範囲で積分が途切れる場合は参考値と表示します。SSIは500 hPaの環境気温から、850 hPaの空気塊を500 hPaまで断熱的に持ち上げた気温を引いた値です。</p>
     <p>Surfaceの「可降水量」は、気温と相対湿度から求めた比湿を、モデル地形で補正した地表気圧から300 hPaまで積分した水蒸気量（mm）です。地上と高層の予報が同じ初期値・時刻にそろう場合に高層の格子で計算します。</p>
     <p>「すべてから選ぶ」のSurfaceから、期間総降水量と可降水量を重ねられます。期間総降水量の開始と終了は、追加したレイヤーの設定で指定します。</p>

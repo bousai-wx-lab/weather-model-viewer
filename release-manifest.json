@@ -27,8 +27,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 51339,
-      "sha256": "c991a410d93105c2c533a54510796d3f4b5fecb342de470b60ef439bf6c32b85",
+      "bytes": 52324,
+      "sha256": "7b37978852218dde32123a6aa2c3a696f988c9d3cb7e0568bddcf91f410dd2a9",
       "mime_type": "text/javascript"
     },
     {
@@ -57,14 +57,14 @@
     },
     {
       "path": "index.html",
-      "bytes": 37807,
-      "sha256": "a5e683fdaa7d7ce19ddbbceb3e77b5b898d5a45f4e3262cb5781e0d2e4a1a690",
+      "bytes": 39724,
+      "sha256": "c0d985c329ea0290a98633eb9a528e37c67fa4f55662c9aaac20be368af08bed",
       "mime_type": "text/html"
     },
     {
       "path": "layer-stack.js",
-      "bytes": 30134,
-      "sha256": "8c15add4dc7cd94d4e7e28f2fffcd12643dcbd20a7ee575120bcd0eeb9dd5f55",
+      "bytes": 29891,
+      "sha256": "9b3fdbca9e4e79ad17bd2674c8015db0e32f6369e11ec65f59d4f3f9f13427f6",
       "mime_type": "text/javascript"
     },
     {
@@ -75,8 +75,8 @@
     },
     {
       "path": "map.js",
-      "bytes": 32083,
-      "sha256": "74ca312a8342c227152c409f9d4cde0f54556c4868d3e4623243cb021295248b",
+      "bytes": 32916,
+      "sha256": "72c5b2e5df18bcab08cb0da6b55fa527daafc6b419b8733adc695f9745416fbc",
       "mime_type": "text/javascript"
     },
     {
@@ -117,8 +117,8 @@
     },
     {
       "path": "point-profile.js",
-      "bytes": 55016,
-      "sha256": "c4a596931c8d77d0ff3656684ee6d9b25db95126213ce500b4436055abd0a548",
+      "bytes": 56550,
+      "sha256": "2cf0f7f1787b50833b8a8363d56e5a5b28807bf98f7b4efd17d200ab1576f6e8",
       "mime_type": "text/javascript"
     },
     {
@@ -129,8 +129,8 @@
     },
     {
       "path": "release-allowlist.json",
-      "bytes": 2328,
-      "sha256": "e5c580483f1ce905d946f6d2366dc1da6aa776f46f5b3800290414e7b8afa771",
+      "bytes": 2624,
+      "sha256": "19ecc2775416dc65693be84ad47ed810bb2d81cb6903994e2600e06d4b1c03c4",
       "mime_type": "application/json"
     },
     {
@@ -141,8 +141,8 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 5137,
-      "sha256": "8d012ca868bac9e8ad5b6f56810a048eceec50c9849c628f023982ba48770cba",
+      "bytes": 5170,
+      "sha256": "107f75e6db7d6c5e79b80f0aec2900d0107b601a39a49bfe5aa64ebefad060a6",
       "mime_type": "text/x-python"
     },
     {
@@ -164,9 +164,15 @@
       "mime_type": "text/x-python"
     },
     {
+      "path": "sounding-cursor.png",
+      "bytes": 127,
+      "sha256": "8f031fcf1e7b9424956780275ddec8216b7ba5cf4638221827346f09ef2f16d6",
+      "mime_type": "application/octet-stream"
+    },
+    {
       "path": "style.css",
-      "bytes": 33685,
-      "sha256": "ce7bc425b723648c330103ecd52a0b07f947281cc11e2fae92562e1ce854458c",
+      "bytes": 35616,
+      "sha256": "4accd03f844a4d94bc30bb92fcb9cb20a54466d660d30d5419eb41d7e07b201c",
       "mime_type": "text/css"
     }
   ]

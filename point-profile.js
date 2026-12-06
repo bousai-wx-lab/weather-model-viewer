@@ -210,6 +210,9 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   const content = get('profile-data');
   const chartList = get('profile-charts');
   const addChart = get('profile-add-chart');
+  const context = get('profile-context');
+  const contextToggle = get('profile-context-toggle');
+  const analysis = get('profile-analysis-results');
   const viewButtons = [...dialog.querySelectorAll('[data-profile-view]')];
   const viewport = get('profile-viewport');
   const scroll = get('profile-scroll-slider');
@@ -221,7 +224,9 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   const elevation = get('profile-elevation');
   const cards = [];
   let view = 'both';
-  let galleryReady = false;
+  let graphLevelLimit = '100';
+  let tableLevelLimit = levelLimit.value;
+  let contextExpanded = true;
   let request;
   let locationRequest;
   let session;
@@ -278,6 +283,11 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   addChart.addEventListener('click', () => {
     makeCard(graphElements.find((element) => !cards.some((card) => card.element === element)) ?? 'temperature');
     refreshCards();
+  });
+  contextToggle.addEventListener('click', () => {
+    contextExpanded = !contextExpanded;
+    refreshContext();
+    paintAnalysis();
   });
   levelLimit.addEventListener('change', () => {
     cards.forEach(resetZoom);
@@ -374,17 +384,28 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   }
 
   function setView(mode) {
+    if (view === 'graphs') graphLevelLimit = levelLimit.value;
+    else tableLevelLimit = levelLimit.value;
     view = mode;
     content.dataset.view = mode;
     viewButtons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.profileView === mode)));
-    if (mode === 'graphs' && !galleryReady) {
-      for (const element of ['temperature', 'wind', 'humidity', 'theta_e']) {
-        if (!cards.some((card) => card.element === element)) makeCard(element);
-        if (cards.length >= 4) break;
-      }
-      galleryReady = true;
+    refreshContext();
+    const limit = view === 'graphs' ? graphLevelLimit : tableLevelLimit;
+    const rangeChanged = levelLimit.value !== limit;
+    if (rangeChanged) {
+      levelLimit.value = limit;
+      cards.forEach(resetZoom);
     }
     refreshCards();
+    if (rangeChanged) load();
+  }
+
+  function refreshContext() {
+    contextToggle.hidden = view !== 'graphs';
+    contextToggle.setAttribute('aria-expanded', String(contextExpanded));
+    contextToggle.textContent = contextExpanded ? '解析・地図を折りたたむ' : '解析・地図を表示';
+    context.hidden = view !== 'graphs' || !contextExpanded;
+    content.dataset.context = context.hidden ? 'closed' : 'open';
   }
 
   function refreshCards() {
@@ -435,6 +456,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     updateLocation(context.point);
     get('profile-interpolation').hidden = context.key !== 'msm';
     groups = {};
+    analysis.textContent = '地点データを取得中…';
     cards.forEach((card) => {
       card.chart.hidden = true;
       card.note.textContent = '';
@@ -448,6 +470,13 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     get('profile-ft').textContent = '';
     if (!dialog.open) dialog.showModal();
     load();
+  }
+
+  function selectLocation(point, coordinates) {
+    if (!dialog.open || !session) return false;
+    const { key, interval, label, runLabel, hours, position } = session;
+    open({ point, coordinates, key, interval, label, run: runLabel, hour: hours[position] });
+    return true;
   }
 
   function getBand(context, { name, domain, levels }) {
@@ -489,6 +518,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     } catch {
       if (!signal.aborted) {
         status.textContent = '地点データを取得できませんでした。';
+        analysis.textContent = status.textContent;
         get('profile-retry').hidden = false;
       }
     } finally {
@@ -739,6 +769,14 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   function paint() {
     if (view === 'table') return;
     for (const card of cards) paintCard(card);
+    paintAnalysis();
+  }
+
+  function paintAnalysis() {
+    if (context.hidden || !session || !groups.temperature) return;
+    loadSounding(session);
+    analysis.replaceChildren();
+    appendParcelMetrics(analysis, parcelsForCurrentTime());
   }
 
   function paintCard(card) {
@@ -1133,7 +1171,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     }
     if (parcels) {
       paintParcels(ctx, card.box, x, y, parcels, addHit);
-      appendParcelMetrics(card.note, parcels);
+      if (view !== 'graphs') appendParcelMetrics(card.note, parcels);
     }
     ctx.restore();
     paintWindColumn(card, ctx, width, y);
@@ -1225,5 +1263,5 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     Object.assign(card.tip.style, { left: tx + 'px', top: ty + 'px' });
   }
 
-  return { open, close: () => { if (dialog.open) dialog.close(); } };
+  return { open, selectLocation, close: () => { if (dialog.open) dialog.close(); } };
 }

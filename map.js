@@ -170,6 +170,17 @@ export class WeatherMap {
     this.draw();
   }
 
+  copyDisplayFrom(source) {
+    this.land = source.land;
+    this.borders = source.borders;
+    this.contourLand = null;
+    this.setPlaceLabels(source.showPlaceLabels);
+    this.setRasterLayers(source.rasterLayers);
+    this.setAppearance(source.layerVisible, source.opacity);
+    this.setFrame(source.grid, source.frame, source.element, source.fields ?? {}, source.windMode, source.level,
+      source.weatherOverlays, source.windColor);
+  }
+
   setFrame(grid, frame, element, fields, windMode, level, overlays = [], windColor) {
     this.grid = grid;
     this.frame = frame;
@@ -206,6 +217,10 @@ export class WeatherMap {
     this.draw();
   }
 
+  centerOn(point, scale = this.view.scale) {
+    this.place(point, [this.width / 2, this.height / 2], scale);
+  }
+
   resetView() {
     this.fit = true;
     this.fitJapan();
@@ -228,7 +243,15 @@ export class WeatherMap {
     const width = this.canvas.clientWidth;
     const height = this.canvas.clientHeight;
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    if (!width || !height || (width === this.width && height === this.height && ratio === this.ratio)) return;
+    if (!width || !height) {
+      if (this.width && this.height) {
+        this.width = this.height = 0;
+        this.windAnimation.setView(null, 0, this.frame);
+        for (const animation of this.overlayAnimations.values()) animation.setView(null, 0, this.frame);
+      }
+      return;
+    }
+    if (width === this.width && height === this.height && ratio === this.ratio) return;
     this.width = width;
     this.height = height;
     this.ratio = ratio;

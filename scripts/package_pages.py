@@ -12,7 +12,8 @@ from forecast import BUNDLE_REVISION, JSON_LIMIT, bundle_limit, bundle_reference
 from privacy_gate import ROOT, scan_text, validate_binary_asset
 
 STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js', 'layers.js', 'layer-stack.js',
-          'overlays.js', 'point-profile.js', 'profile-thermodynamics.js', 'boundaries.json', 'bousai-wx-lab-icon.png', '.nojekyll', 'archive.js',
+          'overlays.js', 'point-profile.js', 'profile-thermodynamics.js', 'sounding-cursor.png',
+          'boundaries.json', 'bousai-wx-lab-icon.png', '.nojekyll', 'archive.js',
           'om-codec/COPYING.txt', 'om-codec/worker.js', 'om-codec/reader.js',
           'om-codec/om_file_format.web.js', 'om-codec/om_file_format.web.wasm')
 
