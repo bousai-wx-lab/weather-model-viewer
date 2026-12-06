@@ -1,4 +1,6 @@
 export const MISSING = -32768;
+// A warm grid cell is outside the snow palette, but its inputs need not be missing.
+const NO_SNOW = -32767;
 export const KNOTS_PER_MPS = 3600 / 1852;
 export const ISOTACH_LEVELS = [300, 250];
 export const ISOTACH_INTERVAL = 20;
@@ -61,7 +63,7 @@ export const ELEMENTS = {
     limits: [-20, -10, 0, 5, 10, 20, 25, 30, 35], extendsBelow: true,
   },
   snow: {
-    name: '降雪量（推定）', unit: 'cm', accumulated: true,
+    name: '降雪量（推定）', unit: 'cm', digits: 2, accumulated: true,
     colors: ['#6372a7', '#5587c2', '#529ec8', '#6ac3de', '#a2e1f3', '#eaf4ff', '#eac5fa'],
     limits: [0.1, 1, 2, 3, 5, 10, 20],
   },
@@ -202,6 +204,19 @@ export function rainGrid(frame, grid) {
   return values;
 }
 
+export function snowGrid(precipitation, temperature) {
+  return Float32Array.from(precipitation, (rain, i) => {
+    const celsius = fieldAt(temperature, i);
+    if (celsius >= 2) return NO_SNOW;
+    if (!Number.isFinite(celsius) || rain < 0) return MISSING;
+    if (rain === 0) return 0;
+    const ratio = 1.74 / (1 + Math.exp(1.93 * (celsius - .42)));
+    // Taper the Takano curve so its slope also joins smoothly at 1.5 °C and 2 °C.
+    const remaining = Math.min(1, (2 - celsius) / .5);
+    return rain * ratio * remaining ** 2 * (3 - 2 * remaining);
+  });
+}
+
 export function fieldAt(values, index, scale = 10) {
   const value = values?.[index];
   return value === undefined || value === MISSING ? NaN : value / scale;
@@ -304,6 +319,7 @@ export function reading(element, fields, cell, level) {
     const label = (value < .3 ? '静穏' : compass[from]) + ' ' + speed;
     return { label, value };
   }
+  if (element === 'snow' && fields.snow?.[cell.index] === NO_SNOW) return { label: '-', value: null };
   const { scale, digits = 1, unit } = ELEMENTS[element];
   const value = fieldAt(fields[element], cell.index, scale);
   if (element === 'wet_area' && value === Infinity) return { label: '相対湿度 0%', value };
@@ -313,6 +329,7 @@ export function reading(element, fields, cell, level) {
 const bundles = new Map();
 const derivedFields = new WeakMap();
 const rainSeries = new WeakMap();
+const snowFrames = new WeakMap();
 const precipitableWaterSeries = new WeakMap();
 
 export function loadRainSeries(model, key) {
@@ -380,6 +397,7 @@ export async function loadElement(model, key, level, element) {
   const theta = element === 'theta_e';
   const wet = element === 'wet_area';
   const file = await layerFile(model, key, level);
+  if (element === 'snow') return { temperature: await file.load('temperature') };
   if (!theta && !wet && !vorticity) {
     if (element === 'wind') {
       const [u, v] = await Promise.all([file.load('u'), file.load('v')]);
@@ -426,6 +444,14 @@ export function elementFrame(model, position, element, fields) {
   }
   const size = model.grid[4] * model.grid[5];
   const start = position * size;
+  if (element === 'snow') {
+    if (!fields.temperature) return {};
+    const frame = model.frames[position];
+    if (!snowFrames.has(frame)) {
+      snowFrames.set(frame, snowGrid(rainGrid(frame, model.grid), fields.temperature.subarray(start, start + size)));
+    }
+    return { snow: snowFrames.get(frame) };
+  }
   return Object.fromEntries(Object.entries(fields).map(([name, values]) => [name, values.subarray(start, start + size)]));
 }
 

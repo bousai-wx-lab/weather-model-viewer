@@ -1,4 +1,4 @@
-import { MISSING, dewpointDepression, equivalentPotentialTemperature, relativeVorticity } from './layers.js?v=wind-core';
+import { MISSING, dewpointDepression, equivalentPotentialTemperature, relativeVorticity, snowGrid } from './layers.js?v=takano-snow';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -309,8 +309,7 @@ function archiveFrame(key, model, pair, level, element, end) {
       if (element.endsWith('vorticity')) return { [element]: relativeVorticity(model.grid, first, second, element) };
       if (element === 'theta_e') return { theta_e: equivalentPotentialTemperature(level, first, second) };
       if (element === 'wet_area') return { wet_area: dewpointDepression(first, second) };
-      if (element === 'snow') return { snow: first.map((value, i) =>
-        value === MISSING || second[i] === MISSING ? MISSING : second[i] < 0 ? Math.round(value * .7) : 0) };
+      if (element === 'snow') return { snow: snowGrid(first, second) };
       return { [element]: first };
     } catch (error) {
       const reason = /unavailable|Missing variable|HTTP (403|404)|No valid data cells/i.test(error.message)

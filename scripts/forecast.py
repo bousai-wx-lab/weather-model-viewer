@@ -507,6 +507,8 @@ def row_deltas(values):
 
 
 def snowfall(precipitation, temperature):
+    # Retain the legacy field for existing bundle readers. The viewer now derives
+    # snowfall from precipitation and temperature for both current and old runs.
     import numpy as np
 
     available = np.isfinite(precipitation) & (precipitation >= 0) & np.isfinite(temperature)

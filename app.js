@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=wind-core';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=weather-presets';
-import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=wind-core';
+import { WeatherMap } from './map.js?v=takano-snow';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=takano-snow';
+import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=takano-snow';
 import {
   ELEMENTS, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
-} from './layers.js?v=wind-core';
+} from './layers.js?v=takano-snow';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -38,7 +38,7 @@ const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'nu
 const timeOnly = new Intl.DateTimeFormat('ja-JP', formatOptions);
 const dayOnly = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=run-dropdown');
+const archiveModule = () => import('./archive.js?v=takano-snow');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_ELEMENTS = { surface: 'rain', upper: 'height' };

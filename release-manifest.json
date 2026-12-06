@@ -21,20 +21,20 @@
     },
     {
       "path": "README.md",
-      "bytes": 9095,
-      "sha256": "1f737e934dc215180c5988495a6d78ebc1fe1365b607c30b2156af395c406f63",
+      "bytes": 9344,
+      "sha256": "eb8aeb710de0c645d595007dd928fcbe488355c150b0364d29766005fb5dca2c",
       "mime_type": "text/markdown"
     },
     {
       "path": "app.js",
-      "bytes": 47984,
-      "sha256": "16781b86ec5dc008083d5b11a0176ea3e17c256f4d6c552360dd32c73c0feda2",
+      "bytes": 47985,
+      "sha256": "e2090eada395296d3827563cb865fdea345f0d32b3440246550723974c2e81da",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
-      "bytes": 18742,
-      "sha256": "02a41407241f1d158b5bc4722d95fd96f49e8bbde744e38cd5cf1ee53fe35589",
+      "bytes": 18647,
+      "sha256": "5edcf38a0c18507e1b8ea1ce547d879168156128ebf0538896422c8c4f3407bc",
       "mime_type": "text/javascript"
     },
     {
@@ -57,26 +57,26 @@
     },
     {
       "path": "index.html",
-      "bytes": 29763,
-      "sha256": "12bce2b95939e9bedf54f1bd6bed5b5048e2a19e3e9fdf8102db4c324fc51327",
+      "bytes": 29871,
+      "sha256": "3c8e38f5b4244b342157531b4f1ee395775334671579c000cd9bf93b48785803",
       "mime_type": "text/html"
     },
     {
       "path": "layer-stack.js",
-      "bytes": 29758,
-      "sha256": "20e31a680765ba71da99c0ad39f409826d93888043bc25f4be91d282948e3fdf",
+      "bytes": 29762,
+      "sha256": "d508ede7d343001e7a3c5e270218c4f8f7163864c123dee31bbb4ff35d526d64",
       "mime_type": "text/javascript"
     },
     {
       "path": "layers.js",
-      "bytes": 22189,
-      "sha256": "27a5436cd27febec2899656574653916cdd31ece5c26d8c33eff13bee86c891d",
+      "bytes": 23410,
+      "sha256": "52e68c1293d8d90ab94999611fd7652c032c2fcda741faacb5693a4ae636f904",
       "mime_type": "text/javascript"
     },
     {
       "path": "map.js",
-      "bytes": 31663,
-      "sha256": "ec52d4a42995190066c649d97d13a0e19753c4f061e7f66b8fe98cfc2c99eaa3",
+      "bytes": 31667,
+      "sha256": "1e680532f6e8c36380e6d984be933fd0d34ddad3f0aee26b29e161d947e0d622",
       "mime_type": "text/javascript"
     },
     {
@@ -111,8 +111,8 @@
     },
     {
       "path": "overlays.js",
-      "bytes": 51755,
-      "sha256": "a59f52ad3b3e1afdab5d30e20d9dfbd64595d98d4dceb383bb77b30849830db3",
+      "bytes": 51757,
+      "sha256": "c19f5f5bce7d4f39a972dd725b14126748b559702ddf2a1883efab880c3fd1e0",
       "mime_type": "text/javascript"
     },
     {
@@ -123,8 +123,8 @@
     },
     {
       "path": "scripts/forecast.py",
-      "bytes": 39854,
-      "sha256": "9b030ca0f500aa0adea30b9183ebd93cc0424305ae9b4e349b4548f65480cee0",
+      "bytes": 40017,
+      "sha256": "13266bfe43e5e9beb76687750a8833a323d2bc4f8df9b55916e4893b4b558085",
       "mime_type": "text/x-python"
     },
     {
