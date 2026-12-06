@@ -3,11 +3,16 @@ import { addWindBarb } from './overlays.js?v=profile-controls';
 import { dewPoint, emagramCurves, wetBulb } from './profile-thermodynamics.js?v=profile-controls';
 
 const HOUR = 3600000;
+const ELEVATION_URL = 'https://cyberjapandata2.gsi.go.jp/general/dem/scripts/getelevation.php';
+const MUNICIPALITY_URL = 'https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress';
+const MUNICIPALITY_NAMES_URL = 'https://maps.gsi.go.jp/js/muni.js';
+let municipalityNames;
 const upperBands = [[500, 1000], [300, 499], [100, 299]];
 const elements = {
   temperature: { name: '気温', unit: '℃', digits: 1, surface: ['temperature'], upper: ['upper_temperature'], ground: '地上2 m' },
   rain: { name: '降水量', unit: 'mm', digits: 1, surface: ['rain'], ground: '地上' },
   snow: { name: '降雪', unit: 'cm', digits: 1, surface: ['rain', 'temperature'], ground: '地上' },
+  surface_pressure: { name: '地上気圧', unit: 'hPa', digits: 1, surface: ['surface_pressure'], ground: '地上（推定）' },
   wind: { name: '風向・風速', unit: 'm/s', digits: 1, surface: ['u', 'v'], upper: ['u', 'v'], ground: '地上10 m' },
   humidity: { name: '湿度', unit: '%', digits: 1, surface: ['humidity'], upper: ['upper_humidity'], ground: '地上2 m' },
   height: { name: '高度', unit: 'm', digits: 0, upper: ['height'] },
@@ -42,7 +47,66 @@ function clamp(value, low, high) {
   return Math.max(low, Math.min(high, value));
 }
 
+async function locationResponse(url, signal) {
+  const timeout = AbortSignal.timeout(7000);
+  const response = await fetch(url, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+  });
+  if (!response.ok) throw new Error('Location data unavailable');
+  return response;
+}
+
+async function readMunicipalityNames() {
+  const source = await (await locationResponse(MUNICIPALITY_NAMES_URL)).text();
+  const names = new Map();
+  // Read the published names as text without executing the source as JavaScript.
+  const entry = /^GSI\.MUNI_ARRAY\["(\d{4,5})"\]\s*=\s*'\d{1,2},([^,']+),\1,([^']+)';/gm;
+  for (const [, code, prefecture, municipality] of source.matchAll(entry)) {
+    names.set(code.padStart(5, '0'), prefecture + municipality.replace(/\s+/g, ''));
+  }
+  if (!names.size) throw new Error('Municipality names unavailable');
+  return names;
+}
+
+async function municipalityAt(query, signal) {
+  const response = await locationResponse(MUNICIPALITY_URL + '?' + query, signal);
+  const { results } = await response.json();
+  const code = results?.muniCd;
+  if (typeof code !== 'string' || !/^\d{4,5}$/.test(code)) return null;
+  signal.throwIfAborted();
+  municipalityNames ??= readMunicipalityNames().catch((error) => {
+    municipalityNames = undefined;
+    throw error;
+  });
+  const name = (await municipalityNames).get(code.padStart(5, '0'));
+  return name ? name + '付近' : null;
+}
+
+async function elevationAt(query, signal) {
+  const response = await locationResponse(ELEVATION_URL + '?' + query + '&outtype=JSON', signal);
+  const { elevation } = await response.json();
+  return Number.isFinite(elevation) ? elevation : null;
+}
+
+function elevationLabel(elevation) {
+  return '標高 ' + elevation.toLocaleString('ja-JP', { maximumFractionDigits: 1 }) + ' m';
+}
+
+async function showLocationValue(target, value, empty, failure, signal) {
+  try {
+    const text = await value;
+    if (!signal.aborted) target.textContent = text ?? empty;
+  } catch {
+    if (!signal.aborted) target.textContent = failure;
+  }
+}
+
 export function altitudePressure(samples, altitude) {
+  if (!Number.isFinite(altitude)) return null;
+  const exact = samples.find(([, height]) => height === altitude);
+  if (exact) return exact[0];
   for (let i = 1; i < samples.length; i += 1) {
     const [upperPressure, upperHeight] = samples[i - 1];
     const [lowerPressure, lowerHeight] = samples[i];
@@ -125,6 +189,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   const get = (id) => document.getElementById(id);
   const levelLimit = get('profile-level-limit');
   const moistureRows = get('profile-moisture-rows');
+  const sitePressureRow = get('profile-site-pressure-row');
   const content = get('profile-data');
   const chartList = get('profile-charts');
   const addChart = get('profile-add-chart');
@@ -135,10 +200,13 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   const previous = get('profile-prev');
   const next = get('profile-next');
   const status = get('profile-status');
+  const municipality = get('profile-municipality');
+  const elevation = get('profile-elevation');
   const cards = [];
   let view = 'both';
   let galleryReady = false;
   let request;
+  let locationRequest;
   let session;
   let groups = {};
   let clock = [];
@@ -183,6 +251,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   get('profile-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
     request?.abort();
+    locationRequest?.abort();
     cards.forEach((card) => finishPan(card));
     session = undefined;
     onClose();
@@ -196,11 +265,13 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     cards.forEach(resetZoom);
     load();
   });
-  moistureRows.addEventListener('change', () => {
+  function refreshTable() {
     if (!session || viewport.hidden) return;
     fillTable();
     updateGraph();
-  });
+  }
+  moistureRows.addEventListener('change', refreshTable);
+  sitePressureRow.addEventListener('change', refreshTable);
   previous.addEventListener('click', () => step(-1));
   next.addEventListener('click', () => step(1));
   get('profile-retry').addEventListener('click', load);
@@ -295,6 +366,23 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     syncSlider();
   }
 
+  function updateLocation([lon, lat]) {
+    locationRequest?.abort();
+    locationRequest = new AbortController();
+    const { signal } = locationRequest;
+    const query = new URLSearchParams({ lon, lat });
+    municipality.textContent = '地名取得中…';
+    elevation.textContent = '標高取得中…';
+    showLocationValue(municipality, municipalityAt(query, signal), '市区町村データなし', '地名を取得できません', signal);
+    const elevationText = elevationAt(query, signal).then((height) => {
+      if (signal.aborted || height === null) return null;
+      session.siteElevation = height;
+      if (sitePressureRow.checked) refreshTable();
+      return elevationLabel(height);
+    });
+    showLocationValue(elevation, elevationText, '標高データなし', '標高を取得できません', signal);
+  }
+
   function open(context) {
     request?.abort();
     const run = Date.parse(context.run);
@@ -305,6 +393,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     const location = get('profile-location');
     location.textContent = context.label + ' · 初期値 ' + formatTime(run) + ' JST · ' + context.coordinates;
     location.title = location.textContent;
+    updateLocation(context.point);
     get('profile-interpolation').hidden = context.key !== 'msm';
     groups = {};
     cards.forEach((card) => {
@@ -431,6 +520,20 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     return [time, ft];
   }
 
+  function sitePressureSection() {
+    const altitude = session.siteElevation;
+    const readings = session.hours.map((_, i) => {
+      if (!Number.isFinite(altitude)) return null;
+      const heights = groups.height.map(({ level, readings }) => [level, readings[i]?.value]);
+      const pressure = altitudePressure(heights, altitude);
+      return pressure === null ? null : { value: pressure, label: number(pressure, 1) };
+    });
+    return {
+      element: 'site-pressure', title: '地点標高相当の気圧（hPa・内挿）', rows: [{ level: null, readings }],
+      spec: { ground: Number.isFinite(altitude) ? elevationLabel(altitude) : '地点標高' },
+    };
+  }
+
   function fillTable() {
     const first = viewport.hidden;
     const left = viewport.scrollLeft;
@@ -449,7 +552,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
         { element: 'wind-direction', title: '風向（°）', rows, spec },
         { element: 'wind-speed', title: '風速（m/s）', rows, spec },
       ];
-      return [{ element, title: spec.name + '（' + spec.unit + '）', rows, spec }];
+      const section = { element, title: spec.name + '（' + spec.unit + '）', rows, spec };
+      return element === 'surface_pressure' && sitePressureRow.checked ? [section, sitePressureSection()] : [section];
     });
     const bodies = sections.map(({ element, title, rows, spec }) => {
       const colorElement = element === 'surface-temperature' ? 'temperature' : element === 'wind-speed' ? 'wind' : element;

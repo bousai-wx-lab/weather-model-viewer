@@ -1,4 +1,4 @@
-import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, relativeVorticity, snowGrid } from './layers.js?v=point-profile';
+import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid } from './layers.js?v=point-profile';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -279,6 +279,19 @@ function sourceGrid(key, model, names, ends, series = false) {
   }))).then((results) => Object.assign({}, ...results));
 }
 
+function modelTerrain(key, spec) {
+  const { name, shape, start: [row, col], grid } = spec;
+  return cached(rawCache, 18, key + '/terrain', () => sourceRead({
+    path: 'data/' + name + '/static/HSURF.om', mode: 'terrain', whole: key === 'msm',
+    shape, names: ['elevation'], ranges: [[row, row + grid[5]], [col, col + grid[4]]],
+  }));
+}
+
+function pressureAtModelSurface(msl, temperature, elevation) {
+  const kelvin = temperature + 273.15;
+  return msl * (kelvin / (kelvin + .0065 * elevation)) ** (9.80665 / (287.05 * .0065));
+}
+
 function quantize(raw, [, scale, min, max, factor = 1]) {
   const result = new Int16Array(raw.length);
   for (let i = 0; i < result.length; i += 1) {
@@ -314,13 +327,21 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
   const col = cell.index % spec.grid[4] + spec.start[1];
   const ranges = [[row, row + 1], [col, col + 1]];
   let failed = false;
+  const surfacePressure = domain === 'surface' && fields.includes('surface_pressure');
+  const sourceFields = surfacePressure
+    ? [...new Set([...fields.filter((field) => field !== 'surface_pressure'), 'pressure', 'temperature'])]
+    : fields;
+  const terrain = surfacePressure ? modelTerrain(key, spec).catch(() => {
+    failed = true;
+    return null;
+  }) : null;
   const metadata = (source) => openMetadata(source, spec, run).catch(() => {
     failed = true;
     return null;
   });
   const [series, spatial] = await Promise.all([metadata('data_run'), metadata('data_spatial')]);
   signal.throwIfAborted();
-  const fieldsToRead = rows.flatMap(({ level, fields: values }) => fields.map((field) => {
+  const fieldsToRead = rows.flatMap(({ level, fields: values }) => sourceFields.map((field) => {
     const samples = new Int16Array(PROFILE_LAST_HOUR + 1).fill(MISSING);
     values[field] = samples;
     return { name: variable(field, level), field, samples, format: (level ? UPPER : SURFACE)[field] };
@@ -355,6 +376,17 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
       failed = true;
     }
   }, signal);
+  if (terrain) {
+    const terrainGrid = await terrain;
+    signal.throwIfAborted();
+    const elevation = terrainGrid?.elevation[cell.index];
+    const ground = rows[0].fields;
+    if (Number.isFinite(elevation)) {
+      const values = Float64Array.from(ground.pressure, (_, hour) =>
+        pressureAtModelSurface(fieldAt(ground.pressure, hour), fieldAt(ground.temperature, hour), elevation));
+      ground.surface_pressure = quantize(values, [null, 10, 400, 1150]);
+    }
+  }
   return { rows, cell, failed };
 }
 
@@ -451,11 +483,7 @@ async function water(key, { surface, upper }, end) {
   const names = ['temperature_2m', 'relative_humidity_2m', 'pressure_msl'];
   const profileNames = levels.flatMap((level) => ['temperature_' + level + 'hPa', 'relative_humidity_' + level + 'hPa']);
   const ground = sourceGrid(key, surface, names, [end]);
-  const terrain = cached(rawCache, 18, key + '/terrain', () => sourceRead({
-    path: 'data/' + spec.name + '/static/HSURF.om', mode: 'terrain', whole: key === 'msm',
-    shape: spec.shape, names: ['elevation'],
-    ranges: [[spec.start[0], spec.start[0] + sHeight], [spec.start[1], spec.start[1] + sWidth]],
-  }));
+  const terrain = modelTerrain(key, spec);
   // For the recent archive all profile variables share one object. For the
   // older GSM archive request two pressure levels at a time.
   const profile = upper.archive.source === 'data_spatial' ? sourceGrid(key, upper, profileNames, [end]) : (async () => {
@@ -474,8 +502,7 @@ async function water(key, { surface, upper }, end) {
     if (row < 0 || row >= sHeight || col < 0 || col >= sWidth) continue;
     const i = y * width + x;
     const s = row * sWidth + col;
-    const tk = t[s] + 273.15;
-    let pressure = msl[s] * (tk / (tk + .0065 * elevation[s])) ** (9.80665 / (287.05 * .0065));
+    let pressure = pressureAtModelSurface(msl[s], t[s], elevation[s]);
     let q = specificHumidity(pressure, t[s], rh[s]);
     let total = 0;
     for (const p of levels) {

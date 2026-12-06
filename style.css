@@ -214,11 +214,17 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 #profile-dialog[open] { display: flex; flex-direction: column; }
 .profile-header, .profile-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; }
 #profile-title { font-size: 14px; line-height: 1.2; white-space: nowrap; }
+.profile-site { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; min-width: 0;
+  margin: 0; font-size: 16px; line-height: 1.25; overflow-wrap: anywhere; }
+#profile-elevation { padding: 2px 6px; border: 1px solid #507770; border-radius: 4px; color: var(--accent);
+  background: #223735; font-size: 14px; font-weight: 700; white-space: nowrap; text-decoration: none; }
+#profile-elevation:is(:hover, :focus-visible) { text-decoration: underline; }
 #profile-location, #profile-status, .profile-graph-note, #profile-interpolation {
   font-size: 11px; margin: 0; line-height: 1.35; color: #afbecb; }
 .profile-meta { min-height: 20px; }
-.profile-levels, .profile-moisture { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; font-size: 11px; }
-.profile-moisture input { width: 13px; height: 13px; }
+.profile-levels, .profile-table-options label { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; font-size: 11px; }
+.profile-table-options { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.profile-table-options input { width: 13px; height: 13px; }
 .profile-display { display: flex; gap: 3px; margin-left: auto; }
 .profile-display button, .profile-levels select, .profile-graph-toolbar button, .profile-chart-controls :is(button, select), #profile-retry {
   min-height: 28px; padding: 0 6px; font-size: 11px; }
@@ -293,19 +299,18 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .profile-data[data-view="table"] #profile-table .profile-row-label { min-width: 99px; }
 @media (max-width: 760px) {
   .profile-header { display: grid; gap: 1px 4px; grid-template-columns: max-content minmax(0, 1fr) max-content;
-    grid-template-areas: "title location close" "views levels moisture"; }
+    grid-template-areas: "title site close" "views levels levels" "options options options"; }
   #profile-title { grid-area: title; }
-  #profile-location { grid-area: location; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10px; }
+  .profile-site { grid-area: site; font-size: 13px; }
+  #profile-elevation { font-size: 12px; }
   .profile-display { grid-area: views; margin-left: 0; }
   .profile-levels { grid-area: levels; }
-  .profile-moisture { grid-area: moisture; font-size: 10px; }
+  .profile-table-options { grid-area: options; margin-block: 2px; }
+  .profile-table-options label { font-size: 10px; }
   #profile-close { grid-area: close; justify-self: end; width: 27px; height: 27px; }
   .profile-meta { gap: 1px 5px; }
-  #profile-status, #profile-interpolation { font-size: 10px; }
+  #profile-location, #profile-status, #profile-interpolation { font-size: 10px; }
   .profile-data[data-view="both"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(130px, 38%) minmax(0, 1fr); gap: 4px; }
-}
-@media (max-width: 355px) {
-  .profile-header { grid-template-areas: "title location close" "views levels levels" "moisture moisture moisture"; }
 }
 @media (max-height: 500px) and (max-width: 760px) {
   .profile-data[data-view="both"] { grid-template-columns: minmax(140px, 30%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
