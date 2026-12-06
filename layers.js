@@ -138,7 +138,7 @@ ELEMENTS.pw = {
 };
 const CAPE = {
   unit: 'J/kg', scale: 1, digits: 0, positiveOnly: true, foregroundBoundaries: true,
-  colors: ELEMENTS.rain.colors,
+  colors: ['#293449', '#395c88', '#388baf', '#43b39b', '#e0cf67', '#ec9749', '#d74e50', '#a73c83'],
   limits: [0, 100, 250, 500, 1000, 1500, 2500, 4000],
 };
 const PARCEL_PRESSURE = {

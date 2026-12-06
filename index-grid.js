@@ -1,4 +1,4 @@
-import { MISSING, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, cellIndex } from './layers.js?v=index-style';
+import { MISSING, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, cellIndex } from './layers.js?v=cape-palette';
 import { boundaryLayerStarts, condensationLevel, dewPoint, pressureAtElevation, showalterParcel,
   surfaceParcel } from './profile-thermodynamics.js?v=index-map';
 

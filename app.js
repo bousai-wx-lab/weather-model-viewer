@@ -1,10 +1,10 @@
-import { WeatherMap } from './map.js?v=index-style';
+import { WeatherMap } from './map.js?v=cape-palette';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=index-map';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import {
   ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, cellIndex, fieldAt, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation, totalSnowfall,
-} from './layers.js?v=index-style';
+} from './layers.js?v=cape-palette';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -41,7 +41,7 @@ const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'nu
 const timeOnly = new Intl.DateTimeFormat('ja-JP', formatOptions);
 const dayOnly = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=index-style');
+const archiveModule = () => import('./archive.js?v=cape-palette');
 
 const DEFAULT_MODEL = 'msm';
 const ELEMENT_CONTROLS = { surface: 'elements', upper: 'upper-elements', indices: 'index-elements' };
