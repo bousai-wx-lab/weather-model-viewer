@@ -101,6 +101,7 @@ def release_mime(path: str) -> str:
         ".svg": "image/svg+xml",
         ".txt": "text/plain",
         ".yml": "application/yaml",
+        ".wasm": "application/wasm",
     }
     return extensions.get(Path(path).suffix.casefold(), "application/octet-stream")
 
@@ -268,6 +269,13 @@ def validate_binary_asset(path_label: str, data: bytes, record: dict) -> list[st
                     raise ValueError("numeric range")
         except (ValueError, TypeError, KeyError, zlib.error):
             findings.append(f"invalid area summary: {path_label}")
+        return findings
+    if record.get("mime_type") == "application/wasm":
+        if (path_label != "om-codec/om_file_format.web.wasm"
+                or data[:8] != b"\x00asm\x01\x00\x00\x00"
+                or len(data) != 2107536
+                or digest_bytes(data) != "652e69246d6aea8d0aa8fca1ee0ebc68f574bffb4727417385bc5ce0a2e5a8d1"):
+            findings.append(f"unexpected OM decoder binary: {path_label}")
         return findings
     if record.get("mime_type") != "image/png":
         findings.append(f"unsupported binary asset MIME: {path_label}")

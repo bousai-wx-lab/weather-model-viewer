@@ -27,8 +27,14 @@
     },
     {
       "path": "app.js",
-      "bytes": 31963,
-      "sha256": "5687b26b49debe04bd8106f1957ef407c166b95e5d82dffa4171a4518945f607",
+      "bytes": 40808,
+      "sha256": "b26eac92700520106c5cf3044ab442877976752a2bcda9fd4d533e1fbe469034",
+      "mime_type": "text/javascript"
+    },
+    {
+      "path": "archive.js",
+      "bytes": 17246,
+      "sha256": "62fcf9fde0608f789000adba8a576587683dcf8340a294ba51e82c1e71130470",
       "mime_type": "text/javascript"
     },
     {
@@ -51,15 +57,15 @@
     },
     {
       "path": "index.html",
-      "bytes": 27499,
-      "sha256": "e091e9ed6f23a0299b1e8f49bdaeff276e4b71a8c472113bdfaf394943f3444b",
+      "bytes": 28997,
+      "sha256": "1bc2f12e9b3d463d8a413271d0ba1642de2ba641587df44455f4b07bdcd9d3f4",
       "mime_type": "text/html"
     },
     {
       "path": "layer-stack.js",
-      "mime_type": "text/javascript",
-      "bytes": 26701,
-      "sha256": "c8ceff948e72f6f16fdb9d10c326647b72de3d2f724dae1781d1585bbdc195e5"
+      "bytes": 28458,
+      "sha256": "1141678bbd68aef4e970e9ac82f3cdb0dae164337c7399f33ed05fb31e87f697",
+      "mime_type": "text/javascript"
     },
     {
       "path": "layers.js",
@@ -74,6 +80,36 @@
       "mime_type": "text/javascript"
     },
     {
+      "path": "om-codec/COPYING.txt",
+      "bytes": 18628,
+      "sha256": "f5b8e9562e013016893de4c42e59bfdbd6ef0a5a2cddf46a9a230697e9d5f9f2",
+      "mime_type": "text/plain"
+    },
+    {
+      "path": "om-codec/om_file_format.web.js",
+      "bytes": 12610,
+      "sha256": "65368d81284f0a7e9aca842add3f6c7c2d1be7de83f397999420ac0f7ba053ac",
+      "mime_type": "text/javascript"
+    },
+    {
+      "path": "om-codec/om_file_format.web.wasm",
+      "bytes": 2107536,
+      "sha256": "652e69246d6aea8d0aa8fca1ee0ebc68f574bffb4727417385bc5ce0a2e5a8d1",
+      "mime_type": "application/wasm"
+    },
+    {
+      "path": "om-codec/reader.js",
+      "bytes": 38819,
+      "sha256": "ca0d232ca7a3256f3d1d75c9f7a7d3a0c0494c91d057c3bfe224480835e16b4e",
+      "mime_type": "text/javascript"
+    },
+    {
+      "path": "om-codec/worker.js",
+      "bytes": 6932,
+      "sha256": "318bcb297ba571c74c4183ea43599793ea402e940a532ddc8f28dcfb540724f6",
+      "mime_type": "text/javascript"
+    },
+    {
       "path": "overlays.js",
       "bytes": 51755,
       "sha256": "a59f52ad3b3e1afdab5d30e20d9dfbd64595d98d4dceb383bb77b30849830db3",
@@ -81,8 +117,8 @@
     },
     {
       "path": "release-allowlist.json",
-      "bytes": 1819,
-      "sha256": "2d99fd275f513d17e8dd5ac389544a5dc06e83cb60bc1e2503879cbd220e001c",
+      "bytes": 2204,
+      "sha256": "5012a1cd7f4608ef284789b7c9d08953d395c9b92d6fbf29967917fc27c7a1df",
       "mime_type": "application/json"
     },
     {
@@ -93,14 +129,14 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 4902,
-      "sha256": "f2b410eff5f3f91e6807b99ff934ab5be909121d90c51a22225ee78bef8225b1",
+      "bytes": 5088,
+      "sha256": "cac08fad5329c2afcd0e6d11cf8abcf4f5d1d37db000bc5eab681cd1cdf59d16",
       "mime_type": "text/x-python"
     },
     {
       "path": "scripts/privacy_gate.py",
-      "bytes": 28945,
-      "sha256": "192ec9476afd26e433a43fc68ec0e32aec13f347e8b01ec92e4eda4ac2406a08",
+      "bytes": 29404,
+      "sha256": "f3394284175b926bea6a4089267a47bf9ca8d969f368631cb320e6213dd47afa",
       "mime_type": "text/x-python"
     },
     {
@@ -117,8 +153,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 21485,
-      "sha256": "a2d4197b0268afa8da5d906a58d0ac082f863f3253ec9d2bda4f83a8483e42e5",
+      "bytes": 21746,
+      "sha256": "883b47846b1e872a07a9ec2e0832e8efe4c6488895774c6612b83c0fccb33723",
       "mime_type": "text/css"
     }
   ]

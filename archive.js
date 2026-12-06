@@ -1,0 +1,356 @@
+import { MISSING, dewpointDepression, equivalentPotentialTemperature, relativeVorticity } from './layers.js?v=wind-core';
+
+const SOURCE = 'https://openmeteo.s3.amazonaws.com';
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
+const JST = 9 * HOUR;
+const LEVELS = [1000, 925, 850, 700, 600, 500, 400, 300, 250, 200, 150, 100];
+const MSM_LEVELS = [1000, 975, 950, 925, 900, 850, 800, ...LEVELS.slice(3)];
+const GSM = { name: 'jma_gsm', shape: [361, 720], bounds: [-90, -180, 90, 179.5], start: [227, 603],
+  grid: [121.5, 23.5, .5, .5, 59, 49], interval: 6 };
+const SPEC = {
+  msm: {
+    surface: { name: 'jma_msm', shape: [505, 481], bounds: [22.4, 120, 47.6, 150], start: [31, 31],
+      grid: [121.9375, 23.95, .0625, .05, 450, 463], interval: 1 },
+    upper: { name: 'jma_msm_upper_level', shape: [253, 241], bounds: [22.4, 120, 47.6, 150], start: [15, 15],
+      grid: [121.875, 23.9, .125, .1, 226, 233], interval: 3, levels: MSM_LEVELS },
+  },
+  gsm: { surface: GSM, upper: { ...GSM, levels: LEVELS } },
+};
+const SURFACE = {
+  rain: ['precipitation', 10, 0, 1000],
+  temperature: ['temperature_2m', 10, -100, 75],
+  humidity: ['relative_humidity_2m', 10, 0, 100],
+  pressure: ['pressure_msl', 10, 750, 1150],
+  u: ['wind_u_component_10m', 10, -160, 160],
+  v: ['wind_v_component_10m', 10, -160, 160],
+  cloud_total: ['cloud_cover', 1, 0, 100],
+  cloud_high: ['cloud_cover_high', 1, 0, 100],
+  cloud_mid: ['cloud_cover_mid', 1, 0, 100],
+  cloud_low: ['cloud_cover_low', 1, 0, 100],
+  shortwave: ['shortwave_radiation', 1, 0, 1600],
+};
+const UPPER = {
+  height: ['geopotential_height', 1, -2000, 25000, 9.80665],
+  upper_temperature: ['temperature', 10, -120, 75],
+  u: ['wind_u_component', 10, -200, 200],
+  v: ['wind_v_component', 10, -200, 200],
+  omega: ['vertical_velocity', 100, -300, 300],
+  upper_humidity: ['relative_humidity', 10, 0, 100],
+};
+const tileCache = new WeakMap();
+const rawCache = new Map();
+const catalogCache = new Map();
+const rainSeriesCache = new Map();
+let worker;
+let requestId = 0;
+const requests = new Map();
+
+const iso = (time) => new Date(time).toISOString().replace('.000Z', 'Z');
+const utcDay = (time) => iso(time).slice(0, 10);
+const jstDay = (time) => utcDay(time + JST);
+const runPath = (time) => time.slice(0, 10).replaceAll('-', '/') + '/' + time.slice(11, 16).replace(':', '') + 'Z';
+const validPath = (time) => time.slice(0, 16).replace(':', '') + '.om';
+const modeFor = (time, now) => now - time < 7 * DAY ? 'data_spatial' : 'data_run';
+
+function cached(cache, limit, key, load) {
+  const pending = cache.get(key) ?? Promise.resolve().then(load);
+  cache.delete(key);
+  cache.set(key, pending);
+  if (cache.size > limit) cache.delete(cache.keys().next().value);
+  pending.catch(() => { if (cache.get(key) === pending) cache.delete(key); });
+  return pending;
+}
+
+async function get(url) {
+  return fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(12000) });
+}
+
+export function historyDates(now = Date.now()) {
+  const max = jstDay(now);
+  const start = new Date(max + 'T00:00:00Z');
+  const day = start.getUTCDate();
+  start.setUTCDate(1);
+  start.setUTCMonth(start.getUTCMonth() - 3);
+  const monthEnd = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
+  start.setUTCDate(Math.min(day, monthEnd));
+  return { min: utcDay(start), max };
+}
+
+export async function historyRuns(key, day, now = Date.now()) {
+  const { min, max } = historyDates(now);
+  const start = Date.parse(day + 'T00:00:00+09:00');
+  if (!Number.isFinite(start) || jstDay(start) !== day || day < min || day > max) return [];
+  const sourceDays = [utcDay(start), utcDay(start + DAY - 1)];
+  const sources = new Set([modeFor(start, now), modeFor(start + DAY - 1, now)]);
+  const step = key === 'msm' ? 3 : 6;
+  const lists = await Promise.all([...sources].flatMap((source) => sourceDays.map((utc) => listRuns(source, key, utc))));
+  return lists.flat().filter(({ run, source }) => {
+    const time = Date.parse(run);
+    return time >= start && time < start + DAY && time <= now && modeFor(time, now) === source &&
+      new Date(time).getUTCHours() % step === 0;
+  }).sort((a, b) => b.run.localeCompare(a.run));
+}
+
+function listRuns(source, key, date) {
+  const prefix = source + '/' + SPEC[key].surface.name + '/' + date.replaceAll('-', '/') + '/';
+  const bucket = new URL('/', SOURCE);
+  bucket.search = new URLSearchParams({ 'list-type': '2', delimiter: '/', prefix });
+  return get(bucket).then(async (response) => {
+    if (!response.ok) throw new Error('初期値の一覧を取得できませんでした。もう一度検索してください。');
+    const xml = new DOMParser().parseFromString(await response.text(), 'application/xml');
+    if (xml.documentElement.localName !== 'ListBucketResult') throw new Error('配信元の初期値一覧を読み取れませんでした。');
+    return Array.from(xml.getElementsByTagName('CommonPrefixes'), (entry) => {
+      const suffix = entry.textContent.trim().slice(prefix.length);
+      return /^\d{4}Z\/$/.test(suffix)
+        ? { run: iso(Date.parse(date + 'T' + suffix.slice(0, 2) + ':' + suffix.slice(2, 4) + ':00Z')), source } : null;
+    }).filter(Boolean);
+  });
+}
+
+function openMetadata(source, spec, run) {
+  const path = source + '/' + spec.name + '/' + runPath(run);
+  return cached(catalogCache, 24, path, async () => {
+    const response = await get(SOURCE + '/' + path + '/meta.json');
+    if (response.status === 404 || response.status === 403) return null;
+    if (!response.ok) throw new Error('配信元の予報情報を取得できませんでした。');
+    const meta = await response.json();
+    if (source === 'data_spatial' && !meta.completed) return null;
+    const times = meta.valid_times?.map((time) => Date.parse(time));
+    if (Date.parse(meta.reference_time) !== Date.parse(run) || !times?.length || times.length > 120 ||
+        !times.every((time, i) => Number.isFinite(time) && time >= Date.parse(run) &&
+          (i === 0 || time - times[i - 1] === spec.interval * HOUR)) ||
+        !Array.isArray(meta.variables) || !meta.variables.every((name) => /^[a-zA-Z0-9_]+$/.test(name))) {
+      throw new Error('配信元の予報時刻や要素一覧が一致しません。');
+    }
+    return { path, times: times.map(iso), variables: new Set(meta.variables) };
+  });
+}
+
+export async function openHistory(key, { run, source }) {
+  const specs = SPEC[key];
+  const [surfaceMeta, upperMeta] = await Promise.all([
+    openMetadata(source, specs.surface, run), openMetadata(source, specs.upper, run),
+  ]);
+  const pair = {};
+  for (const [domain, meta] of Object.entries({ surface: surfaceMeta, upper: upperMeta })) {
+    if (!meta) continue;
+    const spec = specs[domain];
+    const upper = domain === 'upper';
+    const runModel = {
+      run, grid: spec.grid, interval: spec.interval,
+      frames: meta.times.filter((end) => upper || end !== run).map((end) => ({ end })),
+      layers: { revision: 3 },
+    };
+    if (!runModel.frames.length) continue;
+    if (upper) {
+      runModel.levels = Object.fromEntries(spec.levels
+        .filter((level) => Object.values(UPPER).some(([name]) => meta.variables.has(name + '_' + level + 'hPa')))
+        .map((level) => [level, {}]));
+    }
+    const missing = upper ? spec.levels.filter((level) => !runModel.levels[level]) : [];
+    const archive = {
+      source, missing, spec, meta,
+      reason: (level, element) => unavailable(runModel, level, element),
+      frame: (level, element, end) => archiveFrame(key, runModel, pair, level, element, end),
+    };
+    runModel.archive = archive;
+    if (!upper && meta.variables.has('precipitation')) {
+      runModel.rain_series = {};
+      archive.rainSeries = () => rainSeries(key, runModel);
+    }
+    pair[domain] = runModel;
+  }
+  if (pair.surface) {
+    const needed = specs.upper.levels.filter((level) => level >= 300);
+    const missing = needed.filter((level) => [
+      'temperature_' + level + 'hPa', 'relative_humidity_' + level + 'hPa',
+    ].some((name) => !upperMeta?.variables.has(name)));
+    pair.surface.archive.pwReason = missing.length
+      ? '可降水量は描画できません。' + missing.join('・') + ' hPa の気温・湿度の組が揃っていません。'
+      : ['temperature_2m', 'relative_humidity_2m', 'pressure_msl'].some((name) => !surfaceMeta.variables.has(name))
+        ? '可降水量は描画できません。地上の気温・湿度・海面更正気圧の組が揃っていません。' : '';
+    if (!pair.surface.archive.pwReason) pair.surface.pw_series = {};
+  }
+  return pair;
+}
+
+function inputs(element) {
+  if (element === 'wind' || element.endsWith('vorticity')) return ['u', 'v'];
+  if (element === 'theta_e' || element === 'wet_area') return ['upper_temperature', 'upper_humidity'];
+  if (element === 'snow') return ['rain', 'temperature'];
+  if (element === 'rain_total') return ['rain'];
+  return [element];
+}
+
+function variable(field, level) {
+  return level ? UPPER[field]?.[0] + '_' + level + 'hPa' : SURFACE[field]?.[0];
+}
+
+function unavailable(model, level, element) {
+  const { meta, pwReason } = model.archive;
+  if (element === 'pw') return pwReason;
+  if (level && !model.levels[level]) return level + ' hPa はこの初期値で配信されていません。';
+  const missing = inputs(element).map((field) => variable(field, level)).filter((name) => !meta.variables.has(name));
+  return missing.length ? '必要な配信データなし（' + missing.join('、') + '）' : '';
+}
+
+function sourceRead(request) {
+  if (!worker) {
+    worker = new Worker(new URL('./om-codec/worker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data: { id, fields, error } }) => {
+      const pending = requests.get(id);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      requests.delete(id);
+      if (error) pending.reject(new Error(error));
+      else pending.resolve(fields);
+    };
+    worker.onerror = () => {
+      worker.terminate();
+      worker = undefined;
+      for (const { timer, reject } of requests.values()) {
+        clearTimeout(timer);
+        reject(new Error('OM decoder unavailable'));
+      }
+      requests.clear();
+    };
+  }
+  return new Promise((resolve, reject) => {
+    const id = ++requestId;
+    const timer = setTimeout(() => {
+      requests.delete(id);
+      reject(new Error('OM request timed out'));
+    }, 45000);
+    requests.set(id, { resolve, reject, timer });
+    worker.postMessage({ id, request });
+  });
+}
+
+function sourceGrid(key, model, names, ends, series = false) {
+  const { source, spec, meta } = model.archive;
+  const { shape, bounds, start, grid } = spec;
+  const common = {
+    shape, bounds, run: Date.parse(model.run) / 1000, ends: ends.map((end) => Date.parse(end) / 1000),
+    ranges: [[start[0], start[0] + grid[5]], [start[1], start[1] + grid[4]]],
+  };
+  if (!series && source === 'data_spatial') {
+    return sourceRead({ ...common, names, path: meta.path + '/' + validPath(ends[0]), whole: key === 'msm', mode: 'spatial' });
+  }
+  const folder = 'data_run/' + spec.name + '/' + runPath(model.run);
+  return Promise.all(names.map((name) => sourceRead({
+    ...common, names: [name], path: folder + '/' + name + '.om', mode: series ? 'series' : 'run',
+  }))).then((results) => Object.assign({}, ...results));
+}
+
+function quantize(raw, [, scale, min, max, factor = 1]) {
+  const result = new Int16Array(raw.length);
+  for (let i = 0; i < result.length; i += 1) {
+    const value = raw[i] * factor;
+    result[i] = value >= min && value <= max ? Math.round(value * scale) : MISSING;
+  }
+  return result;
+}
+
+function archiveFrame(key, model, pair, level, element, end) {
+  const { source, meta } = model.archive;
+  if (!tileCache.has(model)) tileCache.set(model, new Map());
+  return cached(tileCache.get(model), 14, [end, level, element].join('/'), async () => {
+    const unavailable = model.archive.reason(level, element);
+    if (unavailable) throw new Error(unavailable);
+    try {
+      if (element === 'pw') return await water(key, pair, end);
+      const names = inputs(element);
+      const prefix = meta.path + '/' + end + '/' + (level ?? 0) + '/';
+      const packed = await cached(rawCache, 18, prefix + names.join(','), async () => {
+        const raw = await sourceGrid(key, model, names.map((field) => variable(field, level)), [end]);
+        return names.map((field) => quantize(raw[variable(field, level)], (level ? UPPER : SURFACE)[field]));
+      });
+      const [first, second] = packed;
+      if (!packed.every((values) => values.some((value) => value !== MISSING))) {
+        throw new Error('No valid data cells');
+      }
+      if (element === 'wind') return { u: first, v: second };
+      if (element.endsWith('vorticity')) return { [element]: relativeVorticity(model.grid, first, second, element) };
+      if (element === 'theta_e') return { theta_e: equivalentPotentialTemperature(level, first, second) };
+      if (element === 'wet_area') return { wet_area: dewpointDepression(first, second) };
+      if (element === 'snow') return { snow: first.map((value, i) =>
+        value === MISSING || second[i] === MISSING ? MISSING : second[i] < 0 ? Math.round(value * .7) : 0) };
+      return { [element]: first };
+    } catch (error) {
+      const reason = /unavailable|Missing variable|HTTP (403|404)|No valid data cells/i.test(error.message)
+        ? 'この予報時刻に必要な格子データがありません。' : '気象データを取得できませんでした。もう一度選択してください。';
+      throw new Error(source + ' · ' + reason, { cause: error });
+    }
+  });
+}
+
+function rainSeries(key, model) {
+  return cached(rainSeriesCache, 1, model.archive.meta.path, async () => {
+    const ends = model.frames.map((frame) => frame.end);
+    const { precipitation } = await sourceGrid(key, model, ['precipitation'], ends, true);
+    const gridSize = model.grid[4] * model.grid[5];
+    const rain = new Int16Array(precipitation.length);
+    for (let i = 0; i < gridSize; i += 1) for (let t = 0; t < ends.length; t += 1) {
+      const value = precipitation[i * ends.length + t];
+      rain[t * gridSize + i] = value >= 0 && value <= 1000 ? Math.round(value * 10) : MISSING;
+    }
+    return { times: [model.run, ...ends], gridSize, rain };
+  });
+}
+
+function specificHumidity(pressure, temperature, humidity) {
+  const vapor = humidity / 100 * 6.112 * Math.exp(17.67 * temperature / (temperature + 243.5));
+  return vapor >= 0 && vapor < pressure ? .622 * vapor / (pressure - .378 * vapor) : NaN;
+}
+
+async function water(key, { surface, upper }, end) {
+  if (!upper?.archive.meta.times.includes(end)) return {};
+  const levels = Object.keys(upper.levels).map(Number).filter((level) => level >= 300).sort((a, b) => b - a);
+  const [west, south, dx, dy, width, height] = upper.grid;
+  const [sw, ss, sdx, sdy, sWidth, sHeight] = surface.grid;
+  const { spec } = surface.archive;
+  const names = ['temperature_2m', 'relative_humidity_2m', 'pressure_msl'];
+  const profileNames = levels.flatMap((level) => ['temperature_' + level + 'hPa', 'relative_humidity_' + level + 'hPa']);
+  const ground = sourceGrid(key, surface, names, [end]);
+  const terrain = cached(rawCache, 18, key + '/terrain', () => sourceRead({
+    path: 'data/' + spec.name + '/static/HSURF.om', mode: 'terrain', whole: key === 'msm',
+    shape: spec.shape, names: ['elevation'],
+    ranges: [[spec.start[0], spec.start[0] + sHeight], [spec.start[1], spec.start[1] + sWidth]],
+  }));
+  // For the recent archive all profile variables share one object. For the
+  // older GSM archive request two pressure levels at a time.
+  const profile = upper.archive.source === 'data_spatial' ? sourceGrid(key, upper, profileNames, [end]) : (async () => {
+    const fields = {};
+    for (let i = 0; i < profileNames.length; i += 4) {
+      Object.assign(fields, await sourceGrid(key, upper, profileNames.slice(i, i + 4), [end]));
+    }
+    return fields;
+  })();
+  const [{ temperature_2m: t, relative_humidity_2m: rh, pressure_msl: msl }, { elevation }, air] =
+    await Promise.all([ground, terrain, profile]);
+  const pw = new Int16Array(width * height).fill(MISSING);
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+    const row = Math.round((south + y * dy - ss) / sdy);
+    const col = Math.round((west + x * dx - sw) / sdx);
+    if (row < 0 || row >= sHeight || col < 0 || col >= sWidth) continue;
+    const i = y * width + x;
+    const s = row * sWidth + col;
+    const tk = t[s] + 273.15;
+    let pressure = msl[s] * (tk / (tk + .0065 * elevation[s])) ** (9.80665 / (287.05 * .0065));
+    let q = specificHumidity(pressure, t[s], rh[s]);
+    let total = 0;
+    for (const p of levels) {
+      if (!(p < pressure)) continue;
+      const next = specificHumidity(p, air['temperature_' + p + 'hPa'][i], air['relative_humidity_' + p + 'hPa'][i]);
+      total += (pressure - p) * (q + next) / 2;
+      pressure = p;
+      q = next;
+    }
+    if (pressure === 300 && Number.isFinite(total) && total >= 0 && total * 100 / 9.80665 <= 200) {
+      pw[i] = Math.round(total * 1000 / 9.80665);
+    }
+  }
+  if (!pw.some((value) => value !== MISSING)) throw new Error('No valid data cells');
+  return { pw, grid: upper.grid };
+}

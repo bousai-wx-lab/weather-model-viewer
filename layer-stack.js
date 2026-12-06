@@ -141,16 +141,25 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
       entry.level === levelValue;
   }
 
+  function unavailable({ field }, domainName, level, state) {
+    const forecast = state?.[domainName];
+    return forecast?.archive?.reason(level, field) ?? '';
+  }
+
   function setAvailable() {
     const state = current();
     add.disabled = !state;
     quick.disabled = !state;
     for (const { button, choice, level, existing } of quickButtons) {
       const pressed = existing()?.enabled.checked ?? false;
-      const supported = state && (!level || state.levels.includes(level)) && available(choice, level, state.key, state.surface);
+      const reason = unavailable(choice, level ? 'upper' : 'surface', level, state);
+      const supported = state && !reason && (!level || state.levels.includes(level)) && available(choice, level, state.key, state.surface);
       button.setAttribute('aria-pressed', String(pressed));
       button.disabled = !pressed && !supported;
-      button.title = supported ? '' : 'このモデル・気圧面では配信なし';
+      const label = (button.dataset.availableLabel ??= button.textContent);
+      const text = reason && level && !state.levels.includes(level) ? label + '（配信なし）' : label;
+      if (button.textContent !== text) button.textContent = text;
+      button.title = reason || (supported ? '' : 'このモデル・気圧面では配信なし');
     }
   }
 
@@ -163,14 +172,21 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     const forecast = state?.surface;
     choices = options[domain.value].filter((entry) => available(entry, level, state?.key, forecast));
     fieldSelect.replaceChildren(...choices.map((entry, index) => {
-      const option = new Option(entry.name, String(index));
-      option.disabled = layers.some((added) => equivalent(added, domain.value, entry, levelValue));
+      const reason = unavailable(entry, domain.value, level, state);
+      const option = new Option(entry.name + (reason ? '（配信なし）' : ''), String(index));
+      option.title = reason;
+      option.disabled = Boolean(reason) || layers.some((added) => equivalent(added, domain.value, entry, levelValue));
       return option;
     }));
     const selected = Array.from(fieldSelect.options).find((option) => !option.disabled && option.text === previous)
       ?? Array.from(fieldSelect.options).find((option) => !option.disabled);
     fieldSelect.selectedIndex = selected?.index ?? -1;
     commit.disabled = !selected || (domain.value === 'upper' && !level);
+    const notice = byId('overlay-archive-notice');
+    const message = domain.value === 'surface' ? forecast?.archive?.pwReason :
+      state?.missingLevels?.length ? state.missingLevels.join('・') + ' hPa はこの初期値で配信されていません。' : '';
+    notice.textContent = message ?? '';
+    notice.hidden = !message;
   }
 
   function openPicker() {
@@ -178,7 +194,12 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     if (!state) return;
     domain.value = state.domain;
     const levels = state.levels;
-    const choices = levels.map((value) => new Option(value + ' hPa', value));
+    const choices = [...levels, ...state.missingLevels].sort((a, b) => b - a).map((value) => {
+      const missing = !levels.includes(value);
+      const option = new Option(value + ' hPa' + (missing ? ' ・ 配信なし' : ''), value);
+      option.disabled = missing;
+      return option;
+    });
     if (state.domain === 'upper') choices.unshift(new Option('主表示の気圧面に連動', 'current'));
     levelSelect.replaceChildren(...choices);
     levelSelect.value = state.domain === 'upper' ? 'current' : String(state.level ?? 500);
@@ -453,6 +474,11 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
       setStatus(entry, '同じ初期値のデータなし');
       return null;
     }
+    const reason = unavailable(entry, entry.domain, level, state);
+    if (reason) {
+      setStatus(entry, reason);
+      return null;
+    }
     if ((level && !forecast.levels?.[level]) || !available(entry, level, state.key, forecast)) {
       setStatus(entry, 'このモデル・気圧面では配信なし');
       return null;
@@ -471,11 +497,14 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     entry.interval = forecast.interval;
     const source = isPeriod ? forecast.rain_series : isPW ? forecast.pw_series :
       level ? forecast.levels[level] : forecast.layers;
-    if (entry.load?.forecast !== forecast || entry.load?.level !== level) {
-      const pending = { forecast, level, fields: entry.field === 'rain' ? {} : null };
+    const archiveEnd = forecast.archive && !isPeriod ? state.end : undefined;
+    if (entry.load?.forecast !== forecast || entry.load?.level !== level || entry.load?.archiveEnd !== archiveEnd) {
+      const pending = { forecast, level, archiveEnd, fields: entry.field === 'rain' && !forecast.archive ? {} : null };
       entry.load = pending;
       if (!pending.fields) {
-        const request = isPeriod ? loadRainSeries(forecast, state.key) : loadElement(forecast, state.key, level, entry.field);
+        const request = forecast.archive ? (isPeriod ? forecast.archive.rainSeries() :
+          forecast.archive.frame(level, entry.field, state.end)) :
+          isPeriod ? loadRainSeries(forecast, state.key) : loadElement(forecast, state.key, level, entry.field);
         request.then((data) => {
           if (entry.load !== pending || !entry.row.isConnected) return;
           if (isPeriod) {
@@ -488,17 +517,19 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
             pending.fields = data;
           }
           repaint();
-        }).catch(() => {
-          pending.failed = true;
+        }).catch((error) => {
+          pending.failed = forecast.archive && !isPeriod ? error.message :
+            '取得できません。表示を入れ直すと再試行します';
           if (entry.load === pending && entry.row.isConnected) repaint();
         });
       }
     }
     if (!entry.load.fields) {
-      setStatus(entry, entry.load.failed ? '取得できません。表示を入れ直すと再試行します' : '読み込み中');
+      setStatus(entry, entry.load.failed || '読み込み中');
       return null;
     }
-    const fields = isPeriod ? entry.load.fields : elementFrame(forecast, position, entry.field, entry.load.fields);
+    const fields = isPeriod || forecast.archive ? entry.load.fields :
+      elementFrame(forecast, position, entry.field, entry.load.fields);
     if (isPW && !fields.pw) {
       setStatus(entry, '同じ対象時刻のデータなし');
       return null;

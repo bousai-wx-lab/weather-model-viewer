@@ -7,6 +7,7 @@
     "404.html",
     "README.md",
     "app.js",
+    "archive.js",
     "basemap.js",
     "boundaries.json",
     "bousai-wx-lab-icon.png",
@@ -14,6 +15,11 @@
     "layer-stack.js",
     "layers.js",
     "map.js",
+    "om-codec/COPYING.txt",
+    "om-codec/om_file_format.web.js",
+    "om-codec/om_file_format.web.wasm",
+    "om-codec/reader.js",
+    "om-codec/worker.js",
     "overlays.js",
     "release-allowlist.json",
     "release-manifest.json",
@@ -51,6 +57,12 @@
       "height": 128,
       "bit_depth": 8,
       "color_type": 2
+    },
+    {
+      "path": "om-codec/om_file_format.web.wasm",
+      "mime_type": "application/wasm",
+      "bytes": 2107536,
+      "sha256": "652e69246d6aea8d0aa8fca1ee0ebc68f574bffb4727417385bc5ce0a2e5a8d1"
     }
   ],
   "allowed_historical_binary_assets": [],

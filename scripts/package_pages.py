@@ -12,7 +12,9 @@ from forecast import BUNDLE_REVISION, JSON_LIMIT, bundle_limit, bundle_reference
 from privacy_gate import ROOT, scan_text, validate_binary_asset
 
 STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js', 'layers.js', 'layer-stack.js',
-          'overlays.js', 'boundaries.json', 'bousai-wx-lab-icon.png', '.nojekyll')
+          'overlays.js', 'boundaries.json', 'bousai-wx-lab-icon.png', '.nojekyll', 'archive.js',
+          'om-codec/COPYING.txt', 'om-codec/worker.js', 'om-codec/reader.js',
+          'om-codec/om_file_format.web.js', 'om-codec/om_file_format.web.wasm')
 
 
 def record(data):
@@ -57,7 +59,7 @@ def package(forecast, output, commit):
         'commit': commit,
         'files': {name: record(bytes_) for name, bytes_ in files.items()},
     }, sort_keys=True, separators=(',', ':')) + '\n').encode()
-    directories = {'.', './data'}
+    directories = {'.', './data', './om-codec'}
     with tarfile.open(output, 'w', format=tarfile.USTAR_FORMAT) as archive:
         for name in sorted(directories):
             item = tarfile.TarInfo(name)
