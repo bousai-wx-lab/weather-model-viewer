@@ -1,4 +1,6 @@
 export const MISSING = -32768;
+export const NO_CONVECTION_LEVEL = -32766;
+export const OUTSIDE_INDEX_DOMAIN = -32765;
 // A warm grid cell is outside the snow palette, but its inputs need not be missing.
 const NO_SNOW = -32767;
 export const KNOTS_PER_MPS = 3600 / 1852;
@@ -130,17 +132,17 @@ ELEMENTS.snow_total = { ...ELEMENTS.snow, name: '期間総降雪量（推定）'
   colors: ['#fff5c8', '#ffe698', '#ffc956', '#ff9523', '#ed7328', '#d84b32', '#b92d37', '#871535'],
   limits: [0, 1, 3, 5, 10, 20, 50, 100] };
 ELEMENTS.pw = {
-  name: '可降水量', unit: 'mm', extendsBelow: true,
+  name: '可降水量', unit: 'mm', extendsBelow: true, foregroundBoundaries: true,
   colors: ['#394160', '#47638b', '#4b88aa', '#52a6b3', '#62bc9e', '#9acc76', '#e5d87c', '#f2a86a'],
   limits: [0, 10, 20, 30, 40, 50, 60, 70],
 };
 const CAPE = {
-  unit: 'J/kg', scale: 1, digits: 0, extendsBelow: true,
-  colors: ['#293449', '#395c88', '#388baf', '#43b39b', '#e0cf67', '#ec9749', '#d74e50', '#a73c83'],
+  unit: 'J/kg', scale: 1, digits: 0, positiveOnly: true, foregroundBoundaries: true,
+  colors: ELEMENTS.rain.colors,
   limits: [0, 100, 250, 500, 1000, 1500, 2500, 4000],
 };
 const PARCEL_PRESSURE = {
-  unit: 'hPa', scale: 10, digits: 0, extendsBelow: true,
+  unit: 'hPa', scale: 10, digits: 0, extendsBelow: true, foregroundBoundaries: true,
   colors: ['#6c4593', '#4c63a6', '#498bb9', '#68b7b2', '#c3cf85', '#e7bc69', '#dc8350', '#b84445'],
 };
 export const INDEX_PARCELS = { sfc: 'SFC', ml: 'ML', fcst: 'FCST', mu: 'MU' };
@@ -158,7 +160,7 @@ for (const parcel of [...Object.keys(INDEX_PARCELS), ...PARCEL_PRESSURES.map((p)
   }
 }
 ELEMENTS.ssi = {
-  unit: '℃', name: 'SSI', extendsBelow: true,
+  unit: '℃', name: 'SSI', extendsBelow: true, foregroundBoundaries: true,
   colors: ['#a5447a', '#ce5356', '#e59657', '#e5c776', '#afc7b7', '#76a9ca', '#5579ad', '#454d86'],
   limits: [-10, -7, -4, -2, 0, 2, 4, 8],
 };
@@ -287,7 +289,8 @@ export function rainSnowField(fields, index) {
 
 export function fieldAt(values, index, scale = 10) {
   const value = values?.[index];
-  return value === undefined || value === MISSING ? NaN : value / scale;
+  return value === undefined || value === MISSING || value === NO_CONVECTION_LEVEL || value === OUTSIDE_INDEX_DOMAIN
+    ? NaN : value / scale;
 }
 
 const logSaturation = (celsius) => 17.67 * celsius / (celsius + 243.5);
@@ -394,6 +397,9 @@ export function reading(element, fields, cell, level) {
     const label = (value < .3 ? '静穏' : compass[from]) + ' ' + speed;
     return { label, value };
   }
+  const sample = fields[element]?.[cell.index];
+  if (sample === NO_CONVECTION_LEVEL) return { label: 'なし', value: null };
+  if (sample === OUTSIDE_INDEX_DOMAIN) return { label: '算出範囲外', value: null };
   if (element === 'snow' && fields.snow?.[cell.index] === NO_SNOW) return { label: '-', value: null };
   const { scale, digits = 1, unit } = ELEMENTS[element];
   const value = fieldAt(fields[element], cell.index, scale);

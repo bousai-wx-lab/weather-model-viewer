@@ -1,10 +1,10 @@
-import { WeatherMap } from './map.js?v=index-map';
+import { WeatherMap } from './map.js?v=index-style';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=index-map';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import {
-  ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, MISSING, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation, totalSnowfall,
-} from './layers.js?v=index-map';
+  ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, cellIndex, fieldAt, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation, totalSnowfall,
+} from './layers.js?v=index-style';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -41,7 +41,7 @@ const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'nu
 const timeOnly = new Intl.DateTimeFormat('ja-JP', formatOptions);
 const dayOnly = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=index-map');
+const archiveModule = () => import('./archive.js?v=index-style');
 
 const DEFAULT_MODEL = 'msm';
 const ELEMENT_CONTROLS = { surface: 'elements', upper: 'upper-elements', indices: 'index-elements' };
@@ -384,6 +384,8 @@ function updateLegend() {
   const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
   byId('legend-detail').textContent = element === 'omega' ? '− 上昇 ／ ＋ 下降'
     : element === 'wet_area' ? 'T−Td < 3 ℃ · 露点に近いほど白'
+    : element.startsWith('cape_') ? '0は無着色 · 灰色は欠測'
+    : /^(lfc|el)_/.test(element) ? 'なしは無着色 · 灰色は欠測'
     : element === 'pw' ? '地表〜300 hPa · 推定'
     : vorticityElements.has(element) ? '青は負 ／ 赤は正'
     : element === 'pressure' ? isobarLegend
@@ -531,7 +533,7 @@ async function loadSelectedFields() {
       : model.archive ? model.archive.frame(level, element, end) : loadElement(model, modelKey, level, element));
     if (token !== activeDraw) return;
     baseData = { ...expected, fields };
-    const empty = indices && !fields[element]?.some((value) => Number.isFinite(value) && value !== MISSING);
+    const empty = indices && !fields[element]?.some((_, i, values) => Number.isFinite(fieldAt(values, i)));
     updateLayerStatus(empty ? fieldLabel() + 'が求まる格子がありません。' : '');
     paintSelectedFrame();
     if (selectedPoint) {

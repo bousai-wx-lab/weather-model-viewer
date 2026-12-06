@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=index-map">
-  <script src="app.js?v=index-map" type="module"></script>
+  <script src="app.js?v=index-style" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -457,7 +457,7 @@
     </ul>
     <p>各方式の出発点は<a href="https://github.com/sharppy/SHARPpy/blob/main/sharppy/sharptab/params.py">SHARPpy</a>を参照しています。EDITで気温・露点の丸を左右にドラッグすると、同じ出発気圧と環境プロファイルで仮の解析を行えます。LCLまでは乾燥断熱、その先は湿潤擬断熱で持ち上げ、CAPEはLFC以降の正の浮力を仮温度で積分します。LCL・LFC・ELの高度は海抜です。取得できた範囲で積分が途切れる場合は参考値です。SSIは500 hPaの環境気温から、850 hPaの空気塊を500 hPaまで持ち上げた気温を引いた値です。</p>
     <p>「指数」ではCAPE（J/kg）、LCL・LFC・EL（hPa）、SSI（℃）、可降水量（mm）を高層格子に表示します。CAPE・LCL・LFC・ELは、SFC、ML、FCST、MU、または気温と湿度のある気圧面を出発点に選べます。地表気圧はモデル格子の標高で補正します。詳細なSoundingでは地点の標高や海上格子も使うため、地図と値が異なることがあります。</p>
-    <p>SSIは850 hPaから持ち上げた空気と500 hPaの環境の気温差です。地下にあたる出発面、必要な入力がない格子、LFC・ELが求まらない格子は灰色です。CAPEは正の浮力がなければ0、積分範囲を確定できない場合は灰色で表示します。</p>
+    <p>SSIは850 hPaから持ち上げた空気と500 hPaの環境の気温差です。CAPEが0の格子と、正の浮力がなくLFC・ELが存在しない格子は着色しません。地下にあたる出発面や、入力不足などで計算できない格子は灰色です。</p>
     <p>「指数」の「可降水量」は、気温と相対湿度から求めた比湿を、モデル地形で補正した地表気圧から300 hPaまで積分した水蒸気量（mm）です。地上と高層の予報が同じ初期値・時刻にそろう場合に高層の格子で計算します。</p>
     <p>「すべてから選ぶ」のSurfaceから期間総降水量を、「指数」から可降水量を重ねられます。期間総降水量の開始と終了は、追加したレイヤーの設定で指定します。</p>
     <p>Surfaceの等圧線は海面更正気圧を平滑化して2 hPa間隔で描き、高気圧は青のH、低気圧は赤橙のLで中心気圧（hPa）を示します。地点の気圧は最寄り格子の値です。気温と相対湿度は地上2 m、風は地上10 mです。風速は1 m/s刻みで、30 m/s以上は同じ色です。</p>

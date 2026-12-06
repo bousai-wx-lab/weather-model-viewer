@@ -1,4 +1,4 @@
-import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid } from './layers.js?v=index-map';
+import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid } from './layers.js?v=index-style';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -555,7 +555,7 @@ async function readAirGrid(key, upper, names, end) {
 function calculateIndexRows(inputs, kind, parcel, firstRow, lastRow, signal) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const calculator = new Worker(new URL('./index-grid.js', import.meta.url), { type: 'module' });
+    const calculator = new Worker(new URL('./index-grid.js?v=index-style', import.meta.url), { type: 'module' });
     function finish(callback, value) {
       calculator.terminate();
       signal.removeEventListener('abort', abort);

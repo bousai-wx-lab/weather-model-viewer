@@ -1,5 +1,5 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=marine-sounding';
-import { elementScale, fieldAt, ISOTACH_LEVELS, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=index-map';
+import { elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=index-style';
 import {
   coldIsothermFeatures, heightFeatures, isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
   paintStreamlines,
@@ -63,6 +63,8 @@ function rasterize(grid, element, fields, spec, thermal, hideMissing) {
     for (let x = 0; x < width; x += 1) {
       const source = rowOffset + x;
       const field = snowSpec ? rainSnowField(fields, source) : element;
+      const sample = fields[field]?.[source];
+      if (sample === NO_CONVECTION_LEVEL || sample === OUTSIDE_INDEX_DOMAIN) continue;
       const value = element === 'wind' ? Math.round(Math.hypot(fieldAt(fields.u, source), fieldAt(fields.v, source)) * 10) / 10
         : thermal?.[source] ?? fieldAt(fields[field], source, spec.scale);
       if (element === 'wet_area') {
@@ -389,12 +391,21 @@ export class WeatherMap {
     if (this.land) this.paintBorders(true, []);
     this.paintDetail(tiles, true);
     const detailTiles = this.rasterBasemap.paint(context, this, this.rasterLayers);
-    this.paintGraticule();
-    if (this.land) this.paintBorders(false, tiles);
-    this.paintDetail(tiles, false);
+    const foregroundBoundaries = this.layerVisible && this.opacity > 0 && this.fields?.[this.element] &&
+      elementScale(this.element, this.level).foregroundBoundaries;
+    if (!foregroundBoundaries) {
+      this.paintGraticule();
+      if (this.land) this.paintBorders(false, tiles);
+      this.paintDetail(tiles, false);
+    }
     const centers = this.paintWeatherStack(tiles);
     this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.annotationContext.clearRect(0, 0, width, height);
+    if (foregroundBoundaries) {
+      this.paintGraticule(this.annotationContext);
+      if (this.land) this.paintBorders(false, tiles, this.annotationContext);
+      this.paintDetail(tiles, false, this.annotationContext);
+    }
     if (this.land) {
       this.paintCoastlines(tiles);
       if (this.showPlaceLabels) this.paintPlaces(centers, detailTiles);
@@ -655,8 +666,7 @@ export class WeatherMap {
     }
   }
 
-  paintGraticule() {
-    const c = this.context;
+  paintGraticule(c = this.context) {
     const [west, north] = this.coordinates([0, 0]);
     const [east, south] = this.coordinates([this.width, this.height]);
     const step = this.view.scale > 420 ? .25 : this.view.scale > 200 ? .5 : this.view.scale > 75 ? 1 : this.view.scale > 32 ? 2 : 5;

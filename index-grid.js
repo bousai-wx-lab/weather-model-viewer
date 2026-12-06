@@ -1,4 +1,4 @@
-import { MISSING, cellIndex } from './layers.js?v=index-map';
+import { MISSING, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, cellIndex } from './layers.js?v=index-style';
 import { boundaryLayerStarts, condensationLevel, dewPoint, pressureAtElevation, showalterParcel,
   surfaceParcel } from './profile-thermodynamics.js?v=index-map';
 
@@ -16,9 +16,12 @@ export function calculateIndexGrid({
   const isobaric = parcel?.startsWith('p') ? Number(parcel.slice(1)) : null;
   for (let y = firstRow; y < lastRow; y += 1) for (let x = 0; x < width; x += 1) {
     const cell = cellIndex(groundGrid, [west + x * dx, south + y * dy]);
-    if (!cell) continue;
     const i = y * width + x;
     const at = i - firstRow * width;
+    if (!cell) {
+      for (const [, values] of fields) values[at] = OUTSIDE_INDEX_DOMAIN;
+      continue;
+    }
     const s = cell.index;
     const t = ground.temperature_2m[s];
     const height = elevation[s];
@@ -48,6 +51,7 @@ export function calculateIndexGrid({
     if (Number.isFinite(result?.cape)) output.cape[at] = result.cape;
     if (Number.isFinite(result?.lfc?.pressure)) output.lfc[at] = result.lfc.pressure * 10;
     if (Number.isFinite(result?.el)) output.el[at] = result.el * 10;
+    if (result?.cape === 0 && !result.lfc) output.lfc[at] = output.el[at] = NO_CONVECTION_LEVEL;
   }
   return output;
 }
