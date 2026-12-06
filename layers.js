@@ -67,8 +67,8 @@ export const ELEMENTS = {
   snow: {
     name: '降雪量（推定）', unit: 'cm', digits: 2, accumulated: true, positiveOnly: true, legendBreak: 10,
     colors: [
-      '#fff5c8', '#ffeeaf', '#ffe698', '#ffdc80', '#ffd46a', '#ffc956', '#ffbd43', '#ffb137', '#ffa42b', '#ff9523',
-      '#f98a22', '#f37925', '#ea6929', '#e15b2d', '#d84b32', '#c93934', '#b92d37', '#a82138',
+      '#a477e9', '#9e6de8', '#9764e7', '#905be5', '#8952e3', '#814ae0', '#7943dd', '#713adb', '#6730d7', '#5d27d2',
+      '#5420c9', '#4b1dbf', '#451bb2', '#3e19a4', '#381795', '#321586', '#2d1376', '#271166',
     ],
     limits: [0, .1, .2, .3, .4, .5, .6, .7, .8, .9, 1, 1.5, 2, 2.5, 3, 5, 10, 20],
   },
