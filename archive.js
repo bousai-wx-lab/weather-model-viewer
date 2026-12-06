@@ -1,4 +1,4 @@
-import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid } from './layers.js?v=coast-layer';
+import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=hourly-map';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -40,6 +40,8 @@ const UPPER = {
 };
 const tileCache = new WeakMap();
 const rawCache = new Map();
+const timedGridCache = new Map();
+const mapRunCache = new Map();
 const catalogCache = new Map();
 const rainSeriesCache = new Map();
 const temperatureSeriesCache = new Map();
@@ -281,6 +283,47 @@ function sourceGrid(key, model, names, ends, series = false) {
   }))).then((results) => Object.assign({}, ...results));
 }
 
+export function sourceBracket(times, end, intervalHours, interpolate) {
+  if (times.includes(end)) return [end];
+  if (!interpolate) return [];
+  const at = times.findIndex((time) => time > end);
+  if (at <= 0 || Date.parse(times[at]) - Date.parse(times[at - 1]) !== intervalHours * HOUR) return [];
+  return times.slice(at - 1, at + 1);
+}
+
+export function interpolateGrid(before, after, fraction) {
+  return Float32Array.from(before, (first, i) => Number.isFinite(first) && Number.isFinite(after[i])
+    ? first + fraction * (after[i] - first) : NaN);
+}
+
+async function weatherGrid(key, model, names, end, interpolate = false) {
+  const { meta, spec } = model.archive;
+  const times = sourceBracket(meta.times, end, spec.interval, interpolate);
+  if (!times.length) return null;
+  if (!names.length) return {};
+  const read = (time) => cached(timedGridCache, 12, [meta.path, time, ...names].join('/'), () =>
+    readAirGrid(key, model, names, time));
+  if (times.length === 1) return read(times[0]);
+  const [before, after] = await Promise.all(times.map(read));
+  const fraction = (Date.parse(end) - Date.parse(times[0])) / (Date.parse(times[1]) - Date.parse(times[0]));
+  return Object.fromEntries(names.map((name) => [name, interpolateGrid(before[name], after[name], fraction)]));
+}
+
+function getMapRun(key, run) {
+  const source = modeFor(Date.parse(run), Date.now());
+  return cached(mapRunCache, 8, [key, source, run].join('/'), () => openHistory(key, { run, source }));
+}
+
+export async function mapFrame(key, domain, run, level, element, end) {
+  if (end === run && needsElapsedTime(element)) return {};
+  const pair = await getMapRun(key, run);
+  return pair[domain] ? pair[domain].archive.frame(level, element, end) : {};
+}
+
+function gridMissing(error) {
+  return /Unavailable OM forecast time|Missing variable|HTTP (403|404)|No valid data cells/i.test(error.message);
+}
+
 function modelTerrain(key, spec) {
   const { name, shape, start: [row, col], grid } = spec;
   return cached(rawCache, 18, key + '/terrain', () => sourceRead({
@@ -449,20 +492,23 @@ export function surfaceTemperatureSeries(key, run, ends) {
 }
 
 function archiveFrame(key, model, pair, level, element, end) {
-  const { source, meta } = model.archive;
+  const { source } = model.archive;
+  if (end === model.run && needsElapsedTime(element)) return {};
+  const interpolated = key === 'msm' && Boolean(level);
   const showSnow = element === 'snow' || element === 'rain_snow';
   if (!tileCache.has(model)) tileCache.set(model, new Map());
   return cached(tileCache.get(model), 14, [end, level, showSnow ? 'snow' : element].join('/'), async () => {
     const unavailable = model.archive.reason(level, element);
-    if (unavailable) throw new Error(unavailable);
+    if (unavailable) {
+      if (end === model.run) return {};
+      throw new Error(unavailable);
+    }
     try {
       if (element === 'pw') return await water(key, pair, end);
       const names = inputs(element);
-      const prefix = meta.path + '/' + end + '/' + (level ?? 0) + '/';
-      const packed = await cached(rawCache, 18, prefix + names.join(','), async () => {
-        const raw = await sourceGrid(key, model, names.map((field) => variable(field, level)), [end]);
-        return names.map((field) => quantize(raw[variable(field, level)], (level ? UPPER : SURFACE)[field]));
-      });
+      const raw = await weatherGrid(key, model, names.map((field) => variable(field, level)), end, interpolated);
+      if (!raw) return {};
+      const packed = names.map((field) => quantize(raw[variable(field, level)], (level ? UPPER : SURFACE)[field]));
       const [first, second] = packed;
       if (!packed.every((values) => values.some((value) => value !== MISSING))) {
         throw new Error('No valid data cells');
@@ -474,8 +520,10 @@ function archiveFrame(key, model, pair, level, element, end) {
       if (showSnow) return { rain: first, snow: snowGrid(first, second) };
       return { [element]: first };
     } catch (error) {
-      const reason = /unavailable|Missing variable|HTTP (403|404)|No valid data cells/i.test(error.message)
-        ? 'この予報時刻に必要な格子データがありません。' : '気象データを取得できませんでした。もう一度選択してください。';
+      const missing = gridMissing(error);
+      if (missing && (end === model.run || interpolated)) return {};
+      const reason = missing ? 'この予報時刻に必要な格子データがありません。'
+        : '気象データを取得できませんでした。もう一度選択してください。';
       throw new Error(source + ' · ' + reason, { cause: error });
     }
   });
@@ -497,14 +545,15 @@ function rainSeries(key, model) {
 
 // Index maps use the same run and valid time from both grids.
 async function readIndexInputs(key, run, end, kind, parcel) {
-  const source = modeFor(Date.parse(run), Date.now());
-  const pair = await openHistory(key, { run, source });
+  const pair = await getMapRun(key, run);
   const { surface, upper } = pair;
-  if (![surface, upper].every((forecast) => forecast?.archive.meta.times.includes(end))) {
-    throw new Error('同じ初期値・予報時刻の地上・高層データがそろっていません。');
-  }
+  if (!surface?.archive.meta.times.includes(end) ||
+      !upper || !sourceBracket(upper.archive.meta.times, end, upper.interval, key === 'msm').length) return null;
   if (kind === 'pw') {
-    if (surface.archive.pwReason) throw new Error(surface.archive.pwReason);
+    if (surface.archive.pwReason) {
+      if (end === run) return null;
+      throw new Error(surface.archive.pwReason);
+    }
     return water(key, pair, end);
   }
 
@@ -530,14 +579,15 @@ async function readIndexInputs(key, run, end, kind, parcel) {
   const missing = [...new Set([...required, ...(isobaric ? [launchPressure] : [])])]
     .filter((p) => !airVariables.has(temperature(p)) || (needsHumidity(p) && !airVariables.has(humidity(p))));
   if (missing.length || groundNames.some((name) => !surface.archive.meta.variables.has(name))) {
+    if (end === run) return null;
     throw new Error(missing.length
       ? missing.join('・') + ' hPa の必要な気温・湿度が配信されていません。'
       : '地上の計算に必要なデータが配信されていません。');
   }
   const [ground, { elevation }, air] = await Promise.all([
-    sourceGrid(key, surface, groundNames, [end]),
+    weatherGrid(key, surface, groundNames, end),
     modelTerrain(key, surface.archive.spec),
-    readAirGrid(key, upper, upperNames, end),
+    weatherGrid(key, upper, upperNames, end, key === 'msm'),
   ]);
   return { grid: upper.grid, groundGrid: surface.grid, ground, elevation, air, levels };
 }
@@ -606,10 +656,12 @@ export async function indexFrame(key, run, end, element, signal) {
     try {
       const inputs = await cached(indexInputsCache, 2, inputKey, () => readIndexInputs(key, run, end, kind, parcel));
       signal.throwIfAborted();
+      if (inputs === null) return {};
       if (kind === 'pw') return inputs;
       fields = await calculateIndex(inputs, kind, parcel, signal);
     } catch (error) {
       if (signal.aborted) throw signal.reason;
+      if (gridMissing(error) && (end === run || key === 'msm')) return {};
       if (/[ぁ-ん一-龯]/.test(error.message)) throw error;
       throw new Error('指数の入力データを取得または計算できませんでした。時間をおいて選び直してください。', { cause: error });
     }
@@ -625,7 +677,7 @@ function specificHumidity(pressure, temperature, humidity) {
 }
 
 async function water(key, { surface, upper }, end) {
-  if (!upper?.archive.meta.times.includes(end)) return {};
+  if (!upper || !sourceBracket(upper.archive.meta.times, end, upper.interval, key === 'msm').length) return {};
   const levels = Object.keys(upper.levels).map(Number).filter((level) => level >= 300).sort((a, b) => b - a);
   const [west, south, dx, dy, width, height] = upper.grid;
   const [sw, ss, sdx, sdy, sWidth, sHeight] = surface.grid;
@@ -634,7 +686,7 @@ async function water(key, { surface, upper }, end) {
   const profileNames = levels.flatMap((level) => ['temperature_' + level + 'hPa', 'relative_humidity_' + level + 'hPa']);
   const ground = sourceGrid(key, surface, names, [end]);
   const terrain = modelTerrain(key, spec);
-  const profile = readAirGrid(key, upper, profileNames, end);
+  const profile = weatherGrid(key, upper, profileNames, end, key === 'msm');
   const [{ temperature_2m: t, relative_humidity_2m: rh, pressure_msl: msl }, { elevation }, air] =
     await Promise.all([ground, terrain, profile]);
   const pw = new Int16Array(width * height).fill(MISSING);

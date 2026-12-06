@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=coast-layer">
-  <script src="app.js?v=coast-layer" type="module"></script>
+  <script src="app.js?v=hourly-map" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -134,7 +134,7 @@
             <option value="pw">可降水量</option>
           </select>
           <div id="index-parcel-control">
-            <label class="field subfield" for="index-parcel">出発点</label>
+            <label class="field subfield" for="index-parcel">持ち上げるパーセル</label>
             <select id="index-parcel"></select>
           </div>
         </fieldset>
@@ -451,7 +451,7 @@
     <label for="overlay-field">気象要素</label>
     <select id="overlay-field"></select>
     <div id="overlay-parcel-control" hidden>
-      <label for="overlay-parcel">出発点</label>
+      <label for="overlay-parcel">持ち上げるパーセル</label>
       <select id="overlay-parcel"></select>
     </div>
     <p class="hint archive-notice" id="overlay-archive-notice" hidden></p>
@@ -463,6 +463,7 @@
   <dialog id="help" aria-labelledby="help-title">
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。予報時刻はヘッダーのスライダーや左右キーで切り替えられます。地図をクリックまたはタップすると、選んだ気象要素を、最も近い格子の時系列で表示します。</p>
+    <p>FT0はモデルの計算開始時刻です。直前の時間幅が必要な降水量・降雪量・短波日射量などはFT0で着色しません。MSMの地図は1時間ごとに選べます。高層データの間は前後3時間値から時間内挿し、片側が欠ける格子は欠測とします。</p>
     <p>初期値はモデル計算の開始時刻です。右の「最新」で、選択中のモデルと地上・上層の最新の初期値に戻れます。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
     <p>「期間総降雪量」は、指定した期間の各時刻の降水量と地上気温から推定した降雪量を積算します。単位はcmです。途中に降雪量を推定できない時間帯がある格子は灰色で表示します。</p>

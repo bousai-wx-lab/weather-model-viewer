@@ -1,10 +1,10 @@
-import { WeatherMap } from './map.js?v=coast-layer';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=coast-layer';
+import { WeatherMap } from './map.js?v=hourly-map';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=hourly-map';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import {
-  ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, cellIndex, fieldAt, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation, totalSnowfall,
-} from './layers.js?v=coast-layer';
+  ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, cellIndex, fieldAt, colorFor, defaultRainPeriod, elementFrame, elementScale, isForecastTime, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, totalPrecipitation, totalSnowfall,
+} from './layers.js?v=hourly-map';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -41,7 +41,7 @@ const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'nu
 const timeOnly = new Intl.DateTimeFormat('ja-JP', formatOptions);
 const dayOnly = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=coast-layer');
+const archiveModule = () => import('./archive.js?v=hourly-map');
 
 const DEFAULT_MODEL = 'msm';
 const ELEMENT_CONTROLS = { surface: 'elements', upper: 'upper-elements', indices: 'index-elements' };
@@ -63,6 +63,7 @@ const selectedElements = { ...DEFAULT_ELEMENTS };
 let preferredLevel = DEFAULT_LEVEL;
 let level;
 let model;
+let timeFrames = [];
 let index = 0;
 let requestedEnd;
 let selectedPoint;
@@ -82,6 +83,7 @@ let element = DEFAULT_ELEMENTS.surface;
 let windMode = DEFAULT_WIND_MODE;
 let activeDraw = 0;
 let baseData;
+let baseFrame;
 let rainPeriod;
 const baseOpacityByField = new Map();
 const baseWindColors = new Map();
@@ -142,7 +144,7 @@ function runOptions(key, domain = mode) {
 }
 const layerReference = () => level ? model?.levels[level] : model?.layers;
 const overlayStack = createLayerStack({
-  repaint: paintSelectedFrame, current: layerState, formatTime: jst, renderScale, loadIndex: loadIndexFields,
+  repaint: paintSelectedFrame, current: layerState, formatTime: jst, renderScale, loadFrame: loadMapFields,
 });
 
 function layerState() {
@@ -150,7 +152,7 @@ function layerState() {
   const upper = overlayForecast('upper', model.run) ?? (model.archive ? undefined : runOptions(modelKey, 'upper')[0]);
   const levels = Object.keys(upper?.levels ?? {}).map(Number).sort((a, b) => b - a);
   return {
-    domain: mode, level, element, key: modelKey, run: model.run, end: model.frames[index]?.end,
+    domain: mode, level, element, key: modelKey, run: model.run, end: timeFrames[index]?.end,
     levels, upper, indices: overlayForecast('indices', model.run), missingLevels: upper?.archive?.missing ?? [],
     surface: overlayForecast('surface', model.run) ?? (model.archive ? undefined : forecasts.models[modelKey]),
   };
@@ -182,6 +184,7 @@ function reconcileModel(preferred) {
     Object.values(pair ?? {}).some((run) => run.run === remembered);
   model = available.find((run) => run.run === remembered) ?? (missingDomain ? undefined : available[0]);
   if (remembered && !missingDomain && model?.run !== remembered) delete selectedRuns[mode][modelKey];
+  timeFrames = model ? mapFrames(model, modelKey) : [];
   archivePoint = new Map();
   for (const key of Object.keys(MODEL)) byId(key).setAttribute('aria-pressed', key === modelKey);
   updateElementControls();
@@ -318,7 +321,7 @@ function updateElementControls() {
 function chooseTimes(preferred) {
   const now = Date.now();
   const target = preferred ? Date.parse(preferred) : now;
-  const frames = model.frames;
+  const frames = timeFrames;
   let timeIndex = frames.findIndex((frame) => Date.parse(frame.end) >= target);
   if (timeIndex === -1) timeIndex = frames.length - 1;
   if (preferred && timeIndex > 0 && target - Date.parse(frames[timeIndex - 1].end) < Date.parse(frames[timeIndex].end) - target) {
@@ -333,14 +336,15 @@ function chooseTimes(preferred) {
   byId('last-ft').textContent = 'FT' + ft(frames[frames.length - 1]);
   changeTime(timeIndex);
   updateLegend();
-  if (!usesFrameData()) loadSelectedFields();
 }
 
 function changeTime(position) {
-  if (!model || !model.frames[position]) return;
+  if (!model || !timeFrames[position]) return;
+  ++activeDraw;
+  indexRequest?.abort();
   showPresetStatus('');
   index = position;
-  const frame = model.frames[index];
+  const frame = timeFrames[index];
   requestedEnd = frame.end;
   timeControl.selectedIndex = index;
   timeline.value = String(index);
@@ -349,21 +353,31 @@ function changeTime(position) {
   timeline.setAttribute('aria-valuetext', label + '、' + forecastHour);
   byId('ft').textContent = forecastHour;
   byId('previous').disabled = index === 0;
-  byId('next').disabled = index >= model.frames.length - 1;
+  byId('next').disabled = index >= timeFrames.length - 1;
   byId('caption-model').textContent = MODEL[modelKey].label + ' · ' + forecastHour;
   byId('period').textContent = label;
   const start = new Date(Date.parse(frame.end) - model.interval * HOUR);
   const startLabel = dayOnly.format(start) === dayOnly.format(new Date(frame.end)) ? timeOnly.format(start) : jst(start);
   const spec = ELEMENTS[element];
-  byId('window').textContent = level ? fieldLabel() : spec.accumulated
+  byId('window').textContent = level || isInitialTime() ? fieldLabel() : spec.accumulated
     ? startLabel + '〜' + timeOnly.format(new Date(frame.end)) + ' の' + fieldLabel()
     : [spec.detail, spec.name].filter(Boolean).join(' · ');
   if (isAccumulation()) updateRainCaption();
   canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の' + fieldLabel() + '地図 ' + label);
   showHover(null);
   paintSelectedFrame();
-  if (usesFrameData() && (!isAccumulation() || !periodMatches())) loadSelectedFields();
-  else if (selectedPoint && pointValues[index] && pointTable.tHead.rows[0]?.cells[index + 1]) updatePointTime();
+  if (isInitialTime() && needsElapsedTime(element)) {
+    updateLayerStatus('');
+  } else if (isAccumulation() ? !periodMatches() : !currentBaseData()) {
+    loadSelectedFields();
+    return;
+  } else {
+    updateLayerStatus('');
+  }
+  if (selectedPoint) {
+    renderPoint();
+    updatePointTime();
+  }
 }
 
 function fieldLabel() {
@@ -467,19 +481,30 @@ function applyAppearance() {
   map.setAppearance(layer, Number(opacity.value) / 100);
 }
 
-function usesFrameData() {
-  return mode === 'indices' || Boolean(model?.archive);
+function isInitialTime(position = index) {
+  return timeFrames[position]?.end === model?.run;
 }
 
-function currentBaseData() {
-  return baseData?.model === model && baseData?.element === element && baseData?.level === level &&
-    (!usesFrameData() || baseData.end === model.frames[index].end) ? baseData.fields : null;
+function usesFrameData(position = index) {
+  return Boolean(model && (mode === 'indices' || model.archive ||
+    !model.frames.some(({ end }) => end === timeFrames[position]?.end)));
+}
+
+function currentBaseData(position = index) {
+  const single = usesFrameData(position);
+  const data = single ? baseFrame : baseData;
+  return data?.model === model && data?.element === element && data?.level === level &&
+    (!single || data.end === timeFrames[position]?.end) ? data.fields : null;
 }
 
 function valuesFor(position) {
+  if (isInitialTime(position) && needsElapsedTime(element)) return {};
   if (isAccumulation()) return periodMatches() ? rainPeriod.fields : {};
-  if (usesFrameData()) return position === index ? currentBaseData() ?? {} : {};
-  return elementFrame(model, position, element, currentBaseData() ?? {});
+  const fields = currentBaseData(position) ?? {};
+  if (usesFrameData(position)) return fields;
+  const end = timeFrames[position]?.end;
+  const at = model.frames.findIndex((frame) => frame.end === end);
+  return at < 0 ? {} : elementFrame(model, at, element, fields);
 }
 
 function primaryGrid() {
@@ -491,12 +516,17 @@ function paintSelectedFrame() {
     map.setFrame(undefined, '', element, {}, windMode, level, overlayStack.prepare(null, overlayForecast));
     return;
   }
-  const frame = model.frames[index];
+  const frame = timeFrames[index];
   const signature = isAccumulation()
     ? (periodMatches() ? [rainPeriod.start, rainPeriod.end, model.rain_series?.sha256] : [])
     : [frame.end, level, layerReference()?.sha256];
   const id = [mode, modelKey, model.run, ...signature].join('/');
   const overlays = overlayStack.prepare(layerState(), overlayForecast);
+  const hourly = modelKey === 'msm' && ft(frame) % 3 !== 0;
+  const interpolated = hourly && (mode !== 'surface' || overlays.some((layer) => layer.interpolated));
+  if (!isAccumulation() || isInitialTime()) {
+    byId('caption-model').textContent = MODEL[modelKey].label + ' · FT' + ft(frame) + (interpolated ? ' · 上層内挿' : '');
+  }
   const fields = valuesFor(index);
   map.setFrame(primaryGrid(), id, element, fields, windMode, level, overlays, windColor.value);
 }
@@ -512,11 +542,12 @@ function updateLayerStatus(message, failed = false) {
 
 async function loadSelectedFields() {
   if (!model) return;
-  const end = model.frames[index].end;
-  const expected = { model, level, element, end };
+  const end = timeFrames[index].end;
+  const expected = { model, level, element, end, domain: mode };
   const token = ++activeDraw;
   indexRequest?.abort();
   const indices = mode === 'indices';
+  const single = usesFrameData();
   const request = indices ? new AbortController() : null;
   indexRequest = request;
   if (isAccumulation()) {
@@ -532,12 +563,13 @@ async function loadSelectedFields() {
     updatePointTime();
   }
   try {
-    const fields = currentBaseData() ?? await (indices
-      ? loadIndexFields(expected, modelKey, request.signal)
-      : model.archive ? model.archive.frame(level, element, end) : loadElement(model, modelKey, level, element));
+    const fields = currentBaseData() ?? (single
+      ? await loadMapFields(expected, modelKey, request?.signal)
+      : await loadElement(model, modelKey, level, element));
     if (token !== activeDraw) return;
-    baseData = { ...expected, fields };
-    const empty = indices && !fields[element]?.some((_, i, values) => Number.isFinite(fieldAt(values, i)));
+    if (single) baseFrame = { ...expected, fields };
+    else baseData = { ...expected, fields };
+    const empty = !isInitialTime() && indices && !fields[element]?.some((_, i, values) => Number.isFinite(fieldAt(values, i)));
     updateLayerStatus(empty ? fieldLabel() + 'が求まる格子がありません。' : '');
     paintSelectedFrame();
     if (selectedPoint) {
@@ -555,6 +587,15 @@ async function loadSelectedFields() {
       }
     }
   }
+}
+
+async function loadMapFields(request, key, signal) {
+  const { model, element, end, level, domain } = request;
+  if (end === model.run && needsElapsedTime(element)) return {};
+  if (domain === 'indices') return loadIndexFields(request, key, signal);
+  if (model.archive) return model.archive.frame(level, element, end);
+  const { mapFrame } = await archiveModule();
+  return mapFrame(key, domain, model.run, level, element, end);
 }
 
 async function loadIndexFields({ model, element, end }, key, signal) {
@@ -583,6 +624,12 @@ function periodMatches() {
 function updateRainCaption() {
   const ready = periodMatches() && Number.isInteger(rainPeriod.end);
   const name = fieldLabel();
+  if (isInitialTime()) {
+    byId('caption-model').textContent = MODEL[modelKey].label + ' · FT0';
+    byId('period').textContent = jst(model.run) + ' JST';
+    byId('window').textContent = name;
+    return;
+  }
   byId('caption-model').textContent = MODEL[modelKey].label + ' · ' + name;
   byId('period').textContent = ready ? jst(rainPeriod.series.times[rainPeriod.end]) + ' JSTまで' : name;
   byId('window').textContent = ready
@@ -624,7 +671,7 @@ async function setupRainPeriod(token) {
     }
     if (token !== activeDraw) return;
     rainPeriod = { model, element, series };
-    const { start, end } = defaultRainPeriod(series.times, model.interval, model.frames[index].end);
+    const { start, end } = defaultRainPeriod(series.times, model.interval, timeFrames[index].end);
     rainStart.replaceChildren(...series.times.slice(0, -1).map((time, i) => new Option(jst(time), i)));
     rainStart.value = String(start);
     rainStart.disabled = rainEnd.disabled = false;
@@ -720,7 +767,8 @@ function resetViewer() {
 }
 
 function showHover(point, pixels) {
-  if (!point || !model || !byId('inspect').checked || profileMode.getAttribute('aria-pressed') === 'true') {
+  if (!point || !model || !byId('inspect').checked || profileMode.getAttribute('aria-pressed') === 'true' ||
+      (isInitialTime() && needsElapsedTime(element))) {
     hover.hidden = true;
     return;
   }
@@ -743,7 +791,7 @@ function selectPoint(point) {
     profileMap.setPin(point);
     byId('profile-map-context').textContent = fieldLabel() + ' · ' + byId('period').textContent;
     profile.open({ point, key: modelKey, run: model.run, interval: model.surface?.interval ?? model.interval,
-      label: MODEL[modelKey].label, coordinates: coords(point), hour: ft(model.frames[index]) });
+      label: MODEL[modelKey].label, coordinates: coords(point), hour: ft(timeFrames[index]) });
     return;
   }
   if (!byId('inspect').checked) return;
@@ -788,9 +836,11 @@ function renderPoint() {
   pointPanel.hidden = false;
   if (isAccumulation()) return;
   if (usesFrameData() && currentBaseData()) archivePoint.set(pointKey(index), reading(element, valuesFor(index), cell, level));
-  pointValues = model.frames.map((_, i) => usesFrameData() && cell
-    ? archivePoint.get(pointKey(i)) ?? { label: i === index ? '読込中' : '未読込' }
-    : reading(element, valuesFor(i), cell, level));
+  pointValues = timeFrames.map((_, i) => {
+    if (isInitialTime(i) && needsElapsedTime(element)) return { label: '—' };
+    if (usesFrameData(i) && cell) return archivePoint.get(pointKey(i)) ?? { label: i === index ? '読込中' : '未読込' };
+    return reading(element, valuesFor(i), cell, level);
+  });
   const heading = document.createElement('tr');
   const timeHead = document.createElement('th');
   timeHead.scope = 'col';
@@ -803,7 +853,7 @@ function renderPoint() {
   field.className = 'row-label';
   field.textContent = fieldLabel();
   row.append(field);
-  for (const [position, frame] of model.frames.entries()) {
+  for (const [position, frame] of timeFrames.entries()) {
     const column = document.createElement('th');
     column.scope = 'col';
     const button = document.createElement('button');
@@ -833,7 +883,8 @@ function renderPoint() {
 function updatePointTime() {
   if (isAccumulation()) {
     const cell = cellIndex(model.grid, selectedPoint);
-    byId('point-current').textContent = fieldLabel() + '  ' + reading(element, valuesFor(index), cell, level).label;
+    byId('point-current').textContent = fieldLabel() + '  ' +
+      (isInitialTime() ? '—' : reading(element, valuesFor(index), cell, level).label);
     return;
   }
   const columns = pointTable.tHead.rows[0].cells;
@@ -860,16 +911,16 @@ function stopPlayback() {
 }
 
 function startPlayback() {
-  if (index >= model.frames.length - 1) changeTime(0);
+  if (index >= timeFrames.length - 1) changeTime(0);
   play.textContent = 'Ⅱ 停止';
   play.setAttribute('aria-pressed', 'true');
   playback = setInterval(() => {
-    if (usesFrameData() && !isAccumulation() && !currentBaseData()) {
+    if (usesFrameData() && !isAccumulation() && !currentBaseData() && !(isInitialTime() && needsElapsedTime(element))) {
       if (layerStatus.classList.contains('warn')) stopPlayback();
       return;
     }
     changeTime(index + 1);
-    if (index >= model.frames.length - 1) stopPlayback();
+    if (index >= timeFrames.length - 1) stopPlayback();
   }, Number(byId('speed').value));
 }
 
@@ -1135,7 +1186,7 @@ function showPresetStatus(message, warning = false) {
 function applyWeatherPreset({ primary, overlays, description }) {
   if (!model) return;
   const run = model.run;
-  const currentTime = Date.parse(model.frames[index].end);
+  const currentTime = Date.parse(timeFrames[index].end);
   const layers = [primary, ...overlays];
   const domains = new Set(layers.map(({ domain }) => domain));
   const byDomain = Object.fromEntries([...domains].map((domain) => [domain, overlayForecast(domain, run)]));
@@ -1154,8 +1205,8 @@ function applyWeatherPreset({ primary, overlays, description }) {
       return;
     }
   }
-  const frameTimes = Object.values(byDomain).map((forecast) => new Set(forecast.frames.map(({ end }) => Date.parse(end))));
-  const shared = byDomain[primary.domain].frames.filter(({ end }) => frameTimes.every((times) => times.has(Date.parse(end))));
+  const shared = mapFrames(byDomain[primary.domain], modelKey).filter(({ end }) =>
+    Object.values(byDomain).every((forecast) => isForecastTime(forecast, modelKey, end)));
   if (!shared.length) {
     showPresetStatus('表示に使える予報時刻がありません。', true);
     return;
@@ -1218,12 +1269,11 @@ levelControl.addEventListener('change', () => {
   updateElementControls();
   updateLegend();
   changeTime(index);
-  if (!usesFrameData()) loadSelectedFields();
 });
 timeControl.addEventListener('change', () => seek(timeControl.selectedIndex));
 timeline.addEventListener('input', () => {
   const position = Number(timeline.value);
-  if (model?.archive) {
+  if (usesFrameData(position)) {
     stopPlayback();
     clearTimeout(seekTimeout);
     seekTimeout = setTimeout(() => seek(position), 170);
@@ -1232,7 +1282,7 @@ timeline.addEventListener('input', () => {
   }
 });
 timeline.addEventListener('change', () => {
-  if (model?.archive && index !== Number(timeline.value)) seek(Number(timeline.value));
+  if (model && index !== Number(timeline.value)) seek(Number(timeline.value));
 });
 byId('previous').addEventListener('click', () => seek(index - 1));
 byId('next').addEventListener('click', () => seek(index + 1));
@@ -1263,8 +1313,7 @@ for (const id of ['elements', 'upper-elements']) {
     updateElementControls();
     updateLegend();
     changeTime(index);
-    if (!usesFrameData()) loadSelectedFields();
-  });
+    });
 }
 byId('index-elements').addEventListener('change', () => {
   if (mode !== 'indices' || !model) return;

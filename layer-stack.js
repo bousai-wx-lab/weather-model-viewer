@@ -1,4 +1,4 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=coast-layer';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, isForecastTime, loadElement, loadRainSeries, needsElapsedTime, totalPrecipitation } from './layers.js?v=hourly-map';
 import {
   COLD_ISOTHERM_LEVELS, coldIsothermLegend, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
   JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR,
@@ -52,16 +52,16 @@ const upperChoice = (field, kind) => layerChoice('upper', field, kind);
 
 export const WEATHER_PRESETS = {
   'surface-precipitation': {
-    description: '全雲量を背景に、降水量、海面更正気圧の等圧線と高・低気圧、850 hPaの寒気、地上風を重ねます。',
-    primary: { domain: 'surface', field: 'cloud_total', name: ELEMENTS.cloud_total.name },
+    description: '等圧線と高・低気圧を主表示に、降水＆降雪、全雲量、850 hPaの寒気、地上風を重ねます。',
+    primary: { domain: 'surface', field: 'pressure', name: ELEMENTS.pressure.name },
     overlays: [
       {
         domain: 'surface',
         choice: { ...layerChoice('surface', 'wind', 'animation'), initialOpacity: 100, initialWindColor: '#fdff2e' },
       },
       { domain: 'upper', level: 850, choice: upperChoice('upper_temperature', 'cold-isotherms') },
-      { domain: 'surface', choice: layerChoice('surface', 'pressure', 'pressure') },
-      { domain: 'surface', choice: layerChoice('surface', 'rain') },
+      { domain: 'surface', choice: { ...filled('rain_snow'), initialOpacity: 70 } },
+      { domain: 'surface', choice: { ...layerChoice('surface', 'cloud_total'), initialOpacity: 90 } },
     ],
   },
   'warm-moist-flow': {
@@ -112,7 +112,7 @@ function layerName(entry, level) {
   return entry.domain === 'surface' ? 'Surface · ' + entry.name : level + ' hPa · ' + entry.name;
 }
 
-export function createLayerStack({ repaint, current, formatTime, renderScale, loadIndex }) {
+export function createLayerStack({ repaint, current, formatTime, renderScale, loadFrame }) {
   const dialog = byId('overlay-picker');
   const domain = byId('overlay-domain');
   const levelSelect = byId('overlay-level');
@@ -583,6 +583,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, lo
       return null;
     }
     if (!entry.enabled.checked || !state || entry.opacity.valueAsNumber === 0) return skip();
+    if (state.end === state.run && needsElapsedTime(entry.field)) return skip();
     if (entry.domain === 'upper' && !level) return skip('主表示でUpperを選ぶと表示します');
     const partOfCombined = state.element === 'rain_snow' && ['rain', 'snow'].includes(entry.field);
     const duplicate = entry.field === state.element && !allowOverPrimary(entry, level);
@@ -599,21 +600,22 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, lo
     const isIndex = entry.domain === 'indices';
     const position = forecast.frames.findIndex((frame) => frame.end === state.end);
     if (isPeriod && !forecast.rain_series) return skip('同じ初期値のデータなし');
-    if (!isPeriod && position < 0) return skip('同じ対象時刻のデータなし');
+    if (!isPeriod && !isForecastTime(forecast, state.key, state.end)) return skip('同じ対象時刻のデータなし');
+    const single = !isPeriod && (isIndex || forecast.archive || position < 0);
     entry.interval = forecast.interval;
     const source = isPeriod ? forecast.rain_series :
       level ? forecast.levels[level] : forecast.layers;
-    const archiveEnd = (isIndex || forecast.archive) && !isPeriod ? state.end : undefined;
+    const archiveEnd = single ? state.end : undefined;
     if (entry.load?.forecast !== forecast || entry.load?.level !== level || entry.load?.archiveEnd !== archiveEnd) {
       entry.load?.controller?.abort();
       const controller = isIndex ? new AbortController() : null;
-      const pending = { forecast, level, archiveEnd, controller, fields: entry.field === 'rain' && !forecast.archive ? {} : null };
+      const pending = { forecast, level, archiveEnd, controller, fields: entry.field === 'rain' && !single ? {} : null };
       entry.load = pending;
       if (!pending.fields) {
-        const request = isIndex
-          ? loadIndex({ model: forecast, element: entry.field, end: state.end }, state.key, controller.signal)
-          : forecast.archive ? (isPeriod ? forecast.archive.rainSeries() : forecast.archive.frame(level, entry.field, state.end))
-            : isPeriod ? loadRainSeries(forecast, state.key) : loadElement(forecast, state.key, level, entry.field);
+        const request = single
+          ? loadFrame({ model: forecast, element: entry.field, level, end: state.end, domain: entry.domain }, state.key, controller?.signal)
+          : isPeriod ? (forecast.archive ? forecast.archive.rainSeries() : loadRainSeries(forecast, state.key))
+            : loadElement(forecast, state.key, level, entry.field);
         request.then((data) => {
           if (entry.load !== pending || !entry.row.isConnected) return;
           if (isPeriod) {
@@ -627,7 +629,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, lo
           }
           repaint();
         }).catch((error) => {
-          pending.failed = (isIndex || forecast.archive) && !isPeriod ? error.message :
+          pending.failed = single ? error.message :
             '取得できません。表示を入れ直すと再試行します';
           if (entry.load === pending && entry.row.isConnected) repaint();
         });
@@ -637,22 +639,25 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, lo
       setStatus(entry, entry.load.failed || '読み込み中');
       return null;
     }
-    const fields = isPeriod || isIndex || forecast.archive ? entry.load.fields :
+    const fields = isPeriod || single ? entry.load.fields :
       elementFrame(forecast, position, entry.field, entry.load.fields);
     setStatus(entry, '');
+    const interpolated = state.key === 'msm' && entry.domain !== 'surface' &&
+      (Date.parse(state.end) - Date.parse(state.run)) % 10_800_000 !== 0;
     const time = isPeriod ? entry.load.range.join('-') : state.end;
     return {
       id: entry.id, kind: entry.kind, element: entry.field, opacity: entry.opacity.valueAsNumber / 100,
       windColor: entry.windColors ? entry.color.value : undefined,
       spacing: Number(entry.spacing.value), level, grid: fields.grid ?? forecast.grid,
       frame: ['overlay', state.key, forecast.run, time, level, source?.sha256].join('/'),
-      fields, hideMissing: true,
+      fields, hideMissing: true, interpolated,
     };
   }
 
   function describe(entry, view, scale) {
     if (!view) return entry.status.textContent;
     if (entry.field === 'rain') return '直前' + entry.interval + '時間の降水量（mm）';
+    if (entry.field === 'rain_snow') return '直前' + entry.interval + '時間の降水量（mm）・降雪量（cm、推定）';
     if (entry.field === 'rain_total') return entry.load.periodLabel;
     if (entry.field === 'pw') return '地表〜300 hPa · 推定（mm）';
     if (entry.kind === 'pressure') return ISOBAR_INTERVAL + ' hPa間隔';
@@ -705,13 +710,22 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, lo
           block.append(note);
         }
         if (scale) {
-          const bar = document.createElement('div');
-          const ticks = document.createElement('div');
-          bar.className = 'legend-bar';
-          ticks.className = 'legend-ticks';
+          const addScale = (palette, title) => {
+            if (title) {
+              const label = document.createElement('small');
+              label.textContent = title;
+              block.append(label);
+            }
+            const bar = document.createElement('div');
+            const ticks = document.createElement('div');
+            bar.className = 'legend-bar';
+            ticks.className = 'legend-ticks';
+            block.append(bar, ticks);
+            renderScale(palette, bar, ticks, entry.field.endsWith('vorticity'));
+          };
           block.classList.toggle('gradient-legend', Boolean(scale.gradientTicks));
-          block.append(bar, ticks);
-          renderScale(scale, bar, ticks, entry.field.endsWith('vorticity'));
+          addScale(scale, entry.field === 'rain_snow' ? '降水量（mm）' : '');
+          if (entry.field === 'rain_snow') addScale(elementScale('snow'), '降雪量（cm、推定）');
         }
         return block;
       }));

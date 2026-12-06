@@ -220,6 +220,29 @@ export function paletteColor({ colors, limits, extendsBelow, gradientTicks, near
   return colors[extendsBelow ? Math.max(0, level) : level] ?? null;
 }
 
+const HOUR = 3_600_000;
+const INITIAL_NO_INTERVAL = new Set(['rain', 'snow', 'rain_snow', 'rain_total', 'snow_total', 'shortwave']);
+
+export function needsElapsedTime(element) {
+  return INITIAL_NO_INTERVAL.has(element);
+}
+
+export function isForecastTime(forecast, key, end) {
+  if (end === forecast.run) return true;
+  if (key !== 'msm') return forecast.frames.some((frame) => frame.end === end);
+  const hour = (Date.parse(end) - Date.parse(forecast.run)) / HOUR;
+  return Number.isInteger(hour) && hour > 0 && Date.parse(end) <= Date.parse(forecast.frames.at(-1)?.end);
+}
+
+export function mapFrames(forecast, key) {
+  const { run, frames } = forecast;
+  if (key !== 'msm') return frames[0]?.end === run ? frames : [{ end: run }, ...frames];
+  const start = Date.parse(run);
+  const hours = (Date.parse(frames.at(-1)?.end) - start) / HOUR;
+  return Array.from({ length: (Number.isFinite(hours) ? Math.floor(hours) : 0) + 1 }, (_, hour) =>
+    ({ end: new Date(start + hour * HOUR).toISOString().slice(0, 16) + 'Z' }));
+}
+
 export function cellIndex(grid, [lon, lat]) {
   const [west, south, dx, dy, width, height] = grid;
   const col = Math.round((lon - west) / dx);
