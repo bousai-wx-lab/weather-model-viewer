@@ -9,11 +9,7 @@ const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
 const status = byId('status');
 const runControl = byId('run');
-const historyDialog = byId('history');
-const historyDate = byId('history-date');
-const historyRun = byId('history-run');
-const historyStatus = byId('history-status');
-const historyShow = byId('history-show');
+const runCatalogStatus = byId('run-catalog-status');
 const levelControl = byId('upper-level');
 const windColor = byId('primary-wind-color');
 const rainStart = byId('rain-start');
@@ -37,6 +33,8 @@ const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digi
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
 const timeOnly = new Intl.DateTimeFormat('ja-JP', formatOptions);
 const dayOnly = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' });
+const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
+const archiveModule = () => import('./archive.js?v=run-dropdown');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_ELEMENTS = { surface: 'rain', upper: 'height' };
@@ -57,8 +55,10 @@ let selectedPoint;
 let pointValues = [];
 let archivePoint = new Map();
 let archivePairByModel = {};
-let historyCandidates = [];
-let historyRequest = 0;
+const runCatalogs = new Map();
+let pendingRun;
+let runProblem = '';
+let runListKey;
 let playback = 0;
 let seekTimeout;
 let element = DEFAULT_ELEMENTS.surface;
@@ -133,15 +133,9 @@ function reconcileModel(preferred) {
   byId('model-info').textContent = mode === 'upper' && modelKey === 'msm'
     ? 'メソモデル · 0.1° × 0.125°格子' : MODEL[modelKey].grid;
   updateElementControls();
-  runControl.replaceChildren(...available.map((run, position) => new Option(
-    jst(run.run) + ' JST' + (run.archive ? ' ・ 過去データ' : position === 0 ? ' ・ 最新' : ''), run.run,
-  )));
-  runControl.disabled = available.length < 2 && !missingDomain;
+  renderRunControl();
+  loadRunCatalog(modelKey);
   if (!model) {
-    if (missingDomain) {
-      runControl.add(new Option(jst(remembered) + ' JST ・ 配信なし', remembered));
-      runControl.value = remembered;
-    }
     ++activeDraw;
     showHover(null);
     timeControl.replaceChildren();
@@ -158,7 +152,6 @@ function reconcileModel(preferred) {
       'データがありません。別の初期値を選んでください。' : 'このモデルの上層データはまだありません。', true);
     return;
   }
-  runControl.value = model.run;
   showStatus();
   chooseTimes(preferred);
 }
@@ -548,6 +541,7 @@ function resetMap() {
 }
 
 function resetViewer() {
+  cancelRunSelection();
   stopPlayback();
   clearPoint(false);
   modelKey = DEFAULT_MODEL;
@@ -743,84 +737,119 @@ document.addEventListener('keydown', (event) => {
   if (byId('controls-toggle').checkVisibility() && byId('controls').classList.contains('open')) toggleControls(false);
   else clearPoint(true);
 });
-const archiveModule = () => import('./archive.js?v=forecast-history');
-
-async function findHistory() {
-  const ticket = ++historyRequest;
-  historyCandidates = [];
-  historyRun.replaceChildren();
-  historyRun.disabled = historyShow.disabled = true;
-  if (!historyDate.value || !historyDate.validity.valid) {
-    historyStatus.textContent = '約3か月以内の日付を選んでください。';
-    return;
+function renderRunControl() {
+  const catalog = runCatalogs.get(modelKey);
+  const selection = pendingRun?.run ?? model?.run ?? selectedRuns[mode][modelKey] ?? '';
+  const missingRun = !model && !pendingRun ? selection : '';
+  const available = runOptions(modelKey);
+  const names = new Set(catalog?.runs?.[mode]?.keys());
+  for (const run of available) names.add(run.run);
+  if (selection) names.add(selection);
+  const days = [...names].sort().reverse();
+  const key = [modelKey, mode, missingRun, ...days].join('/');
+  if (runListKey !== key) {
+    const groups = new Map();
+    for (const [i, run] of days.entries()) {
+      const month = monthAndYear.format(new Date(run));
+      if (!groups.has(month)) {
+        const group = document.createElement('optgroup');
+        group.label = month;
+        groups.set(month, group);
+      }
+      const suffix = run === missingRun ? ' ・ 配信なし' : i === 0 ? ' ・ 最新' : '';
+      groups.get(month).append(new Option(jst(run) + ' JST' + suffix, run));
+    }
+    runControl.replaceChildren(...groups.values());
+    runListKey = key;
   }
-  historyStatus.textContent = '配信元の初期値を検索中';
-  try {
-    const { historyRuns } = await archiveModule();
-    const candidates = await historyRuns(modelKey, historyDate.value);
-    if (ticket !== historyRequest || !historyDialog.open) return;
-    historyCandidates = candidates;
-    historyRun.replaceChildren(...candidates.map(({ run, source }, i) => new Option(jst(run) + ' JST ・ ' + source, i)));
-    historyRun.disabled = historyShow.disabled = !candidates.length;
-    historyStatus.textContent = candidates.length ? '表示したい初期値を選んでください。' :
-      'この日の初期値は配信元に見つかりませんでした。日付を変えて検索できます。';
-  } catch {
-    if (ticket === historyRequest) historyStatus.textContent = '配信元の初期値を検索できませんでした。';
-  }
+  runControl.disabled = days.length < 2 && !missingRun;
+  if (runControl.value !== selection) runControl.value = selection;
+  const message = runProblem || (pendingRun ? jst(pendingRun.run) + ' JSTの予報を読み込み中' :
+    catalog?.failed ? '過去の初期値一覧を取得できませんでした。' :
+      catalog?.pending && !catalog.runs ? '過去の初期値一覧を読み込み中' : '');
+  runCatalogStatus.textContent = message;
+  runCatalogStatus.hidden = !message;
+  runCatalogStatus.classList.toggle('warn', Boolean(runProblem || catalog?.failed));
 }
 
-byId('history-open').addEventListener('click', async () => {
-  byId('history-title').textContent = MODEL[modelKey].label + ' の過去の初期値';
-  historyDialog.showModal();
-  historyDate.disabled = historyRun.disabled = historyShow.disabled = true;
-  historyStatus.textContent = '読み込み中';
-  try {
-    const { min, max } = (await archiveModule()).historyDates();
-    if (!historyDialog.open) return;
-    historyDate.min = min;
-    historyDate.max = max;
-    if (!historyDate.value || !historyDate.validity.valid) historyDate.value = max;
-    historyDate.disabled = false;
-    findHistory();
-  } catch {
-    historyStatus.textContent = '過去予報の画面を読み込めません。ページを再読み込みしてください。';
-  }
-});
-historyDate.addEventListener('change', findHistory);
-byId('history-close').addEventListener('click', () => historyDialog.close());
-historyDialog.addEventListener('close', () => { historyRequest += 1; });
-historyShow.addEventListener('click', async () => {
-  const candidate = historyCandidates[Number(historyRun.value)];
-  if (!candidate) return;
-  const ticket = ++historyRequest;
+function loadRunCatalog(key) {
+  const entry = runCatalogs.get(key) ?? {};
+  if (entry.pending || (entry.expires ?? 0) > Date.now()) return;
+  runCatalogs.set(key, entry);
+  const latest = { surface: surfaceRuns(key)[0]?.run, upper: forecasts.upper?.[key]?.[0]?.run };
+  entry.pending = archiveModule().then(({ historyCatalog }) => historyCatalog(key, latest)).then((runs) => {
+    entry.runs = runs;
+    entry.failed = false;
+    entry.expires = Date.now() + 10 * 60 * 1000;
+  }).catch(() => {
+    entry.failed = true;
+    entry.expires = Date.now() + 30000;
+  }).finally(() => {
+    entry.pending = null;
+    if (key === modelKey) renderRunControl();
+  });
+  if (key === modelKey) renderRunControl();
+}
+
+function cancelRunSelection() {
+  pendingRun = undefined;
+  runProblem = '';
+}
+
+async function selectRun(run) {
+  cancelRunSelection();
+  stopPlayback();
   const key = modelKey;
-  historyStatus.textContent = '選んだ初期値の配信内容を確認中';
-  historyRun.disabled = historyShow.disabled = true;
-  try {
-    const { openHistory } = await archiveModule();
-    const published = ['surface', 'upper'].every((domain) => runOptions(key, domain).some((item) =>
-      !item.archive && item.run === candidate.run));
-    const pair = published ? {} : await openHistory(key, candidate);
-    if (ticket !== historyRequest || !historyDialog.open) return;
-    if (!published && !Object.keys(pair).length) {
-      historyStatus.textContent = 'この初期値は配信準備中、または取得期間外です。別の初期値を選んでください。';
+  const domain = mode;
+  const available = runOptions(key, domain);
+  const currentPair = archivePairByModel[key];
+  if (available.some((item) => item.run === run)) {
+    if (currentPair?.[domain]?.run === run) {
+      for (const layer of ['surface', 'upper']) selectedRuns[layer][key] = run;
+      reconcileModel(run);
       return;
     }
-    stopPlayback();
-    archivePairByModel[key] = pair;
-    for (const domain of ['surface', 'upper']) selectedRuns[domain][key] = candidate.run;
-    historyDialog.close();
-    reconcileModel(candidate.run);
-  } catch (error) {
-    if (ticket === historyRequest) historyStatus.textContent = error.message || 'この初期値を取得できませんでした。';
-  } finally {
-    if (ticket === historyRequest && historyDialog.open) historyRun.disabled = historyShow.disabled = false;
+    selectedRuns[domain][key] = run === available[0]?.run ? '' : run;
+    const other = domain === 'upper' ? 'surface' : 'upper';
+    if (currentPair?.[other] && selectedRuns[other][key] === currentPair[other].run) delete selectedRuns[other][key];
+    reconcileModel(requestedEnd);
+    return;
   }
-});
+  const candidate = runCatalogs.get(key)?.runs?.[domain]?.get(run);
+  if (!candidate) {
+    renderRunControl();
+    return;
+  }
+  const request = { run };
+  pendingRun = request;
+  renderRunControl();
+  try {
+    const { openHistory } = await archiveModule();
+    const pair = await openHistory(key, candidate);
+    if (pendingRun !== request) return;
+    if (!pair[domain]) {
+      runProblem = jst(run) + ' JSTの' + (domain === 'upper' ? '上層' : '地上') + 'データは配信されていません。';
+      return;
+    }
+    pendingRun = undefined;
+    archivePairByModel[key] = pair;
+    for (const layer of ['surface', 'upper']) selectedRuns[layer][key] = run;
+    reconcileModel(run);
+  } catch {
+    if (pendingRun !== request) return;
+    runProblem = jst(run) + ' JSTの予報を取得できませんでした。初期値を選び直してください。';
+  } finally {
+    if (pendingRun === request) {
+      pendingRun = undefined;
+      renderRunControl();
+    }
+  }
+}
 
 for (const key of Object.keys(MODEL)) {
   byId(key).addEventListener('click', () => {
     if (!forecasts || key === modelKey) return;
+    cancelRunSelection();
     stopPlayback();
     modelKey = key;
     reconcileModel(requestedEnd);
@@ -829,21 +858,14 @@ for (const key of Object.keys(MODEL)) {
 for (const choice of ['surface', 'upper']) {
   byId(choice).addEventListener('click', () => {
     if (!forecasts || choice === mode) return;
+    cancelRunSelection();
     stopPlayback();
     mode = choice;
     reconcileModel(requestedEnd);
   });
 }
-runControl.addEventListener('change', () => {
-  stopPlayback();
-  const run = runControl.value;
-  selectedRuns[mode][modelKey] = run === runOptions(modelKey)[0]?.run ? '' : run;
-  if (Object.values(archivePairByModel[modelKey] ?? {}).some((forecast) => forecast.archive && forecast.run !== run)) {
-    const other = mode === 'upper' ? 'surface' : 'upper';
-    if (selectedRuns[other][modelKey] === archivePairByModel[modelKey][other]?.run) delete selectedRuns[other][modelKey];
-  }
-  reconcileModel(requestedEnd);
-});
+runControl.addEventListener('change', () => selectRun(runControl.value));
+runControl.addEventListener('focus', () => { if (forecasts) loadRunCatalog(modelKey); });
 levelControl.addEventListener('change', () => {
   preferredLevel = Number(levelControl.value);
   updateElementControls();
@@ -929,6 +951,7 @@ byId('help-close').addEventListener('click', () => help.close());
 
 async function updateForecast() {
   if (document.hidden || playback) return;
+  loadRunCatalog(modelKey);
   try {
     const latest = await loadJson('data/forecast.json');
     if (playback || document.hidden) return;
@@ -953,7 +976,6 @@ Promise.all([loadJson('boundaries.json'), loadJson('data/forecast.json')]).then(
   forecasts = data;
   reconcileModel();
   viewerReset.disabled = false;
-  byId('history-open').disabled = false;
   setInterval(updateForecast, 5 * 60 * 1000);
 }).catch(() => {
   setStatus('予報データを取得できません', true);

@@ -59,10 +59,9 @@ h1, h2, h3, p { margin: 0; }
 .segmented button { min-height: 32px; font-size: 13px; font-weight: 720; letter-spacing: .075em; background: transparent; border-color: transparent; }
 .segmented button[aria-pressed="true"] { color: var(--accent); background: #223735; border-color: #3f6460; }
 .hint { font-size: 11px; line-height: 1.45; color: var(--muted); }
-.history-open { width: 100%; margin-top: 7px; min-height: 33px; color: var(--accent); }
+.run-catalog-status { margin-top: 6px; }
+.run-catalog-status.warn { color: #f0bc82; }
 .archive-notice { margin: 8px 0; color: #f0bc82; }
-#history input[type="date"] { min-height: 35px; color-scheme: dark; width: 100%; }
-#history-status { min-height: 1.6em; }
 #model-info { margin: 7px 0 13px; }
 #model-info + .segmented { margin-bottom: 12px; }
 #upper-level-control { margin-bottom: 12px; }

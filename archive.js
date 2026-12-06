@@ -46,7 +46,7 @@ let worker;
 let requestId = 0;
 const requests = new Map();
 
-const iso = (time) => new Date(time).toISOString().replace('.000Z', 'Z');
+const iso = (time) => new Date(time).toISOString().slice(0, 16) + 'Z';
 const utcDay = (time) => iso(time).slice(0, 10);
 const jstDay = (time) => utcDay(time + JST);
 const runPath = (time) => time.slice(0, 10).replaceAll('-', '/') + '/' + time.slice(11, 16).replace(':', '') + 'Z';
@@ -66,51 +66,82 @@ async function get(url) {
   return fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(12000) });
 }
 
-export function historyDates(now = Date.now()) {
-  const max = jstDay(now);
-  const start = new Date(max + 'T00:00:00Z');
+function historyStart(now) {
+  const start = new Date(jstDay(now) + 'T00:00:00Z');
   const day = start.getUTCDate();
   start.setUTCDate(1);
   start.setUTCMonth(start.getUTCMonth() - 3);
   const monthEnd = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
   start.setUTCDate(Math.min(day, monthEnd));
-  return { min: utcDay(start), max };
+  return start.getTime() - JST;
 }
 
-export async function historyRuns(key, day, now = Date.now()) {
-  const { min, max } = historyDates(now);
-  const start = Date.parse(day + 'T00:00:00+09:00');
-  if (!Number.isFinite(start) || jstDay(start) !== day || day < min || day > max) return [];
-  const sourceDays = [utcDay(start), utcDay(start + DAY - 1)];
-  const sources = new Set([modeFor(start, now), modeFor(start + DAY - 1, now)]);
-  const step = key === 'msm' ? 3 : 6;
-  const lists = await Promise.all([...sources].flatMap((source) => sourceDays.map((utc) => listRuns(source, key, utc))));
-  return lists.flat().filter(({ run, source }) => {
-    const time = Date.parse(run);
-    return time >= start && time < start + DAY && time <= now && modeFor(time, now) === source &&
-      new Date(time).getUTCHours() % step === 0;
-  }).sort((a, b) => b.run.localeCompare(a.run));
+export async function historyCatalog(key, latest, now = Date.now()) {
+  const start = historyStart(now);
+  const lists = new Map();
+  async function runsFor(domain, spec) {
+    const sources = await Promise.all(['data_spatial', 'data_run'].map((source) => {
+      const listKey = source + '/' + spec.name;
+      const earliest = source === 'data_spatial' ? now - 7 * DAY : start;
+      if (!lists.has(listKey)) lists.set(listKey, listRuns(source, spec.name, earliest));
+      return lists.get(listKey);
+    }));
+    const step = key === 'msm' ? 3 : 6;
+    const candidates = sources.flat().filter(({ run, source }) => {
+      const time = Date.parse(run);
+      return time >= start && time <= now && modeFor(time, now) === source &&
+        new Date(time).getUTCHours() % step === 0;
+    });
+    // The newest spatial folder can exist before Open-Meteo finishes writing it.
+    const checked = await Promise.all(candidates.map(async (candidate) => {
+      if (candidate.source !== 'data_spatial' || !latest[domain] || candidate.run <= latest[domain]) return candidate;
+      return await openMetadata(candidate.source, spec, candidate.run) ? candidate : null;
+    }));
+    return new Map(checked.filter(Boolean).map((candidate) => [candidate.run, candidate]));
+  }
+  const [surface, upper] = await Promise.all([
+    runsFor('surface', SPEC[key].surface), runsFor('upper', SPEC[key].upper),
+  ]);
+  return { surface, upper };
 }
 
-function listRuns(source, key, date) {
-  const prefix = source + '/' + SPEC[key].surface.name + '/' + date.replaceAll('-', '/') + '/';
+async function listRuns(source, domain, earliest) {
+  const prefix = source + '/' + domain + '/';
   const bucket = new URL('/', SOURCE);
-  bucket.search = new URLSearchParams({ 'list-type': '2', delimiter: '/', prefix });
-  return get(bucket).then(async (response) => {
-    if (!response.ok) throw new Error('初期値の一覧を取得できませんでした。もう一度検索してください。');
+  // Group every forecast object for a run under a single prefix ending in Z/.
+  const params = new URLSearchParams({
+    'list-type': '2', delimiter: 'Z/', prefix, 'start-after': prefix + utcDay(earliest).replaceAll('-', '/') + '/',
+  });
+  const runs = [];
+  const seenTokens = new Set();
+  while (true) {
+    bucket.search = params;
+    const response = await get(bucket);
+    if (!response.ok) throw new Error('配信元の初期値一覧を取得できませんでした。');
     const xml = new DOMParser().parseFromString(await response.text(), 'application/xml');
     if (xml.documentElement.localName !== 'ListBucketResult') throw new Error('配信元の初期値一覧を読み取れませんでした。');
-    return Array.from(xml.getElementsByTagName('CommonPrefixes'), (entry) => {
-      const suffix = entry.textContent.trim().slice(prefix.length);
-      return /^\d{4}Z\/$/.test(suffix)
-        ? { run: iso(Date.parse(date + 'T' + suffix.slice(0, 2) + ':' + suffix.slice(2, 4) + ':00Z')), source } : null;
-    }).filter(Boolean);
-  });
+    for (const entry of xml.getElementsByTagName('CommonPrefixes')) {
+      const path = entry.textContent.trim();
+      if (!path.startsWith(prefix)) continue;
+      const parts = /^(\d{4})\/(\d{2})\/(\d{2})\/(\d{2})(\d{2})Z\/$/.exec(path.slice(prefix.length));
+      if (!parts) continue;
+      const [, year, month, day, hour, minute] = parts;
+      const run = year + '-' + month + '-' + day + 'T' + hour + ':' + minute + 'Z';
+      const time = Date.parse(run);
+      if (Number.isFinite(time) && iso(time) === run) runs.push({ run, source });
+    }
+    const more = xml.getElementsByTagName('IsTruncated')[0]?.textContent;
+    if (more === 'false') return runs;
+    const token = xml.getElementsByTagName('NextContinuationToken')[0]?.textContent;
+    if (more !== 'true' || !token || seenTokens.has(token)) throw new Error('配信元の初期値一覧が途中で途切れました。');
+    seenTokens.add(token);
+    params.set('continuation-token', token);
+  }
 }
 
 function openMetadata(source, spec, run) {
   const path = source + '/' + spec.name + '/' + runPath(run);
-  return cached(catalogCache, 24, path, async () => {
+  const pending = cached(catalogCache, 24, path, async () => {
     const response = await get(SOURCE + '/' + path + '/meta.json');
     if (response.status === 404 || response.status === 403) return null;
     if (!response.ok) throw new Error('配信元の予報情報を取得できませんでした。');
@@ -124,6 +155,10 @@ function openMetadata(source, spec, run) {
       throw new Error('配信元の予報時刻や要素一覧が一致しません。');
     }
     return { path, times: times.map(iso), variables: new Set(meta.variables) };
+  });
+  return pending.then((meta) => {
+    if (!meta && catalogCache.get(path) === pending) catalogCache.delete(path);
+    return meta;
   });
 }
 

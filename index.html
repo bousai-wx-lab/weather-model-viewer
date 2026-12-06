@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=forecast-history">
-  <script src="app.js?v=forecast-history" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=run-dropdown">
+  <script src="app.js?v=run-dropdown" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -62,8 +62,8 @@
           <button id="upper" type="button" aria-pressed="false">Upper</button>
         </div>
         <label class="field" for="run">初期値 <small>日本時間</small></label>
-        <select id="run" disabled><option>読み込み中</option></select>
-        <button id="history-open" class="history-open" type="button" disabled>過去の初期値を探す</button>
+        <select id="run" aria-describedby="run-catalog-status" disabled><option>読み込み中</option></select>
+        <p id="run-catalog-status" class="hint run-catalog-status" role="status" hidden></p>
         <p id="status" class="hint status" role="status">データを読み込み中</p>
       </section>
       <section class="control-group">
@@ -284,19 +284,6 @@
       <button id="overlay-confirm" type="button">追加</button>
     </div>
   </dialog>
-  <dialog class="overlay-picker" id="history" aria-labelledby="history-title">
-    <h2 id="history-title">過去の初期値</h2>
-    <p>日本時間の日付を選ぶと、配信元に残っている初期値を探します。</p>
-    <label for="history-date">初期値の日付（日本時間）</label>
-    <input type="date" id="history-date">
-    <label for="history-run">初期値</label>
-    <select id="history-run" disabled></select>
-    <p class="hint" id="history-status" role="status"></p>
-    <div class="overlay-picker-actions">
-      <button id="history-close" type="button">閉じる</button>
-      <button id="history-show" type="button" disabled>地図に表示</button>
-    </div>
-  </dialog>
   <dialog id="help" aria-labelledby="help-title">
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。予報時刻はヘッダーのスライダーや左右キーで切り替えられます。地図をクリックまたはタップすると、選んだ気象要素を、最も近い格子の時系列で表示します。</p>
@@ -320,7 +307,7 @@
     <p>300・250 hPaの強風軸は、モデル風の35 m/s以上の帯で、流れを横切る向きの風速ピークを追った推定です。300 hPaを黄緑、250 hPaを青緑で描き、矢印は下流を向きます。</p>
     <p>降雪量（推定）は、対象時刻の地上2 m気温が0℃未満の格子で降水1 mmを降雪0.7 cmに換算した値です。MSMは前1時間、GSMは前6時間の降水量を使います。雨と雪が混じる場合や積雪の変化は表せません。</p>
     <p>数値予報モデルの計算結果です。警報や防災情報は <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a> を確認してください。</p>
-    <p>「過去の初期値を探す」から配信元に残っている約3か月の予報を表示できます。直近7日間は時刻別データ（data_spatial）、それ以前は要素別データ（data_run）を読み込みます。古いMSMでは、配信がない気圧面と、可降水量を計算できない理由を表示します。期間総降水量の積算には、直近の初期値でも要素別の降水量データを使います。</p>
+    <p>「初期値」のプルダウンから、配信元に残っている約3か月分の初期値を新しい順に選べます。直近7日間は時刻別データ（data_spatial）、それ以前は要素別データ（data_run）を読み込みます。古いMSMでは、配信がない気圧面と、可降水量を計算できない理由を表示します。期間総降水量の積算には、直近の初期値でも要素別の降水量データを使います。</p>
     <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。拡大時の地図 <a href="https://maps.gsi.go.jp/development/vt.html">国土地理院の最適化ベクトルタイル</a>（海岸線・水域・境界を表示）。詳細地図・地形・航空写真は <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院「地理院タイル」</a>（標準地図・色別標高図・陰影起伏図・写真）を使用しています。色別標高図の海域部は海上保安庁海洋情報部の資料を使用して作成しています。標準地図の小縮尺にはGEBCO、海上保安庁、VMAP0に由来する資料を含みます。写真にはLandsat 8画像（GSI、TSIC、GEO Grid/AIST、米国地質調査所）、GEBCOの海底地形、およびNASA LP DAAC・USGS EROSの世界衛星モザイク画像を含みます。GRUS画像（© Axelspace）。広域地図の海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。広域地図の県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>
   </dialog>
 </body>
