@@ -1,8 +1,8 @@
-import { ELEMENTS, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=takano-snow';
+import { ELEMENTS, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=rain-snow';
 import {
   COLD_ISOTHERM_LEVELS, coldIsothermLegend, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
   JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR,
-} from './overlays.js?v=takano-snow';
+} from './overlays.js?v=rain-snow';
 
 const byId = (id) => document.getElementById(id);
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
@@ -497,8 +497,10 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
       setStatus(entry, '主表示でUpperを選ぶと表示します');
       return null;
     }
-    if (!allowOverPrimary(entry, level) && entry.kind === 'raster' && entry.domain === state.domain &&
-        level === state.level && entry.field === state.element) {
+    const partOfCombined = state.element === 'rain_snow' && ['rain', 'snow'].includes(entry.field);
+    const duplicate = entry.field === state.element && !allowOverPrimary(entry, level);
+    if (entry.kind === 'raster' && entry.domain === state.domain &&
+        level === state.level && (duplicate || partOfCombined)) {
       setStatus(entry, '主表示に表示中');
       return null;
     }

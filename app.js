@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=takano-snow';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=takano-snow';
-import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=takano-snow';
+import { WeatherMap } from './map.js?v=rain-snow';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=rain-snow';
+import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=rain-snow';
 import {
   ELEMENTS, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
-} from './layers.js?v=takano-snow';
+} from './layers.js?v=rain-snow';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -38,7 +38,7 @@ const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'nu
 const timeOnly = new Intl.DateTimeFormat('ja-JP', formatOptions);
 const dayOnly = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=takano-snow');
+const archiveModule = () => import('./archive.js?v=rain-snow');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_ELEMENTS = { surface: 'rain', upper: 'height' };
@@ -305,8 +305,9 @@ function changeTime(position) {
 }
 
 function fieldLabel() {
-  if (element === 'rain') return model ? model.interval + '時間降水量' : '降水量';
-  if (element === 'snow') return model ? model.interval + '時間降雪量（推定）' : ELEMENTS.snow.name;
+  if (['rain', 'snow', 'rain_snow'].includes(element)) {
+    return (model ? model.interval + '時間' : '') + ELEMENTS[element].name;
+  }
   if (element === 'pressure') return ELEMENTS.pressure.detail;
   return (level ? level + ' hPa · ' : '') + ELEMENTS[element].name;
 }
@@ -314,10 +315,11 @@ function fieldLabel() {
 function updateLegend() {
   const spec = elementScale(element, level);
   const { unit, gradientTicks } = spec;
+  const combined = element === 'rain_snow';
   const legend = byId('legend');
   legend.classList.toggle('dense-legend', element === 'wind' && unit !== 'kt');
   legend.classList.toggle('gradient-legend', Boolean(gradientTicks));
-  byId('unit').textContent = element === 'pressure' ? '等圧線（hPa）' : fieldLabel() + '（' + unit + '）';
+  byId('unit').textContent = combined ? '降水量（mm）' : element === 'pressure' ? '等圧線（hPa）' : fieldLabel() + '（' + unit + '）';
   const isobarLegend = ISOBAR_INTERVAL + ' hPa間隔';
   byId('legend-detail').textContent = element === 'omega' ? '− 上昇 ／ ＋ 下降'
     : element === 'wet_area' ? 'T−Td < 3 ℃ · 露点に近いほど白'
@@ -330,9 +332,11 @@ function updateLegend() {
   thermalLegend.textContent = element === 'theta_e' ? '相当温位線 ' + THETA_E_INTERVAL + ' K間隔'
     : '等温線 ' + TEMPERATURE_INTERVAL + ' ℃間隔';
   renderScale(spec, byId('legend-bar'), byId('legend-ticks'), vorticityElements.has(element));
+  byId('snow-legend').hidden = !combined;
+  if (combined) renderScale(elementScale('snow'), byId('snow-legend-bar'), byId('snow-legend-ticks'));
 }
 
-function renderScale({ colors, limits, unit, gradientTicks, nearest }, bar, ticks, signed) {
+function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnly }, bar, ticks, signed) {
   bar.hidden = ticks.hidden = !colors;
   if (!colors) return;
   if (gradientTicks) {
@@ -350,10 +354,10 @@ function renderScale({ colors, limits, unit, gradientTicks, nearest }, bar, tick
     }));
     return;
   }
-  renderSteppedScale({ colors, limits, unit, nearest }, bar, ticks);
+  renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar, ticks);
 }
 
-function renderSteppedScale({ colors, limits, unit, nearest }, bar, ticks) {
+function renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar, ticks) {
   bar.style.backgroundImage = '';
   bar.replaceChildren(...colors.map((color) => {
     const swatch = document.createElement('i');
@@ -363,7 +367,7 @@ function renderSteppedScale({ colors, limits, unit, nearest }, bar, ticks) {
   ticks.replaceChildren(...limits.map((limit, i) => {
     const tick = document.createElement('span');
     const bounded = unit === '%' && limit === 100;
-    tick.textContent = nearest ? String(limit).replace('-', '−')
+    tick.textContent = positiveOnly && i === 0 ? '>0' : nearest ? String(limit).replace('-', '−')
       : limit + (i === limits.length - 1 && !bounded ? '+' : '');
     return tick;
   }));
@@ -657,9 +661,9 @@ function renderPoint() {
     column.append(button);
     heading.append(column);
     const cellElement = document.createElement('td');
-    const { label, value } = pointValues[position];
+    const { label, value, colorElement = element } = pointValues[position];
     cellElement.textContent = label;
-    const color = Number.isFinite(value) ? colorFor(element, value, level) : null;
+    const color = Number.isFinite(value) ? colorFor(colorElement, value, level) : null;
     if (color) {
       const swatch = document.createElement('span');
       swatch.className = 'rain-value';

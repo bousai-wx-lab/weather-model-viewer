@@ -1,4 +1,4 @@
-import { fieldAt, ISOTACH_INTERVAL, KNOTS_PER_MPS, MISSING } from './layers.js?v=takano-snow';
+import { fieldAt, ISOTACH_INTERVAL, KNOTS_PER_MPS, MISSING } from './layers.js?v=rain-snow';
 
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;

@@ -1,4 +1,4 @@
-import { MISSING, dewpointDepression, equivalentPotentialTemperature, relativeVorticity, snowGrid } from './layers.js?v=takano-snow';
+import { MISSING, dewpointDepression, equivalentPotentialTemperature, relativeVorticity, snowGrid } from './layers.js?v=rain-snow';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -213,7 +213,7 @@ export async function openHistory(key, { run, source }) {
 function inputs(element) {
   if (element === 'wind' || element.endsWith('vorticity')) return ['u', 'v'];
   if (element === 'theta_e' || element === 'wet_area') return ['upper_temperature', 'upper_humidity'];
-  if (element === 'snow') return ['rain', 'temperature'];
+  if (element === 'snow' || element === 'rain_snow') return ['rain', 'temperature'];
   if (element === 'rain_total') return ['rain'];
   return [element];
 }
@@ -289,8 +289,9 @@ function quantize(raw, [, scale, min, max, factor = 1]) {
 
 function archiveFrame(key, model, pair, level, element, end) {
   const { source, meta } = model.archive;
+  const showSnow = element === 'snow' || element === 'rain_snow';
   if (!tileCache.has(model)) tileCache.set(model, new Map());
-  return cached(tileCache.get(model), 14, [end, level, element].join('/'), async () => {
+  return cached(tileCache.get(model), 14, [end, level, showSnow ? 'snow' : element].join('/'), async () => {
     const unavailable = model.archive.reason(level, element);
     if (unavailable) throw new Error(unavailable);
     try {
@@ -309,7 +310,7 @@ function archiveFrame(key, model, pair, level, element, end) {
       if (element.endsWith('vorticity')) return { [element]: relativeVorticity(model.grid, first, second, element) };
       if (element === 'theta_e') return { theta_e: equivalentPotentialTemperature(level, first, second) };
       if (element === 'wet_area') return { wet_area: dewpointDepression(first, second) };
-      if (element === 'snow') return { snow: snowGrid(first, second) };
+      if (showSnow) return { rain: first, snow: snowGrid(first, second) };
       return { [element]: first };
     } catch (error) {
       const reason = /unavailable|Missing variable|HTTP (403|404)|No valid data cells/i.test(error.message)

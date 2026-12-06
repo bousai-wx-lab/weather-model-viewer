@@ -63,9 +63,9 @@ export const ELEMENTS = {
     limits: [-20, -10, 0, 5, 10, 20, 25, 30, 35], extendsBelow: true,
   },
   snow: {
-    name: '降雪量（推定）', unit: 'cm', digits: 2, accumulated: true,
-    colors: ['#6372a7', '#5587c2', '#529ec8', '#6ac3de', '#a2e1f3', '#eaf4ff', '#eac5fa'],
-    limits: [0.1, 1, 2, 3, 5, 10, 20],
+    name: '降雪量（推定）', unit: 'cm', digits: 2, accumulated: true, positiveOnly: true,
+    colors: ['#ffe6a3', '#ffd067', '#ffb13a', '#fb8b29', '#ec632c', '#cf3d33', '#a82138'],
+    limits: [0, 1, 2, 3, 5, 10, 20],
   },
   humidity: {
     name: '湿度', unit: '%', detail: '地上2 mの相対湿度',
@@ -118,6 +118,10 @@ export const ELEMENTS = {
 
 ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温', scale: 10 };
 ELEMENTS.upper_humidity = { ...ELEMENTS.humidity, name: '相対湿度' };
+ELEMENTS.rain_snow = {
+  ...ELEMENTS.rain, name: '降水＆降雪',
+  colors: ['#4c68a0', '#416fba', '#327dc9', '#268fda', '#19a5e1', '#28bce8', '#5bd1ef', '#a1e8fa'],
+};
 ELEMENTS.rain_total = { ...ELEMENTS.rain, name: '期間総降水量', limits: [0.1, 5, 10, 20, 50, 100, 200, 300] };
 ELEMENTS.pw = {
   name: '可降水量', unit: 'mm', extendsBelow: true,
@@ -167,9 +171,9 @@ function blendColor(from, to, fraction) {
   return '#' + rgb.toString(16).padStart(6, '0');
 }
 
-export function paletteColor({ colors, limits, extendsBelow, gradientTicks, nearest }, value) {
+export function paletteColor({ colors, limits, extendsBelow, gradientTicks, nearest, positiveOnly }, value) {
   if (!Number.isFinite(value)) return '#7f8893';
-  if (!colors) return null;
+  if (!colors || (positiveOnly && value <= 0)) return null;
   // When equally close to two isotherms, use the colder one, as the Master does.
   const level = nearest ? limits.findLastIndex((limit, index) => value > (limits[index - 1] + limit) / 2)
     : limits.findLastIndex((limit) => value >= limit);
@@ -215,6 +219,13 @@ export function snowGrid(precipitation, temperature) {
     const remaining = Math.min(1, (2 - celsius) / .5);
     return rain * ratio * remaining ** 2 * (3 - 2 * remaining);
   });
+}
+
+export function rainSnowField(fields, index) {
+  const snow = fields.snow?.[index];
+  if (snow > 0) return 'snow';
+  if (snow === 0 || snow === NO_SNOW || fields.rain?.[index] === 0) return 'rain';
+  return null;
 }
 
 export function fieldAt(values, index, scale = 10) {
@@ -307,6 +318,13 @@ export function relativeVorticity(grid, u, v, component = 'vorticity') {
 
 export function reading(element, fields, cell, level) {
   if (!cell) return { label: '範囲外', value: null };
+  if (element === 'rain_snow') {
+    const phase = rainSnowField(fields, cell.index);
+    if (!phase) return { label: '欠測', value: null };
+    const { label, value } = reading(phase, fields, cell, level);
+    if (!Number.isFinite(value)) return { label, value };
+    return { label: (phase === 'snow' ? '降雪 ' : '降水 ') + label, value, colorElement: phase === 'snow' ? phase : element };
+  }
   if (element === 'wind') {
     const u = fieldAt(fields.u, cell.index);
     const v = fieldAt(fields.v, cell.index);
@@ -323,6 +341,7 @@ export function reading(element, fields, cell, level) {
   const { scale, digits = 1, unit } = ELEMENTS[element];
   const value = fieldAt(fields[element], cell.index, scale);
   if (element === 'wet_area' && value === Infinity) return { label: '相対湿度 0%', value };
+  if (element === 'snow' && value > 0 && value < .01) return { label: '<0.01 cm', value };
   return { label: Number.isFinite(value) ? value.toFixed(digits) + ' ' + unit : '欠測', value };
 }
 
@@ -397,7 +416,7 @@ export async function loadElement(model, key, level, element) {
   const theta = element === 'theta_e';
   const wet = element === 'wet_area';
   const file = await layerFile(model, key, level);
-  if (element === 'snow') return { temperature: await file.load('temperature') };
+  if (element === 'snow' || element === 'rain_snow') return { temperature: await file.load('temperature') };
   if (!theta && !wet && !vorticity) {
     if (element === 'wind') {
       const [u, v] = await Promise.all([file.load('u'), file.load('v')]);
@@ -444,13 +463,14 @@ export function elementFrame(model, position, element, fields) {
   }
   const size = model.grid[4] * model.grid[5];
   const start = position * size;
-  if (element === 'snow') {
+  if (element === 'snow' || element === 'rain_snow') {
     if (!fields.temperature) return {};
     const frame = model.frames[position];
+    const rain = rainGrid(frame, model.grid);
     if (!snowFrames.has(frame)) {
-      snowFrames.set(frame, snowGrid(rainGrid(frame, model.grid), fields.temperature.subarray(start, start + size)));
+      snowFrames.set(frame, snowGrid(rain, fields.temperature.subarray(start, start + size)));
     }
-    return { snow: snowFrames.get(frame) };
+    return { rain, snow: snowFrames.get(frame) };
   }
   return Object.fromEntries(Object.entries(fields).map(([name, values]) => [name, values.subarray(start, start + size)]));
 }
