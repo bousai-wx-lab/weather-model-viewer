@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=profile-controls">
-  <script src="app.js?v=profile-controls" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=profile-pan">
+  <script src="app.js?v=profile-pan" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -330,7 +330,7 @@
         <button class="profile-chart-remove" type="button" aria-label="このグラフを閉じる" hidden>×</button>
       </div>
       <div class="profile-plot">
-        <canvas role="img" tabindex="0" title="ホイールで拡大・縮小" hidden></canvas>
+        <canvas role="img" tabindex="0" hidden></canvas>
         <span class="profile-guide profile-guide-x" aria-hidden="true" hidden></span>
         <span class="profile-guide profile-guide-y" aria-hidden="true" hidden></span>
         <div class="profile-tooltip" aria-hidden="true" hidden></div>
@@ -384,7 +384,7 @@
     <p>初期値はモデル計算の開始時刻です。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
     <p>「期間総降雪量」は、指定した期間の各時刻の降水量と地上気温から推定した降雪量を積算します。単位はcmです。途中に降雪量を推定できない時間帯がある格子は灰色で表示します。</p>
-    <p>「地点の上空」を選んで地図をクリックすると、同じモデル・初期値のFT0〜39を右から左へ並べた表が開きます。表のみ・グラフのみ・両方を選べます。グラフのみでは要素を選んで複数のグラフを並べられます。グラフはホイールで拡大・縮小でき、カーソルを置くと値と軸への補助線が出ます。降水・降雪は地上の時系列です。高層は標準で500 hPaまでで、300・100 hPaまでに切り替えられます。MSMの高層は前後の3時間値がそろう区間を1時間刻みに内挿し、風は東西・南北成分から風向・風速を求めます。GSMは6時間刻みです。</p>
+    <p>「地点の上空」を選んで地図をクリックすると、同じモデル・初期値のFT0〜39を右から左へ並べた表が開きます。表のみ・グラフのみ・両方を選べます。グラフのみでは要素を選んで複数のグラフを並べられます。グラフはホイールで拡大・縮小し、拡大後はドラッグで移動できます。カーソルを置くと値と軸への補助線が出ます。降水・降雪は表で確認できます。グラフでは選んだ時刻のモデル高度を赤い km 目盛りで気圧軸に併記します。高層は標準で500 hPaまでで、300・100 hPaまでに切り替えられます。MSMの高層は前後の3時間値がそろう区間を1時間刻みに内挿し、風は東西・南北成分から風向・風速を求めます。GSMは6時間刻みです。</p>
     <p>Surfaceの「可降水量」は、気温と相対湿度から求めた比湿を、モデル地形で補正した地表気圧から300 hPaまで積分した水蒸気量（mm）です。地上と高層の予報が同じ初期値・時刻にそろう場合に高層の格子で計算します。</p>
     <p>「すべてから選ぶ」のSurfaceから、期間総降水量と可降水量を重ねられます。期間総降水量の開始と終了は、追加したレイヤーの設定で指定します。</p>
     <p>Surfaceの等圧線は海面更正気圧を平滑化して2 hPa間隔で描き、高気圧は青のH、低気圧は赤橙のLで中心気圧（hPa）を示します。地点の気圧は最寄り格子の値です。気温と相対湿度は地上2 m、風は地上10 mです。風速は1 m/s刻みで、30 m/s以上は同じ色です。</p>

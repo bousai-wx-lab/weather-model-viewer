@@ -13,6 +13,7 @@ const elements = {
   height: { name: '高度', unit: 'm', digits: 0, upper: ['height'] },
   theta_e: { name: '相当温位', unit: 'K', digits: 0, upper: ['upper_temperature', 'upper_humidity'] },
 };
+const graphElements = Object.keys(elements).filter((element) => elements[element].upper);
 const fieldsByDomain = Object.fromEntries(['surface', 'upper'].map((domain) =>
   [domain, [...new Set(Object.values(elements).flatMap((spec) => spec[domain] ?? []))]]));
 const profilePalettes = {
@@ -39,6 +40,18 @@ export function profileColorBand(element, value) {
 
 function clamp(value, low, high) {
   return Math.max(low, Math.min(high, value));
+}
+
+export function altitudePressure(samples, altitude) {
+  for (let i = 1; i < samples.length; i += 1) {
+    const [upperPressure, upperHeight] = samples[i - 1];
+    const [lowerPressure, lowerHeight] = samples[i];
+    if (!Number.isFinite(upperHeight) || !Number.isFinite(lowerHeight)
+        || upperHeight <= lowerHeight || altitude > upperHeight || altitude < lowerHeight) continue;
+    const fraction = (upperHeight - altitude) / (upperHeight - lowerHeight);
+    return upperPressure * (lowerPressure / upperPressure) ** fraction;
+  }
+  return null;
 }
 
 export function profileValueColor(element, value, marker = false) {
@@ -170,12 +183,13 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   get('profile-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
     request?.abort();
+    cards.forEach((card) => finishPan(card));
     session = undefined;
     onClose();
   });
   viewButtons.forEach((button) => button.addEventListener('click', () => setView(button.dataset.profileView)));
   addChart.addEventListener('click', () => {
-    makeCard(Object.keys(elements).find((element) => !cards.some((card) => card.element === element)) ?? 'temperature');
+    makeCard(graphElements.find((element) => !cards.some((card) => card.element === element)) ?? 'temperature');
     refreshCards();
   });
   levelLimit.addEventListener('change', () => {
@@ -190,6 +204,10 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   previous.addEventListener('click', () => step(-1));
   next.addEventListener('click', () => step(1));
   get('profile-retry').addEventListener('click', load);
+  const releasePan = (event) => cards.forEach((card) => finishPan(card, event.pointerId));
+  document.addEventListener('pointerup', releasePan, true);
+  document.addEventListener('pointercancel', releasePan, true);
+  window.addEventListener('blur', () => cards.forEach((card) => finishPan(card)));
   viewport.addEventListener('scroll', syncSlider, { passive: true });
   scroll.addEventListener('input', () => { viewport.scrollTop = scroll.valueAsNumber; });
   const resize = new ResizeObserver(() => {
@@ -212,7 +230,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     const vertical = dom.querySelector('.profile-guide-y');
     const card = { dom, chart, note, reset, remove, tip, horizontal, vertical, element, hits: [] };
     resetZoom(card);
-    select.replaceChildren(...Object.entries(elements).map(([key, spec]) => new Option(spec.name + '（' + spec.unit + '）', key)));
+    select.replaceChildren(...graphElements.map((key) => new Option(elements[key].name + '（' + elements[key].unit + '）', key)));
     select.value = element;
     select.addEventListener('change', () => {
       card.element = select.value;
@@ -225,13 +243,20 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     });
     remove.addEventListener('click', () => {
       if (cards.length < 2) return;
+      finishPan(card);
       cards.splice(cards.indexOf(card), 1);
       resize.unobserve(chart);
       dom.remove();
       refreshCards();
     });
     chart.addEventListener('wheel', (event) => zoomChart(card, event), { passive: false });
-    chart.addEventListener('pointermove', (event) => hoverChart(card, event));
+    chart.addEventListener('pointerdown', (event) => startPan(card, event));
+    chart.addEventListener('pointermove', (event) => {
+      if (card.pan?.id === event.pointerId && !(event.buttons & 1)) finishPan(card, event.pointerId);
+      if (card.pan) movePan(card, event);
+      else hoverChart(card, event);
+    });
+    chart.addEventListener('lostpointercapture', (event) => finishPan(card, event.pointerId));
     chart.addEventListener('pointerleave', () => clearHover(card));
     cards.push(card);
     chartList.append(dom);
@@ -239,8 +264,10 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   }
 
   function resetZoom(card) {
+    finishPan(card);
     card.zoom = { scale: 1, left: 0, top: 0 };
     card.reset.hidden = true;
+    card.chart.classList.remove('profile-pan-ready');
   }
 
   function setView(mode) {
@@ -258,9 +285,10 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   }
 
   function refreshCards() {
-    addChart.hidden = view !== 'graphs' || cards.length >= Object.keys(elements).length;
+    addChart.hidden = view !== 'graphs' || cards.length >= graphElements.length;
     cards.forEach((card, i) => {
       card.dom.hidden = view !== 'graphs' && i > 0;
+      if (view === 'table' || card.dom.hidden) finishPan(card);
       card.remove.hidden = view !== 'graphs' || cards.length <= 1;
     });
     updateGraph();
@@ -498,12 +526,13 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
   }
 
   function show(position, reveal = true) {
-    if (position !== active) {
+    const marked = view === 'table' ? -1 : position;
+    if (marked !== active) {
       for (const cell of table.querySelectorAll('[data-column="' + active + '"]')) cell.classList.remove('selected');
       buttons.get(active)?.removeAttribute('aria-current');
-      for (const cell of table.querySelectorAll('[data-column="' + position + '"]')) cell.classList.add('selected');
-      buttons.get(position)?.setAttribute('aria-current', 'time');
-      active = position;
+      for (const cell of table.querySelectorAll('[data-column="' + marked + '"]')) cell.classList.add('selected');
+      buttons.get(marked)?.setAttribute('aria-current', 'time');
+      active = marked;
     }
     session.position = position;
     const hour = session.hours[position];
@@ -541,8 +570,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     const spec = elements[element];
     const rows = groups[element];
     const ground = rows.find(({ level }) => level === null);
-    if (spec.upper) pressureChart(card, ctx, width, height, spec, rows.filter(({ level }) => level !== null), ground?.readings[session.position]);
-    else surfaceChart(card, ctx, width, height, spec, ground?.readings ?? []);
+    pressureChart(card, ctx, width, height, spec, rows.filter(({ level }) => level !== null), ground?.readings[session.position]);
   }
 
   function plotArea(card, left, top, right, bottom) {
@@ -581,12 +609,16 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
 
   function readingLabel(element, reading) {
     const unit = elements[element].unit;
-    if (reading.noSnow) return '降雪なし（0 cm）';
     const direction = element === 'wind' ? (reading.direction ? reading.direction + '° / ' : '静穏 / ') : '';
     return direction + reading.label + ' ' + unit;
   }
 
-  function paintWindColumn(card, ctx, width, y, separateAxis = false) {
+  function windTooltip(level, reading) {
+    const direction = reading.direction ? reading.direction + '°' : '静穏';
+    return level + 'hPa：' + direction + ' / ' + reading.label + 'm/s';
+  }
+
+  function paintWindColumn(card, ctx, width, y) {
     const { right, top, bottom } = card.box;
     const x = width - 23;
     ctx.fillStyle = '#c3ced8';
@@ -598,10 +630,6 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       const reading = readings[session.position];
       const at = y(level);
       if (!reading?.wind || at < top - .01 || at > bottom + .01 || at - last < 15) continue;
-      if (separateAxis) {
-        ctx.fillStyle = '#c3ced8';
-        ctx.fillText(String(level), right + 7, at + 3);
-      }
       const stems = new Path2D();
       const flags = new Path2D();
       // Metric barbs: each half-feather is 2.5 m/s in this pressure column.
@@ -614,17 +642,41 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       ctx.stroke(stems);
       ctx.fill(flags);
       ctx.restore();
-      card.windHits.push({ x, y: at, label: level + ' hPa · ' + readingLabel('wind', reading) });
+      card.windHits.push({ x, y: at, label: windTooltip(level, reading) });
       last = at;
     }
+  }
+
+  function paintAltitudeScale(ctx, card, y) {
+    const { left, top, bottom } = card.box;
+    const samples = groups.height.map(({ level, readings }) => [level, readings[session.position]?.value]);
+    if (!samples.some(([, height]) => Number.isFinite(height))) return;
+    const marks = card.zoom.scale > 1
+      ? Array.from({ length: 44 }, (_, i) => -1 + i * .5) : [0, 1, 3, 6, 9, 12, 15, 18, 21];
+    const ticks = marks.map((km) => ({ km, pressure: altitudePressure(samples, km * 1000) }))
+      .filter(({ pressure }) => pressure !== null).map(({ km, pressure }) => ({ km, at: y(pressure) }))
+      .filter(({ at }) => at >= top - .01 && at <= bottom + .01).sort((a, b) => a.at - b.at);
+    ctx.save();
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#ff7e84';
+    ctx.fillText('km', left - 7, 11);
+    let last = -Infinity;
+    for (const { km, at } of ticks) {
+      if (at - last < 16) continue;
+      line(ctx, [[left - 5, at], [left, at]], '#ff7e84');
+      ctx.fillText(km + ' km', left - 7, at + 3);
+      last = at;
+    }
+    ctx.restore();
   }
 
   function pressureChart(card, ctx, width, height, spec, aloft, ground) {
     const element = card.element;
     const freezingScale = element === 'temperature';
     const related = freezingScale ? [
-      { name: '露点温度', rows: groups.dewpoint, color: '#7ce29c' },
-      { name: '湿球温度', rows: groups.wetbulb, color: '#79b4fb' },
+      { name: '露点温度', rows: groups.dewpoint, color: '#63e382', strokeWidth: 2.5 },
+      { name: '湿球温度', rows: groups.wetbulb, color: '#7dd6fa', strokeWidth: 1 },
     ] : [];
     const values = [...aloft, ...related.flatMap(({ rows }) => rows)]
       .flatMap(({ readings }) => readings.filter(Boolean).map(({ value }) => value));
@@ -638,7 +690,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     const start = element === 'humidity' ? 0 : Math.floor(min / step) * step;
     const stride = Math.max(step, Math.ceil((max - start) / (4 * step)) * step);
     const span = element === 'humidity' ? 100 : 4 * stride;
-    const left = 44;
+    const left = width >= 260 ? 74 : 62;
     const right = width - 50;
     const top = 17;
     const bottom = height - 33;
@@ -658,6 +710,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     }
     ctx.fillStyle = '#c3ced8';
     ctx.fillText('hPa', 8, 11);
+    paintAltitudeScale(ctx, card, y);
     for (let j = 0; j <= 4; j += 1) {
       const value = start + span * (card.zoom.left + j / (4 * card.zoom.scale));
       const at = left + (right - left) * j / 4;
@@ -668,7 +721,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     }
     ctx.fillText(spec.unit, width - 34, height - 3);
     const points = aloft.map(({ level }, j) => current[j] ? [x(current[j].value), y(level)] : null);
-    const color = '#8ae0df';
+    const color = freezingScale ? '#ff626b' : '#8ae0df';
+    const strokeWidth = freezingScale ? 2.5 : 1;
     const thermalLabel = (i, chosen) => {
       const readings = [
         { name: '気温', reading: current[i] },
@@ -677,21 +731,23 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       return [readings.find(({ name }) => name === chosen), ...readings.filter(({ name }) => name !== chosen)]
         .map(({ name, reading }) => name + ' ' + (reading ? reading.label + ' ℃' : '—')).join('\n');
     };
-    const addHit = (px, py, level, label) => {
+    const addHit = (px, py, label) => {
       if (px >= left - .01 && px <= right + .01 && py >= top - .01 && py <= bottom + .01) {
-        card.hits.push({ x: clamp(px, left, right), y: clamp(py, top, bottom), label: level + ' hPa · ' + label });
+        card.hits.push({ x: clamp(px, left, right), y: clamp(py, top, bottom), label });
       }
     };
     clipPlot(ctx, card.box);
     if (freezingScale) {
       const legend = document.createElement('span');
       legend.className = 'profile-thermal-key';
-      for (const [name, stroke, dashed] of [
-        ['気温', color, false], ...related.map((curve) => [curve.name, curve.color, false]),
+      for (const [name, stroke, dashed, width] of [
+        ['気温', color, false, strokeWidth],
+        ...related.map((curve) => [curve.name, curve.color, false, curve.strokeWidth]),
         ...emagramCurves().map((curve) => [curve.label, curve.color, Boolean(curve.dashes.length)]),
       ]) {
         const label = document.createElement('span');
         label.style.setProperty('--profile-key-color', stroke);
+        if (width) label.style.setProperty('--profile-key-width', width + 'px');
         label.classList.toggle('dashed', dashed);
         label.textContent = name;
         legend.append(label);
@@ -705,22 +761,28 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       line(ctx, [[x(0), top], [x(0), bottom]], '#d1e3f7');
       ctx.setLineDash([]);
     }
-    for (const { name, color: curveColor, rows } of related) {
+    for (const { name, color: curveColor, strokeWidth: curveWidth, rows } of related) {
       const points = rows.map(({ level, readings }) => {
         const value = readings[session.position];
         return value ? [x(value.value), y(level)] : null;
       });
+      ctx.lineWidth = curveWidth;
       line(ctx, points, curveColor);
       for (const [i, point] of points.entries()) {
         if (!point) continue;
-        addHit(...point, rows[i].level, thermalLabel(i, name));
+        addHit(...point, rows[i].level + ' hPa · ' + thermalLabel(i, name));
       }
     }
+    ctx.lineWidth = strokeWidth;
     line(ctx, points, color);
+    ctx.lineWidth = 1;
     for (const [j, point] of points.entries()) {
       if (!point) continue;
       const [px, py] = point;
-      addHit(px, py, aloft[j].level, freezingScale ? thermalLabel(j, '気温') : spec.name + ' ' + readingLabel(element, current[j]));
+      const level = aloft[j].level;
+      const label = element === 'wind' ? windTooltip(level, current[j])
+        : level + ' hPa · ' + (freezingScale ? thermalLabel(j, '気温') : spec.name + ' ' + readingLabel(element, current[j]));
+      addHit(px, py, label);
       ctx.fillStyle = profileValueColor(element, current[j].value, true) ?? color;
       ctx.beginPath();
       ctx.arc(px, py, 3, 0, Math.PI * 2);
@@ -734,62 +796,10 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     paintWindColumn(card, ctx, width, y);
   }
 
-  function surfaceChart(card, ctx, width, height, spec, readings) {
-    const current = readings[session.position];
-    const max = Math.max(10 ** -spec.digits, ...readings.map((value) => value?.value ?? 0));
-    const end = Math.ceil(max);
-    const count = session.hours.length;
-    const left = 42;
-    const right = width - 75;
-    const top = 17;
-    const bottom = height - 27;
-    const plot = plotArea(card, left, top, right, bottom);
-    const x = (i) => plot.x(1 - i / Math.max(1, count - 1));
-    const y = (value) => plot.y(1 - value / end);
-    const skip = Math.max(1, Math.ceil((count - 1) / (5 * card.zoom.scale)));
-    const barWidth = Math.min(24, (right - left) * card.zoom.scale / count * .75);
-    card.chart.setAttribute('aria-label', spec.name + 'の時系列。数値は表を参照。');
-    card.note.textContent = current?.noSnow ? 'この時間帯は降雪なし' : current
-      ? 'この時間帯 ' + current.label + ' ' + spec.unit : 'この時間帯の配信値はありません。';
-    for (let j = 0; j <= 2; j += 1) {
-      const value = end * (1 - card.zoom.top - j / (2 * card.zoom.scale));
-      const at = top + (bottom - top) * j / 2;
-      line(ctx, [[left, at], [right, at]], '#384754');
-      ctx.fillStyle = '#c3ced8';
-      ctx.fillText(number(value, spec.digits), 5, at + 4);
-    }
-    ctx.fillText(spec.unit, 5, 12);
-    clipPlot(ctx, card.box);
-    readings.forEach((reading, i) => {
-      if (!reading) return;
-      ctx.fillStyle = i === session.position ? '#ffde86' : '#77cacf';
-      const px = x(i);
-      const py = y(reading.value);
-      ctx.fillRect(px - barWidth / 2, py, barWidth, Math.max(1, y(0) - py));
-      if (px >= left - .01 && px <= right + .01 && py <= bottom + .01) {
-        const hour = session.hours[i];
-        const label = formatTime(session.run + hour * HOUR) + ' JST · ' + readingLabel(card.element, reading);
-        card.hits.push({ x: clamp(px, left, right), y: clamp(py, top, bottom), label });
-      }
-    });
-    const select = x(session.position);
-    line(ctx, [[select, top], [select, bottom]], '#ffde86');
-    ctx.restore();
-    ctx.fillStyle = '#c3ced8';
-    session.hours.forEach((hour, i) => {
-      const at = x(i);
-      if (i % skip === 0 && at >= left - .01 && at <= right + .01) {
-        const text = 'FT' + hour;
-        ctx.fillText(text, at - ctx.measureText(text).width / 2, height - 10);
-      }
-    });
-    const pressureTop = Number(levelLimit.value);
-    paintWindColumn(card, ctx, width, (level) => top + (bottom - top) * Math.log(level / pressureTop) / Math.log(1000 / pressureTop), true);
-  }
-
   function zoomChart(card, event) {
     if (!card.box || card.chart.hidden) return;
     event.preventDefault();
+    if (card.pan) return;
     const { left, top, right, bottom } = card.box;
     const bounds = card.chart.getBoundingClientRect();
     const x = clamp((event.clientX - bounds.left - left) / (right - left), 0, 1);
@@ -802,7 +812,40 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     const extent = 1 - 1 / scale;
     card.zoom = { scale, left: clamp(old.left + x * change, 0, extent), top: clamp(old.top + y * change, 0, extent) };
     card.reset.hidden = scale === 1;
+    card.chart.classList.toggle('profile-pan-ready', scale > 1);
     paintCard(card);
+  }
+
+  function startPan(card, event) {
+    if (!card.box || card.zoom.scale <= 1 || event.button !== 0 || event.pointerType === 'touch' || card.pan) return;
+    event.preventDefault();
+    const { left, top, right, bottom } = card.box;
+    card.pan = {
+      id: event.pointerId, x: event.clientX, y: event.clientY,
+      left: card.zoom.left, top: card.zoom.top, width: right - left, height: bottom - top,
+    };
+    card.chart.setPointerCapture(event.pointerId);
+    card.chart.classList.add('profile-panning');
+    clearHover(card);
+  }
+
+  function movePan(card, event) {
+    const pan = card.pan;
+    if (event.pointerId !== pan.id) return;
+    const { scale, left, top } = card.zoom;
+    const limit = 1 - 1 / scale;
+    const nextLeft = clamp(pan.left - (event.clientX - pan.x) / (pan.width * scale), 0, limit);
+    const nextTop = clamp(pan.top - (event.clientY - pan.y) / (pan.height * scale), 0, limit);
+    if (nextLeft === left && nextTop === top) return;
+    card.zoom = { scale, left: nextLeft, top: nextTop };
+    paintCard(card);
+  }
+
+  function finishPan(card, pointerId = card.pan?.id) {
+    if (!card.pan || pointerId !== card.pan.id) return;
+    card.pan = null;
+    card.chart.classList.remove('profile-panning');
+    if (card.chart.hasPointerCapture(pointerId)) card.chart.releasePointerCapture(pointerId);
   }
 
   function clearHover(card) {
@@ -821,8 +864,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       clearHover(card);
       return;
     }
-    const upper = Boolean(elements[card.element].upper);
-    const distance = (point) => wind ? Math.abs(point.y - y) : upper ? Math.hypot((point.x - x) * .4, point.y - y) : Math.abs(point.x - x);
+    const distance = (point) => wind ? Math.abs(point.y - y) : Math.hypot((point.x - x) * .4, point.y - y);
     const hit = hits.reduce((best, point) => distance(point) < distance(best) ? point : best);
     Object.assign(card.horizontal.style, { left: left + 'px', top: hit.y + 'px', width: (hit.x - left) + 'px' });
     Object.assign(card.vertical.style, { left: hit.x + 'px', top: hit.y + 'px', height: (bottom - hit.y) + 'px' });

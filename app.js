@@ -1,7 +1,7 @@
 import { WeatherMap } from './map.js?v=point-profile';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=point-profile';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
-import { createPointProfile } from './point-profile.js?v=profile-controls';
+import { createPointProfile } from './point-profile.js?v=profile-pan';
 import {
   ELEMENTS, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation, totalSnowfall,
 } from './layers.js?v=point-profile';
