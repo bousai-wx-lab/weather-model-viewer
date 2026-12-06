@@ -49,16 +49,24 @@ const upperChoice = (field, kind) => layerChoice('upper', field, kind);
 
 export const WEATHER_PRESETS = {
   'surface-precipitation': {
-    description: '雨と雪の分布に、海面更正気圧の等圧線と高・低気圧の位置を重ねます。',
-    primary: { domain: 'surface', field: 'rain_snow', name: ELEMENTS.rain_snow.name },
+    description: '全雲量を背景に、降水量、海面更正気圧の等圧線と高・低気圧、850 hPaの寒気、地上風を重ねます。',
+    primary: { domain: 'surface', field: 'cloud_total', name: ELEMENTS.cloud_total.name },
     overlays: [
+      {
+        domain: 'surface',
+        choice: { ...layerChoice('surface', 'wind', 'animation'), initialOpacity: 100, initialWindColor: '#fdff2e' },
+      },
+      { domain: 'upper', level: 850, choice: upperChoice('upper_temperature', 'cold-isotherms') },
       { domain: 'surface', choice: layerChoice('surface', 'pressure', 'pressure') },
+      { domain: 'surface', choice: layerChoice('surface', 'rain') },
     ],
   },
   'warm-moist-flow': {
-    description: '850 hPaの相当温位を色で、風をアニメーションで表示し、暖かく湿った空気の流れを見ます。',
+    description: '850 hPaの相当温位に、同じ気圧面の風と寒気の等温線、地上の高・低気圧を重ねます。',
     primary: { domain: 'upper', level: 850, field: 'theta_e', name: ELEMENTS.theta_e.name },
     overlays: [
+      { domain: 'surface', choice: layerChoice('surface', 'pressure', 'pressure-stamps') },
+      { domain: 'upper', level: 850, choice: upperChoice('upper_temperature', 'cold-isotherms') },
       { domain: 'upper', level: 850, choice: upperChoice('wind', 'animation') },
     ],
   },

@@ -1,5 +1,5 @@
 import { WeatherMap } from './map.js?v=cape-palette';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=index-map';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=restored-presets';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import {
