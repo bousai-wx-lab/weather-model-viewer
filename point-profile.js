@@ -1,6 +1,6 @@
 import { MISSING, colorFor, elementScale, equivalentPotentialTemperature, fieldAt, reading, snowGrid, windDirection } from './layers.js?v=point-profile';
 import { addWindBarb } from './overlays.js?v=profile-controls';
-import { dewPoint, emagramCurves, pressureAtElevation, showalterParcel, surfaceParcel, wetBulb } from './profile-thermodynamics.js?v=profile-parcels';
+import { dewPoint, pressureAtElevation, showalterParcel, soundingCurves, soundingProjection, surfaceParcel, wetBulb } from './profile-thermodynamics.js?v=sounding-formats';
 
 const HOUR = 3600000;
 const ELEVATION_URL = 'https://cyberjapandata2.gsi.go.jp/general/dem/scripts/getelevation.php';
@@ -315,7 +315,9 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
 
   function makeCard(element) {
     const dom = get('profile-chart-template').content.firstElementChild.cloneNode(true);
-    const select = dom.querySelector('select');
+    const select = dom.querySelector('.profile-chart-element');
+    const formatControl = dom.querySelector('.profile-sounding-format');
+    const format = formatControl.querySelector('select');
     const chart = dom.querySelector('canvas');
     const note = dom.querySelector('.profile-graph-note');
     const reset = dom.querySelector('.profile-zoom-reset');
@@ -323,14 +325,20 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     const tip = dom.querySelector('.profile-tooltip');
     const horizontal = dom.querySelector('.profile-guide-x');
     const vertical = dom.querySelector('.profile-guide-y');
-    const card = { dom, chart, note, reset, remove, tip, horizontal, vertical, element, hits: [] };
+    const card = { dom, chart, note, reset, remove, tip, horizontal, vertical, element, format, hits: [] };
     resetZoom(card);
     select.replaceChildren(...graphElements.map((key) => new Option(elements[key].name + '（' + elements[key].unit + '）', key)));
     select.value = element;
+    formatControl.hidden = element !== 'temperature';
     select.addEventListener('change', () => {
       card.element = select.value;
+      formatControl.hidden = card.element !== 'temperature';
       resetZoom(card);
       updateGraph();
+    });
+    format.addEventListener('change', () => {
+      resetZoom(card);
+      paintCard(card);
     });
     reset.addEventListener('click', () => {
       resetZoom(card);
@@ -567,7 +575,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       th.dataset.column = i;
       const button = document.createElement('button');
       button.type = 'button';
-      button.append(...timeLabel(hour));
+      button.append(...timeLabel(hour, { compact: true }));
       button.addEventListener('click', () => show(i));
       buttons.set(i, button);
       th.append(button);
@@ -577,13 +585,21 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     table.tHead.replaceChildren(heading);
   }
 
-  function timeLabel(hour, zone = '') {
+  function timeLabel(hour, { compact = false, zone = '' } = {}) {
     const timestamp = new Date(session.run + hour * HOUR);
     const time = document.createElement('time');
     time.dateTime = timestamp.toISOString();
-    time.textContent = formatTime(timestamp) + zone;
     const ft = document.createElement('small');
     ft.textContent = 'FT' + hour;
+    const formatted = formatTime(timestamp);
+    const parts = compact ? formatted.match(/^(.+)\s+(\d{1,2}):(\d{2})$/u) : null;
+    if (parts) {
+      const [, date, hours, minutes] = parts;
+      time.textContent = minutes === '00' ? Number(hours) + '時' : hours + ':' + minutes;
+      ft.textContent = date + ' · ' + ft.textContent;
+    } else {
+      time.textContent = formatted + zone;
+    }
     return [time, ft];
   }
 
@@ -707,7 +723,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     }
     session.position = position;
     const hour = session.hours[position];
-    get('profile-ft').replaceChildren(...timeLabel(hour, ' JST'));
+    get('profile-ft').replaceChildren(...timeLabel(hour, { zone: ' JST' }));
     previous.disabled = !clock.some((i) => i < position);
     next.disabled = !clock.some((i) => i > position);
     if (reveal) {
@@ -911,14 +927,14 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     ctx.save();
     ctx.lineWidth = 1.65;
     ctx.setLineDash([4, 3]);
-    if (cape) line(ctx, cape.trace.map(({ temperature, pressure }) => [x(temperature), y(pressure)]), parcelColor);
+    if (cape) line(ctx, cape.trace.map(({ temperature, pressure }) => [x(temperature, pressure), y(pressure)]), parcelColor);
     ctx.setLineDash([5, 3, 1, 3]);
-    if (ssi) line(ctx, ssi.trace.map(({ temperature, pressure }) => [x(temperature), y(pressure)]), showalterColor);
+    if (ssi) line(ctx, ssi.trace.map(({ temperature, pressure }) => [x(temperature, pressure), y(pressure)]), showalterColor);
     ctx.setLineDash([]);
     if (ssi) {
       const at = y(500);
-      const lifted = x(ssi.trace.at(-1).temperature);
-      const environment = x(ssi.environment);
+      const lifted = x(ssi.trace.at(-1).temperature, 500);
+      const environment = x(ssi.environment, 500);
       ctx.lineWidth = 1;
       line(ctx, [[environment, at], [lifted, at]], showalterColor);
       for (const end of [environment, lifted]) line(ctx, [[end, at - 3], [end, at + 4]], showalterColor);
@@ -928,7 +944,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       const at = y(start.pressure);
       for (const [name, value, color] of [['地上気温', start.temperature, '#ff626b'], ['地上露点', start.dewpoint, '#63e382']]) {
         if (!Number.isFinite(value)) continue;
-        const px = x(value);
+        const px = x(value, start.pressure);
         ctx.beginPath();
         ctx.arc(px, at, 3.5, 0, Math.PI * 2);
         ctx.fillStyle = color;
@@ -968,34 +984,46 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
       { name: '露点温度', rows: groups.dewpoint, color: '#63e382', strokeWidth: 2.5 },
       { name: '湿球温度', rows: groups.wetbulb, color: '#7dd6fa', strokeWidth: 1 },
     ] : [];
-    const values = [...aloft, ...related.flatMap(({ rows }) => rows)]
-      .flatMap(({ readings }) => readings.filter(Boolean).map(({ value }) => value));
     const pressureTop = Number(levelLimit.value);
     const parcels = freezingScale ? parcelsForCurrentTime() : null;
     const bottomPressure = parcels?.start?.pressure > 1000 ? Math.ceil((parcels.start.pressure + 2) / 10) * 10 : 1000;
+    const format = freezingScale ? card.format.value : 'emagram';
+    const { pressureFraction, temperatureOffset } = soundingProjection(format, pressureTop, bottomPressure);
+    const values = [...aloft, ...related.flatMap(({ rows }) => rows)].flatMap(({ level, readings }) => {
+      const offset = temperatureOffset(level);
+      return readings.filter(Boolean).map(({ value }) => value + offset);
+    });
     if (parcels) {
-      const temperatures = [parcels.start?.temperature, parcels.start?.dewpoint,
-        ...[parcels.cape, parcels.ssi].flatMap((parcel) => parcel ? parcel.trace
-          .filter(({ pressure }) => pressure >= pressureTop).map(({ temperature }) => temperature) : [])];
-      values.push(...temperatures.filter(Number.isFinite));
+      const start = parcels.start;
+      if (start) {
+        const offset = temperatureOffset(start.pressure);
+        values.push(...[start.temperature, start.dewpoint].filter(Number.isFinite).map((value) => value + offset));
+      }
+      for (const parcel of [parcels.cape, parcels.ssi]) {
+        for (const { temperature, pressure } of parcel?.trace ?? []) {
+          if (pressure >= pressureTop && Number.isFinite(temperature)) values.push(temperature + temperatureOffset(pressure));
+        }
+      }
     }
     const current = aloft.map(({ readings }) => readings[session.position]);
     const groundText = ground ? spec.ground + ' ' + readingLabel(element, ground) : '';
-    card.chart.setAttribute('aria-label', spec.name + 'の鉛直分布、FT' + session.hours[session.position] + '。数値は表を参照。');
+    const diagram = freezingScale ? '、' + card.format.selectedOptions[0].text : '';
+    card.chart.setAttribute('aria-label', spec.name + 'の鉛直分布' + diagram + '、FT' + session.hours[session.position] + '。数値は表を参照。');
     card.note.textContent = [groundText, current.some(Boolean) ? '' : 'この時刻の高層データはありません。'].filter(Boolean).join(' · ');
     const min = values.length ? Math.min(...values, ...(freezingScale ? [0] : [])) : 0;
     const max = values.length ? Math.max(...values, ...(freezingScale ? [0] : [])) : 1;
     const step = Math.max(10 ** -spec.digits, 10 ** Math.floor(Math.log10(Math.max((max - min) / 3, .1))));
     const start = element === 'humidity' ? 0 : Math.floor(min / step) * step;
-    const stride = Math.max(step, Math.ceil((max - start) / (4 * step)) * step);
+    const topOffset = temperatureOffset(pressureTop);
+    const stride = Math.max(step, Math.ceil(Math.max(max - start, topOffset) / (4 * step)) * step);
     const span = element === 'humidity' ? 100 : 4 * stride;
     const left = width >= 260 ? 74 : 62;
     const right = width - 50;
     const top = 17;
     const bottom = height - 33;
     const plot = plotArea(card, left, top, right, bottom);
-    const x = (value) => plot.x((value - start) / span);
-    const y = (level) => plot.y(Math.log(level / pressureTop) / Math.log(bottomPressure / pressureTop));
+    const x = (value, level) => plot.x((value + temperatureOffset(level) - start) / span);
+    const y = (level) => plot.y(pressureFraction(level));
     const tickLevels = card.zoom.scale === 1 ? [100, 200, 300, 500, 700, 850, 1000] : aloft.map(({ level }) => level);
     if (bottomPressure > 1000) tickLevels.push(bottomPressure);
     let lastY = -Infinity;
@@ -1010,16 +1038,26 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     ctx.fillStyle = '#c3ced8';
     ctx.fillText('hPa', 8, 11);
     paintAltitudeScale(ctx, card, y);
+    const gridSpacing = (right - left) / 4;
+    const skewPixels = (right - left) * topOffset / span;
+    card.skewSlope = skewPixels / (bottom - top);
+    clipPlot(ctx, card.box);
+    for (let j = -Math.ceil(skewPixels / gridSpacing); j <= 4; j += 1) {
+      const at = left + gridSpacing * j;
+      line(ctx, [[at + skewPixels, top], [at, bottom]], '#34414d');
+    }
+    ctx.restore();
+    // The temperatures on the lower edge change when a Skew-T is panned vertically.
+    const bottomOffset = topOffset * (1 - card.zoom.top - 1 / card.zoom.scale);
     for (let j = 0; j <= 4; j += 1) {
-      const value = start + span * (card.zoom.left + j / (4 * card.zoom.scale));
-      const at = left + (right - left) * j / 4;
-      line(ctx, [[at, top], [at, bottom]], '#34414d');
+      const value = start + span * (card.zoom.left + j / (4 * card.zoom.scale)) - bottomOffset;
+      const at = left + gridSpacing * j;
       ctx.fillStyle = '#c3ced8';
       const tick = number(value, spec.digits);
       ctx.fillText(tick, at - ctx.measureText(tick).width / 2, height - 17);
     }
     ctx.fillText(spec.unit, width - 34, height - 3);
-    const points = aloft.map(({ level }, j) => current[j] ? [x(current[j].value), y(level)] : null);
+    const points = aloft.map(({ level }, j) => current[j] ? [x(current[j].value, level), y(level)] : null);
     const color = freezingScale ? '#ff626b' : '#8ae0df';
     const strokeWidth = freezingScale ? 2.5 : 1;
     const thermalLabel = (i, chosen) => {
@@ -1044,7 +1082,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
         ...related.map((curve) => [curve.name, curve.color, false, curve.strokeWidth]),
         ['地上パーセル', parcelColor, true, 1.65],
         ['SSI 850→500 hPa', showalterColor, true, 1.65],
-        ...emagramCurves().map((curve) => [curve.label, curve.color, Boolean(curve.dashes.length)]),
+        ...soundingCurves().map((curve) => [curve.label, curve.color, Boolean(curve.dashes.length)]),
       ]) {
         const label = document.createElement('span');
         label.style.setProperty('--profile-key-color', stroke);
@@ -1054,18 +1092,18 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
         legend.append(label);
       }
       card.note.append(legend);
-      for (const { color: referenceColor, dashes, paths } of emagramCurves()) {
+      for (const { color: referenceColor, dashes, paths } of soundingCurves()) {
         ctx.setLineDash(dashes);
-        for (const points of paths) line(ctx, points.map(([temperature, pressure]) => [x(temperature), y(pressure)]), referenceColor);
+        for (const points of paths) line(ctx, points.map(([temperature, pressure]) => [x(temperature, pressure), y(pressure)]), referenceColor);
       }
       ctx.setLineDash([3, 3]);
-      line(ctx, [[x(0), top], [x(0), bottom]], '#d1e3f7');
+      line(ctx, [[x(0, pressureTop), y(pressureTop)], [x(0, bottomPressure), y(bottomPressure)]], '#d1e3f7');
       ctx.setLineDash([]);
     }
     for (const { name, color: curveColor, strokeWidth: curveWidth, rows } of related) {
       const points = rows.map(({ level, readings }) => {
         const value = readings[session.position];
-        return value ? [x(value.value), y(level)] : null;
+        return value ? [x(value.value, level), y(level)] : null;
       });
       ctx.lineWidth = curveWidth;
       line(ctx, points, curveColor);
@@ -1172,7 +1210,12 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose) {
     const distance = (point) => wind ? Math.abs(point.y - y) : Math.hypot((point.x - x) * .4, point.y - y);
     const hit = hits.reduce((best, point) => distance(point) < distance(best) ? point : best);
     Object.assign(card.horizontal.style, { left: left + 'px', top: hit.y + 'px', width: (hit.x - left) + 'px' });
-    Object.assign(card.vertical.style, { left: hit.x + 'px', top: hit.y + 'px', height: (bottom - hit.y) + 'px' });
+    const slope = card.skewSlope;
+    const drop = slope > 0 ? Math.min(bottom - hit.y, (hit.x - left) / slope) : bottom - hit.y;
+    Object.assign(card.vertical.style, {
+      left: hit.x + 'px', top: hit.y + 'px',
+      height: Math.hypot(drop, drop * slope) + 'px', transform: 'rotate(' + Math.atan(slope) + 'rad)',
+    });
     card.horizontal.hidden = false;
     card.vertical.hidden = wind;
     card.tip.textContent = hit.label;

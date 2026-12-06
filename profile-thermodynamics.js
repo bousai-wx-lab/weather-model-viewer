@@ -1,4 +1,4 @@
-// Reference curves on temperature / log-pressure axes, with liquid-water saturation.
+// Thermodynamic reference curves use liquid-water saturation.
 // Moist pseudo-adiabatic derivative as documented for MetPy moist_lapse.
 const KELVIN = 273.15;
 const RD = 287.05;
@@ -6,6 +6,18 @@ const CP = 1004.7;
 const EPSILON = .622;
 const KAPPA = RD / CP;
 const LATENT_HEAT = 2500840;
+
+export function soundingProjection(format, topPressure, bottomPressure) {
+  const stuve = (pressure) => (pressure / 1000) ** KAPPA;
+  const pressureFraction = format === 'stuve'
+    ? (pressure) => (stuve(pressure) - stuve(topPressure)) / (stuve(bottomPressure) - stuve(topPressure))
+    : (pressure) => Math.log(pressure / topPressure) / Math.log(bottomPressure / topPressure);
+  // Skew-T keeps the log-pressure axis and shears temperature by 30 °C per unit of log-pressure.
+  const temperatureOffset = format === 'skew-t'
+    ? (pressure) => 30 * Math.log(bottomPressure / pressure)
+    : () => 0;
+  return { pressureFraction, temperatureOffset };
+}
 
 function vaporPressure(celsius) {
   return 6.112 * Math.exp(17.67 * celsius / (celsius + 243.5));
@@ -193,7 +205,7 @@ export function showalterParcel(levels, surfacePressure) {
 }
 
 let curves;
-export function emagramCurves() {
+export function soundingCurves() {
   if (curves) return curves;
   const levels = Array.from({ length: 81 }, (_, i) => 1000 * 10 ** (-i / 80));
   const dry = Array.from({ length: 29 }, (_, i) => 240 + i * 10).map((potential) =>
