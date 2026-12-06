@@ -151,6 +151,11 @@ h1, h2, h3, p { margin: 0; }
 .zoom-buttons button + button { border-top: 1px solid #48596a; }
 .zoom-buttons button:focus-visible { outline-offset: -3px; }
 #reset { height: 34px; padding: 0 8px; font-size: 11px; background: #131921; }
+#profile-mode { min-height: 39px; padding: 0 8px; font-size: 11px; font-weight: 680; background: #131921; }
+#profile-mode[aria-pressed="true"] { color: var(--accent); background: #223735; border-color: #77aaa4; }
+#profile-hint { position: absolute; inset: 46% auto auto 50%; transform: translateX(-50%); padding: 6px 10px;
+  border: 1px solid #4d7778; border-radius: 6px; background: #152728ef; color: #ddfaf7; font-size: 12px;
+  white-space: nowrap; pointer-events: none; }
 .map-message { position: absolute; inset: 46% 12% auto; max-width: 360px; justify-self: center; background: #10161e; border: 1px solid #3a4857; color: #e7edf1; border-radius: var(--radius); padding: 10px 14px; font-size: 12px; pointer-events: none; }
 .map-hover { position: absolute; top: 0; left: 0; z-index: 1; max-width: 200px; padding: 5px 8px; background: #0e151eee; border: 1px solid #4f697b; border-radius: 6px; font-size: 11px; pointer-events: none; white-space: nowrap; }
 .map-bottom { display: flex; justify-content: space-between; align-items: end; position: absolute; bottom: 10px; left: 14px; right: 14px; gap: 8px; pointer-events: none; }
@@ -204,6 +209,34 @@ dialog::backdrop { background: #070a0eae; }
 .dialog-heading { display: flex; gap: 14px; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .dialog-heading h2 { font-size: 17px; }
 dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; }
+#profile-dialog { width: min(1200px, calc(100% - 24px)); padding: clamp(10px, 2vw, 19px); }
+#profile-location, #profile-status, #profile-graph-note { font-size: 11px; margin: 3px 0; color: #afbecb; }
+#profile-close { width: 36px; height: 36px; flex: none; font-size: 21px; }
+.profile-controls { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; font-size: 12px; }
+.profile-controls button, .profile-controls select, #profile-retry { min-height: 36px; padding: 0 8px; font-size: 12px; }
+.profile-levels { display: inline-flex; gap: 5px; align-items: center; padding: 5px; }
+.profile-time { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-left: auto; }
+#profile-ft { min-width: 129px; text-align: center; color: var(--accent); font-variant-numeric: tabular-nums; }
+.profile-data { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 11px; margin-top: 8px; }
+.profile-figure { min-width: 0; }
+#profile-chart { width: 100%; height: 265px; display: block; border: 1px solid #344350; border-radius: 5px; background: #111923; }
+.profile-scroll { min-width: 0; max-height: 410px; overflow: auto; overscroll-behavior: contain; border: 1px solid #344350;
+  border-radius: 5px; background: #111923; }
+#profile-table { border-spacing: 0; min-width: 100%; width: max-content; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+#profile-table :is(th, td) { min-width: 75px; white-space: nowrap; padding: 5px 7px; border: solid #2f3c49; border-width: 0 1px 1px 0; }
+#profile-table thead th { position: sticky; top: 0; z-index: 2; padding: 0; background: #1a2530; }
+#profile-table .profile-row-label { position: sticky; right: 0; z-index: 1; border-left: 1px solid #3d5061; background: #1a2530; }
+#profile-table thead .profile-row-label { z-index: 3; }
+#profile-table th button { width: 100%; padding: 4px 5px; min-height: 36px; border: 0; background: transparent; }
+#profile-table th button:focus-visible { outline-offset: -2px; }
+#profile-table th small { display: block; color: var(--muted); font-size: 10px; font-weight: 400; }
+#profile-table .selected { background: #203f42; color: #cef7f4; }
+@media (max-width: 760px) {
+  .profile-data { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .profile-time { width: 100%; max-width: 320px; margin-inline: 0; }
+  #profile-chart { height: 212px; }
+  .profile-scroll { max-height: 39dvh; }
+}
 
 @media (max-width: 1080px) {
   .masthead {
@@ -285,7 +318,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .rain-period { margin-top: 9px; }
 .rain-period label { display: inline-block; margin: 0 5px 5px 0; font-size: 12px; }
 .rain-period select { width: calc(100% - 38px); min-height: 31px; margin-bottom: 5px; }
-#elements label:has(input:is([value="rain_total"], [value="pw"])) { grid-column: span 6; }
+#elements label:has(input:is([value="rain_total"], [value="snow_total"], [value="pw"])) { grid-column: span 6; }
 #motion, .weather-motion, .weather-stack-canvas, #map-annotations {
   position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
 }

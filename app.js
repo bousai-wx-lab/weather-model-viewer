@@ -1,9 +1,10 @@
-import { WeatherMap } from './map.js?v=surface-wind-snow-bands';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=surface-wind-snow-bands';
-import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=surface-wind-snow-bands';
+import { WeatherMap } from './map.js?v=point-profile';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=point-profile';
+import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
+import { createPointProfile } from './point-profile.js?v=point-profile';
 import {
-  ELEMENTS, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
-} from './layers.js?v=surface-wind-snow-bands';
+  ELEMENTS, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation, totalSnowfall,
+} from './layers.js?v=point-profile';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -28,6 +29,7 @@ const pointTable = byId('point-table');
 const pointScroll = byId('point-scroll');
 const hover = byId('hover');
 const help = byId('help');
+const profileMode = byId('profile-mode');
 const HOUR = 3600000;
 const MODEL = {
   msm: { label: 'MSM', grid: 'メソモデル · 約5 km格子', age: 10 },
@@ -38,7 +40,7 @@ const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'nu
 const timeOnly = new Intl.DateTimeFormat('ja-JP', formatOptions);
 const dayOnly = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=surface-wind-snow-bands');
+const archiveModule = () => import('./archive.js?v=point-profile');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_ELEMENTS = { surface: 'rain', upper: 'height' };
@@ -82,6 +84,14 @@ const map = new WeatherMap(canvas, byId('motion'), byId('map-annotations'), byId
   select: selectPoint,
   reset: resetMap,
 });
+const profile = createPointProfile(byId('profile-dialog'), archiveModule, jstProfile, () => {
+  map.setPin(null);
+  if (profileMode.getAttribute('aria-pressed') === 'true') canvas.focus({ preventScroll: true });
+});
+
+function jstProfile(time) {
+  return dateTime.format(new Date(time));
+}
 
 async function loadJson(url) {
   const response = await fetch(url, { cache: 'no-cache' });
@@ -143,6 +153,8 @@ function reconcileModel(preferred) {
   updateElementControls();
   renderRunControl();
   loadRunCatalog(modelKey);
+  profileMode.disabled = !model;
+  if (!model) setProfileMode(false);
   if (!model) {
     ++activeDraw;
     showHover(null);
@@ -246,7 +258,8 @@ function updateElementControls() {
   }
   controls.querySelector('input[value="' + element + '"]').checked = true;
   byId('wind-options').hidden = element !== 'wind';
-  byId('rain-period').hidden = element !== 'rain_total';
+  byId('rain-period').hidden = !isAccumulation();
+  byId('period-kind').textContent = element === 'snow_total' ? '降雪の積算期間' : '降水の積算期間';
   windColor.parentElement.hidden = windMode !== 'animate';
   windColor.value = baseWindColors.get(level) ?? WIND_PARTICLE_COLOR;
   byId('opacity').value = baseOpacityByField.get(baseOpacityKey()) ?? (element === 'wind' ? 65 : 90);
@@ -296,11 +309,11 @@ function changeTime(position) {
   byId('window').textContent = level ? fieldLabel() : spec.accumulated
     ? startLabel + '〜' + timeOnly.format(new Date(frame.end)) + ' の' + fieldLabel()
     : [spec.detail, spec.name].filter(Boolean).join(' · ');
-  if (element === 'rain_total') updateRainCaption();
+  if (isAccumulation()) updateRainCaption();
   canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の' + fieldLabel() + '地図 ' + label);
   showHover(null);
   paintSelectedFrame();
-  if (model.archive && (element !== 'rain_total' || rainPeriod?.model !== model)) loadSelectedFields();
+  if (model.archive && (!isAccumulation() || !periodMatches())) loadSelectedFields();
   else if (selectedPoint && pointValues[index] && pointTable.tHead.rows[0]?.cells[index + 1]) updatePointTime();
 }
 
@@ -409,7 +422,7 @@ function currentBaseData() {
 }
 
 function valuesFor(position) {
-  if (element === 'rain_total') return rainPeriod?.model === model ? rainPeriod.fields : {};
+  if (isAccumulation()) return periodMatches() ? rainPeriod.fields : {};
   if (model.archive) return position === index ? currentBaseData() ?? {} : {};
   return elementFrame(model, position, element, currentBaseData() ?? {});
 }
@@ -421,8 +434,8 @@ function primaryGrid() {
 function paintSelectedFrame() {
   if (!model) return;
   const frame = model.frames[index];
-  const signature = element === 'rain_total'
-    ? [rainPeriod?.start, rainPeriod?.end, model.rain_series?.sha256]
+  const signature = isAccumulation()
+    ? (periodMatches() ? [rainPeriod.start, rainPeriod.end, model.rain_series?.sha256] : [])
     : [frame.end, level, layerReference()?.sha256];
   const id = [mode, modelKey, model.run, ...signature].join('/');
   const overlays = overlayStack.prepare(layerState(), overlayForecast);
@@ -447,7 +460,7 @@ async function loadSelectedFields() {
   const end = model.frames[index].end;
   const expected = { model, level, element, end };
   const token = ++activeDraw;
-  if (element === 'rain_total') {
+  if (isAccumulation()) {
     await setupRainPeriod(token);
     return;
   }
@@ -487,17 +500,26 @@ async function loadSelectedFields() {
   }
 }
 
+function isAccumulation() {
+  return element === 'rain_total' || element === 'snow_total';
+}
+
+function periodMatches() {
+  return rainPeriod?.model === model && rainPeriod?.element === element;
+}
+
 function updateRainCaption() {
-  const ready = rainPeriod?.model === model;
-  byId('caption-model').textContent = MODEL[modelKey].label + ' · 期間総降水量';
-  byId('period').textContent = ready ? jst(rainPeriod.series.times[rainPeriod.end]) + ' JSTまで' : '期間総降水量';
+  const ready = periodMatches() && Number.isInteger(rainPeriod.end);
+  const name = fieldLabel();
+  byId('caption-model').textContent = MODEL[modelKey].label + ' · ' + name;
+  byId('period').textContent = ready ? jst(rainPeriod.series.times[rainPeriod.end]) + ' JSTまで' : name;
   byId('window').textContent = ready
     ? jst(rainPeriod.series.times[rainPeriod.start]) + ' JSTから ' + (rainPeriod.end - rainPeriod.start) * model.interval + '時間'
     : '積算期間（日本時間）';
 }
 
 async function setupRainPeriod(token) {
-  if (rainPeriod?.model === model) {
+  if (periodMatches()) {
     updateLayerStatus('');
     updateRainPeriod();
     return;
@@ -514,13 +536,22 @@ async function setupRainPeriod(token) {
     updatePointTime();
   }
   if (!model.rain_series) {
-    updateLayerStatus('この初期値は、期間総降水量データの準備ができていません。', true);
+    updateLayerStatus('この初期値では積算用の降水データを利用できません。', true);
     return;
   }
+  const key = modelKey;
+  const periodModel = model;
+  const periodElement = element;
   try {
-    const series = await (model.archive ? model.archive.rainSeries() : loadRainSeries(model, modelKey));
+    let series = await (periodModel.archive ? periodModel.archive.rainSeries() : loadRainSeries(periodModel, key));
     if (token !== activeDraw) return;
-    rainPeriod = { model, series };
+    if (periodElement === 'snow_total') {
+      const { surfaceTemperatureSeries } = await archiveModule();
+      const temperature = await surfaceTemperatureSeries(key, periodModel.run, series.times.slice(1));
+      series = { ...series, temperature };
+    }
+    if (token !== activeDraw) return;
+    rainPeriod = { model, element, series };
     const { start, end } = defaultRainPeriod(series.times, model.interval, model.frames[index].end);
     rainStart.replaceChildren(...series.times.slice(0, -1).map((time, i) => new Option(jst(time), i)));
     rainStart.value = String(start);
@@ -528,13 +559,15 @@ async function setupRainPeriod(token) {
     updateLayerStatus('');
     updateRainPeriod(end);
   } catch {
-    if (token === activeDraw) updateLayerStatus(model.archive ? 'data_run の積算に必要な降水量が揃っていないか、取得できませんでした。' :
+    if (token === activeDraw) updateLayerStatus(periodElement === 'snow_total'
+      ? '積算に必要な同じ初期値の降水量・地上気温を取得できません。別の初期値でお試しください。'
+      : model.archive ? 'data_run の積算に必要な降水量が揃っていないか、取得できませんでした。' :
       '積算期間のデータを取得できません。時間をおいて選び直してください。', true);
   }
 }
 
 function updateRainPeriod(preferredEnd) {
-  if (element !== 'rain_total' || rainPeriod?.model !== model) return;
+  if (!isAccumulation() || !periodMatches()) return;
   const { series } = rainPeriod;
   const start = Number(rainStart.value);
   const end = Math.max(start + 1, preferredEnd ?? Number(rainEnd.value));
@@ -543,7 +576,8 @@ function updateRainPeriod(preferredEnd) {
   if (start !== rainPeriod.start || end !== rainPeriod.end) {
     rainPeriod.start = start;
     rainPeriod.end = end;
-    rainPeriod.fields = { rain_total: totalPrecipitation(series, start, end) };
+    rainPeriod.fields = { [element]: element === 'snow_total'
+      ? totalSnowfall(series, start, end) : totalPrecipitation(series, start, end) };
   }
   updateRainCaption();
   hover.hidden = true;
@@ -575,6 +609,8 @@ function resetViewer() {
   cancelRunSelection();
   stopPlayback();
   clearPoint(false);
+  setProfileMode(false);
+  profile.close();
   modelKey = DEFAULT_MODEL;
   mode = 'surface';
   selectedRuns.surface = {};
@@ -610,7 +646,7 @@ function resetViewer() {
 }
 
 function showHover(point, pixels) {
-  if (!point || !model || !byId('inspect').checked) {
+  if (!point || !model || !byId('inspect').checked || profileMode.getAttribute('aria-pressed') === 'true') {
     hover.hidden = true;
     return;
   }
@@ -623,12 +659,27 @@ function showHover(point, pixels) {
 }
 
 function selectPoint(point) {
-  if (!model || !byId('inspect').checked) return;
+  if (!model) return;
+  if (profileMode.getAttribute('aria-pressed') === 'true') {
+    clearPoint(false);
+    stopPlayback();
+    map.setPin(point, false);
+    profile.open({ point, key: modelKey, run: model.run, interval: model.interval,
+      label: MODEL[modelKey].label, coordinates: coords(point), hour: ft(model.frames[index]) });
+    return;
+  }
+  if (!byId('inspect').checked) return;
   selectedPoint = point;
   archivePoint = new Map();
   renderPoint();
   updatePointTime();
   map.setPin(point, true);
+}
+
+function setProfileMode(enabled) {
+  profileMode.setAttribute('aria-pressed', String(enabled));
+  byId('profile-hint').hidden = !enabled;
+  if (enabled) showHover(null);
 }
 
 function clearPoint(returnFocus) {
@@ -649,9 +700,9 @@ function renderPoint() {
   const source = MODEL[modelKey].label + ' · 初期値 ' + jst(model.run);
   byId('point-note').textContent = cell ? source + ' · 最寄り格子 ' + coords(cell.coordinates) +
     (model.archive ? ' · 時刻を選ぶとその時刻の値を取得' : '') : source + ' · 図の格子データ範囲外';
-  pointScroll.hidden = element === 'rain_total';
+  pointScroll.hidden = isAccumulation();
   pointPanel.hidden = false;
-  if (element === 'rain_total') return;
+  if (isAccumulation()) return;
   if (model.archive && currentBaseData()) archivePoint.set(pointKey(index), reading(element, valuesFor(index), cell, level));
   pointValues = model.frames.map((_, i) => model.archive && cell
     ? archivePoint.get(pointKey(i)) ?? { label: i === index ? '読込中' : '未読込' }
@@ -696,7 +747,7 @@ function renderPoint() {
 }
 
 function updatePointTime() {
-  if (element === 'rain_total') {
+  if (isAccumulation()) {
     const cell = cellIndex(model.grid, selectedPoint);
     byId('point-current').textContent = fieldLabel() + '  ' + reading(element, valuesFor(index), cell, level).label;
     return;
@@ -729,7 +780,7 @@ function startPlayback() {
   play.textContent = 'Ⅱ 停止';
   play.setAttribute('aria-pressed', 'true');
   playback = setInterval(() => {
-    if (model.archive && element !== 'rain_total' && !currentBaseData()) {
+    if (model.archive && !isAccumulation() && !currentBaseData()) {
       if (layerStatus.classList.contains('warn')) stopPlayback();
       return;
     }
@@ -1090,6 +1141,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopPlayback();
 });
 byId('reset').addEventListener('click', resetMap);
+profileMode.addEventListener('click', () => {
+  const enabled = profileMode.getAttribute('aria-pressed') !== 'true';
+  setProfileMode(enabled);
+  if (enabled) canvas.focus({ preventScroll: true });
+});
 viewerReset.addEventListener('click', resetViewer);
 byId('zoom-in').addEventListener('click', () => map.zoom(1.45));
 byId('zoom-out').addEventListener('click', () => map.zoom(1 / 1.45));

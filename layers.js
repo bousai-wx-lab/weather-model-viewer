@@ -126,6 +126,9 @@ ELEMENTS.rain_snow = {
   colors: ['#4c68a0', '#416fba', '#327dc9', '#268fda', '#19a5e1', '#28bce8', '#5bd1ef', '#a1e8fa'],
 };
 ELEMENTS.rain_total = { ...ELEMENTS.rain, name: '期間総降水量', limits: [0.1, 5, 10, 20, 50, 100, 200, 300] };
+ELEMENTS.snow_total = { ...ELEMENTS.snow, name: '期間総降雪量（推定）', legendBreak: undefined,
+  colors: ['#fff5c8', '#ffe698', '#ffc956', '#ff9523', '#ed7328', '#d84b32', '#b92d37', '#871535'],
+  limits: [0, 1, 3, 5, 10, 20, 50, 100] };
 ELEMENTS.pw = {
   name: '可降水量', unit: 'mm', extendsBelow: true,
   colors: ['#394160', '#47638b', '#4b88aa', '#52a6b3', '#62bc9e', '#9acc76', '#e5d87c', '#f2a86a'],
@@ -212,16 +215,39 @@ export function rainGrid(frame, grid) {
 }
 
 export function snowGrid(precipitation, temperature) {
-  return Float32Array.from(precipitation, (rain, i) => {
-    const celsius = fieldAt(temperature, i);
-    if (celsius >= 2) return NO_SNOW;
-    if (!Number.isFinite(celsius) || rain < 0) return MISSING;
-    if (rain === 0) return 0;
-    const ratio = 1.74 / (1 + Math.exp(1.93 * (celsius - .42)));
-    // Taper the Takano curve so its slope also joins smoothly at 1.5 °C and 2 °C.
-    const remaining = Math.min(1, (2 - celsius) / .5);
-    return rain * ratio * remaining ** 2 * (3 - 2 * remaining);
-  });
+  return Float32Array.from(precipitation, (rain, i) => snowfall(rain, fieldAt(temperature, i)));
+}
+
+function snowfall(rain, celsius) {
+  if (celsius >= 2) return NO_SNOW;
+  if (!Number.isFinite(celsius) || !(rain >= 0)) return MISSING;
+  if (rain === 0) return 0;
+  const ratio = 1.74 / (1 + Math.exp(1.93 * (celsius - .42)));
+  // Taper the Takano curve so its slope also joins smoothly at 1.5 °C and 2 °C.
+  const remaining = Math.min(1, (2 - celsius) / .5);
+  return rain * ratio * remaining ** 2 * (3 - 2 * remaining);
+}
+
+export function totalSnowfall({ gridSize, times, rain, temperature }, start, end) {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end >= times.length || start >= end) {
+    throw new RangeError('Invalid snowfall interval');
+  }
+  const count = times.length - 1;
+  if (rain.length !== gridSize * count || temperature.length !== rain.length) throw new Error('Snowfall inputs do not align');
+  const totals = new Float32Array(gridSize);
+  for (let cell = 0; cell < gridSize; cell += 1) {
+    let total = 0;
+    for (let frame = start; frame < end; frame += 1) {
+      const snow = snowfall(rain[frame * gridSize + cell], fieldAt(temperature, cell * count + frame));
+      if (snow === MISSING) {
+        total = MISSING;
+        break;
+      }
+      if (snow > 0) total += snow;
+    }
+    totals[cell] = total;
+  }
+  return totals;
 }
 
 export function rainSnowField(fields, index) {
@@ -335,7 +361,7 @@ export function reading(element, fields, cell, level) {
     if (!Number.isFinite(value)) return { label: '欠測', value };
     const compass = ['北', '北北東', '北東', '東北東', '東', '東南東', '南東', '南南東',
       '南', '南南西', '南西', '西南西', '西', '西北西', '北西', '北北西'];
-    const from = Math.round((Math.atan2(-u, -v) * 180 / Math.PI + 360) / 22.5) % 16;
+    const from = Math.round(windDirection(u, v) / 22.5) % 16;
     const speed = ISOTACH_LEVELS.includes(level) ? (value * KNOTS_PER_MPS).toFixed(1) + ' kt' : value.toFixed(1) + ' m/s';
     const label = (value < .3 ? '静穏' : compass[from]) + ' ' + speed;
     return { label, value };
@@ -344,8 +370,12 @@ export function reading(element, fields, cell, level) {
   const { scale, digits = 1, unit } = ELEMENTS[element];
   const value = fieldAt(fields[element], cell.index, scale);
   if (element === 'wet_area' && value === Infinity) return { label: '相対湿度 0%', value };
-  if (element === 'snow' && value > 0 && value < .01) return { label: '<0.01 cm', value };
+  if ((element === 'snow' || element === 'snow_total') && value > 0 && value < .01) return { label: '<0.01 cm', value };
   return { label: Number.isFinite(value) ? value.toFixed(digits) + ' ' + unit : '欠測', value };
+}
+
+export function windDirection(u, v) {
+  return (Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360;
 }
 
 const bundles = new Map();

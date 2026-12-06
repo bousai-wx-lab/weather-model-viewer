@@ -1,11 +1,11 @@
 import { BasemapTiles, RasterBasemap } from './basemap.js?v=c90a9fa2';
-import { elementScale, fieldAt, ISOTACH_LEVELS, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=surface-wind-snow-bands';
+import { elementScale, fieldAt, ISOTACH_LEVELS, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=point-profile';
 import {
   coldIsothermFeatures, heightFeatures, isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
   paintStreamlines,
   paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, thermalContourFeatures, WindAnimation, windSampler,
-} from './overlays.js?v=surface-wind-snow-bands';
+} from './overlays.js?v=point-profile';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;

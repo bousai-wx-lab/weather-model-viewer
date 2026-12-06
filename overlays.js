@@ -1,4 +1,4 @@
-import { fieldAt, ISOTACH_INTERVAL, KNOTS_PER_MPS, MISSING } from './layers.js?v=surface-wind-snow-bands';
+import { fieldAt, ISOTACH_INTERVAL, KNOTS_PER_MPS, MISSING } from './layers.js?v=point-profile';
 
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;

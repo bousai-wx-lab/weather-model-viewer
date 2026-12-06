@@ -21,6 +21,7 @@
     "om-codec/reader.js",
     "om-codec/worker.js",
     "overlays.js",
+    "point-profile.js",
     "release-allowlist.json",
     "release-manifest.json",
     "scripts/forecast.py",

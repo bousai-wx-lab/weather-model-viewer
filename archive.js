@@ -1,4 +1,4 @@
-import { MISSING, dewpointDepression, equivalentPotentialTemperature, relativeVorticity, snowGrid } from './layers.js?v=surface-wind-snow-bands';
+import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, relativeVorticity, snowGrid } from './layers.js?v=point-profile';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -42,6 +42,7 @@ const tileCache = new WeakMap();
 const rawCache = new Map();
 const catalogCache = new Map();
 const rainSeriesCache = new Map();
+const temperatureSeriesCache = new Map();
 let worker;
 let requestId = 0;
 const requests = new Map();
@@ -213,7 +214,7 @@ export async function openHistory(key, { run, source }) {
 function inputs(element) {
   if (element === 'wind' || element.endsWith('vorticity')) return ['u', 'v'];
   if (element === 'theta_e' || element === 'wet_area') return ['upper_temperature', 'upper_humidity'];
-  if (element === 'snow' || element === 'rain_snow') return ['rain', 'temperature'];
+  if (element === 'snow' || element === 'rain_snow' || element === 'snow_total') return ['rain', 'temperature'];
   if (element === 'rain_total') return ['rain'];
   return [element];
 }
@@ -285,6 +286,108 @@ function quantize(raw, [, scale, min, max, factor = 1]) {
     result[i] = value >= min && value <= max ? Math.round(value * scale) : MISSING;
   }
   return result;
+}
+
+export const PROFILE_LAST_HOUR = 39;
+
+function gridRequest(spec, run, ends, ranges) {
+  return { shape: spec.shape, bounds: spec.bounds, run: Date.parse(run) / 1000,
+    ends: ends.map((end) => Date.parse(end) / 1000), ranges };
+}
+
+async function batch(items, read, signal) {
+  for (let i = 0; i < items.length; i += 4) {
+    signal?.throwIfAborted();
+    await Promise.all(items.slice(i, i + 4).map(read));
+  }
+  signal?.throwIfAborted();
+}
+
+export async function pointFields(key, domain, run, point, fields, minLevel, signal) {
+  const spec = SPEC[key][domain];
+  const cell = cellIndex(spec.grid, point);
+  const rowLevels = spec.levels?.filter((level) => level >= minLevel) ?? [null];
+  const rows = rowLevels.map((level) => ({ level, fields: {} }));
+  if (!cell || !fields.length) return { rows, cell, failed: false };
+  const runTime = Date.parse(run);
+  const row = Math.floor(cell.index / spec.grid[4]) + spec.start[0];
+  const col = cell.index % spec.grid[4] + spec.start[1];
+  const ranges = [[row, row + 1], [col, col + 1]];
+  let failed = false;
+  const metadata = (source) => openMetadata(source, spec, run).catch(() => {
+    failed = true;
+    return null;
+  });
+  const [series, spatial] = await Promise.all([metadata('data_run'), metadata('data_spatial')]);
+  signal.throwIfAborted();
+  const fieldsToRead = rows.flatMap(({ level, fields: values }) => fields.map((field) => {
+    const samples = new Int16Array(PROFILE_LAST_HOUR + 1).fill(MISSING);
+    values[field] = samples;
+    return { name: variable(field, level), field, samples, format: (level ? UPPER : SURFACE)[field] };
+  }));
+  const hour = (end) => (Date.parse(end) - runTime) / HOUR;
+  const covers = (field, end) => hour(end) <= PROFILE_LAST_HOUR && (field !== 'rain' || hour(end) > 0);
+  await batch(fieldsToRead.filter(({ name }) => series?.variables.has(name)), async (entry) => {
+    const { name, field, samples, format } = entry;
+    const ends = series.times.filter((end) => covers(field, end));
+    if (!ends.length) return;
+    try {
+      const result = await sourceRead({ ...gridRequest(spec, run, ends, ranges), names: [name],
+        path: series.path + '/' + name + '.om', mode: 'run' });
+      const values = quantize(result[name], format);
+      ends.forEach((end, i) => { samples[hour(end)] = values[i]; });
+      entry.read = new Set(ends);
+    } catch {
+      failed = true;
+    }
+  }, signal);
+  const remaining = (spatial?.times ?? []).filter((end) => hour(end) <= PROFILE_LAST_HOUR).map((end) => ({
+    end,
+    fields: fieldsToRead.filter(({ name, field, read }) => spatial.variables.has(name) && covers(field, end) && !read?.has(end)),
+  })).filter(({ fields }) => fields.length);
+  await batch(remaining, async ({ end, fields }) => {
+    const names = fields.map(({ name }) => name);
+    try {
+      const result = await sourceRead({ ...gridRequest(spec, run, [end], ranges), names,
+        path: spatial.path + '/' + validPath(end), mode: 'spatial' });
+      for (const { name, samples, format } of fields) samples[hour(end)] = quantize(result[name], format)[0];
+    } catch {
+      failed = true;
+    }
+  }, signal);
+  return { rows, cell, failed };
+}
+
+export function surfaceTemperatureSeries(key, run, ends) {
+  return cached(temperatureSeriesCache, 1, key + '/' + run + '/' + ends.join(','), async () => {
+    const spec = SPEC[key].surface;
+    const [, , , , width, height] = spec.grid;
+    const [row, col] = spec.start;
+    const ranges = [[row, row + height], [col, col + width]];
+    const [name] = SURFACE.temperature;
+    try {
+      const series = await openMetadata('data_run', spec, run);
+      if (!series?.variables.has(name)) throw new Error('Temperature series unavailable');
+      const result = await sourceRead({ ...gridRequest(spec, run, ends, ranges), names: [name],
+        path: series.path + '/' + name + '.om', mode: 'run' });
+      return quantize(result[name], SURFACE.temperature);
+    } catch {
+      const spatial = await openMetadata('data_spatial', spec, run);
+      if (!spatial?.variables.has(name) || !ends.every((end) => spatial.times.includes(end))) {
+        throw new Error('Temperature series unavailable');
+      }
+      const count = ends.length;
+      const temperatures = new Int16Array(width * height * count);
+      await batch(ends, async (end) => {
+        const i = ends.indexOf(end);
+        const result = await sourceRead({ ...gridRequest(spec, run, [end], ranges), names: [name],
+          path: spatial.path + '/' + validPath(end), mode: 'spatial' });
+        const values = quantize(result[name], SURFACE.temperature);
+        for (let cell = 0; cell < values.length; cell += 1) temperatures[cell * count + i] = values[cell];
+      });
+      return temperatures;
+    }
+  });
 }
 
 function archiveFrame(key, model, pair, level, element, end) {

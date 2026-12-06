@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=rain-snow">
-  <script src="app.js?v=surface-wind-snow-bands" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=point-profile">
+  <script src="app.js?v=point-profile" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -106,6 +106,7 @@
             <label data-surface-addition hidden><input type="radio" name="element" value="cloud_low" disabled><span>下層雲量</span></label>
             <label data-surface-addition hidden><input type="radio" name="element" value="shortwave" disabled><span>短波日射量</span></label>
             <label><input type="radio" name="element" value="rain_total"><span>期間総降水量</span></label>
+            <label><input type="radio" name="element" value="snow_total"><span>期間総降雪量</span></label>
             <label><input type="radio" name="element" value="pw" aria-describedby="archive-notice"><span>可降水量</span></label>
           </div>
         </fieldset>
@@ -130,7 +131,7 @@
           <input type="range" id="opacity" min="0" max="100" value="90">
         </div>
         <fieldset class="element-group rain-period" id="rain-period" hidden>
-          <legend class="field">積算期間（日本時間）</legend>
+          <legend class="field"><span id="period-kind">降水の積算期間</span>（日本時間）</legend>
           <label for="rain-start">開始</label><select id="rain-start" disabled></select>
           <label for="rain-end">終了</label><select id="rain-end" disabled></select>
         </fieldset>
@@ -234,7 +235,9 @@
             <button id="zoom-out" type="button" aria-label="縮小">−</button>
           </div>
           <button id="reset" type="button">全国表示</button>
+          <button id="profile-mode" type="button" aria-pressed="false" aria-controls="profile-dialog" disabled>地点の上空</button>
         </div>
+        <p id="profile-hint" role="status" hidden>地図で地点を選択</p>
         <div id="map-message" class="map-message" role="status">降水分布を読み込み中</div>
         <div id="hover" class="map-hover" hidden aria-hidden="true"></div>
         <div class="map-bottom">
@@ -269,6 +272,32 @@
       </section>
     </section>
   </main>
+  <dialog id="profile-dialog" aria-labelledby="profile-title">
+    <div class="dialog-heading">
+      <div><h2 id="profile-title">地点の上空</h2><p id="profile-location"></p></div>
+      <button id="profile-close" type="button" aria-label="地点の上空を閉じる">×</button>
+    </div>
+    <div class="profile-controls">
+      <label for="profile-element">要素</label><select id="profile-element" autofocus></select>
+      <label class="profile-levels"><input id="profile-all-levels" type="checkbox">100 hPaまで表示</label>
+      <div class="profile-time" aria-label="グラフの予報時刻">
+        <button id="profile-prev" type="button">前のFT</button>
+        <output id="profile-ft" aria-live="polite"></output>
+        <button id="profile-next" type="button">次のFT</button>
+      </div>
+    </div>
+    <p id="profile-status" role="status"></p>
+    <button id="profile-retry" type="button" hidden>再取得</button>
+    <div class="profile-data">
+      <section class="profile-figure" aria-label="要素のグラフ">
+        <canvas id="profile-chart" role="img" aria-describedby="profile-graph-note" hidden></canvas>
+        <p id="profile-graph-note"></p>
+      </section>
+      <div id="profile-viewport" class="profile-scroll" tabindex="0" aria-label="右のFT0から左へ進む予報表" hidden>
+        <table id="profile-table"><caption class="sr-only">選択地点に最も近い格子の予報時系列（日本時間）</caption><thead></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </dialog>
   <template id="overlay-row-template">
     <li class="overlay-row">
       <div class="overlay-row-heading">
@@ -314,6 +343,8 @@
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。予報時刻はヘッダーのスライダーや左右キーで切り替えられます。地図をクリックまたはタップすると、選んだ気象要素を、最も近い格子の時系列で表示します。</p>
     <p>初期値はモデル計算の開始時刻です。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
+    <p>「期間総降雪量」は、指定した期間の各時刻の降水量と地上気温から推定した降雪量を積算します。単位はcmです。途中に降雪量を推定できない時間帯がある格子は灰色で表示します。</p>
+    <p>「地点の上空」を選んで地図をクリックすると、同じモデル・初期値のFT0〜39を右から左へ並べた表が開きます。高層は通常300 hPaまでで、必要に応じて100 hPaまで表示できます。時刻ボタンで鉛直グラフを切り替えます。降水・降雪は地上の時系列を描きます。MSMの高層は3時間、GSMは6時間刻みで、配信値のない欄は「—」です。</p>
     <p>Surfaceの「可降水量」は、気温と相対湿度から求めた比湿を、モデル地形で補正した地表気圧から300 hPaまで積分した水蒸気量（mm）です。地上と高層の予報が同じ初期値・時刻にそろう場合に高層の格子で計算します。</p>
     <p>「すべてから選ぶ」のSurfaceから、期間総降水量と可降水量を重ねられます。期間総降水量の開始と終了は、追加したレイヤーの設定で指定します。</p>
     <p>Surfaceの等圧線は海面更正気圧を平滑化して2 hPa間隔で描き、高気圧は青のH、低気圧は赤橙のLで中心気圧（hPa）を示します。地点の気圧は最寄り格子の値です。気温と相対湿度は地上2 m、風は地上10 mです。風速は1 m/s刻みで、30 m/s以上は同じ色です。</p>
