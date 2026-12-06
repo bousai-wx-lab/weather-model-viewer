@@ -102,11 +102,13 @@ h1, h2, h3, p { margin: 0; }
 #map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 #map:active { cursor: grabbing; }
 #map:focus-visible { outline-offset: -3px; }
-.map-caption { position: absolute; top: 14px; left: 14px; display: grid; gap: 2px; max-width: calc(100% - 106px); padding: 9px 12px; background: #10161eef; border: 1px solid #3a4857; border-radius: 8px; pointer-events: none; box-shadow: 0 3px 14px #0004; font-variant-numeric: tabular-nums; }
+.map-caption { position: absolute; top: 14px; left: 14px; display: grid; gap: 2px; max-width: calc(100% - 150px); padding: 9px 12px; background: #10161eef; border: 1px solid #3a4857; border-radius: 8px; pointer-events: none; box-shadow: 0 3px 14px #0004; font-variant-numeric: tabular-nums; }
 #caption-model { color: var(--accent); font-size: 11px; font-weight: 670; letter-spacing: .05em; }
 #period { font-size: 17px; line-height: 1.35; font-weight: 680; }
 #window { font-size: 11px; color: var(--muted); white-space: normal; }
 .map-buttons { position: absolute; top: 14px; right: 14px; display: grid; justify-items: end; gap: 8px; }
+#viewer-reset { min-height: 40px; padding: 0 10px; color: #e1fff8; background: #284640; border-color: #739991; font-size: 12px; font-weight: 700; white-space: nowrap; }
+#viewer-reset:hover:enabled { background: #365a52; border-color: var(--accent); }
 .zoom-buttons { display: grid; border: 1px solid #48596a; border-radius: var(--radius); background: #131921; overflow: hidden; }
 .zoom-buttons button { width: 38px; height: 36px; border: 0; border-radius: 0; background: transparent; font-size: 22px; line-height: 1; }
 .zoom-buttons button + button { border-top: 1px solid #48596a; }

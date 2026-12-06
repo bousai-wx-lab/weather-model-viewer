@@ -1,8 +1,8 @@
-import { ELEMENTS, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=upper-isotachs';
+import { ELEMENTS, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=wind-core';
 import {
   COLD_ISOTHERM_LEVELS, coldIsothermLegend, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
   JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR,
-} from './overlays.js?v=upper-isotachs';
+} from './overlays.js?v=wind-core';
 
 const byId = (id) => document.getElementById(id);
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
@@ -197,6 +197,17 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     }
     byId('overlay-empty').hidden = layers.length > 1;
     setAvailable();
+  }
+
+  function reset() {
+    const previous = layers.splice(0, layers.length, primary);
+    for (const layer of previous) {
+      if (layer !== primary) layer.row.remove();
+    }
+    quickPanel.hidden = true;
+    quick.setAttribute('aria-expanded', 'false');
+    legend.open = false;
+    updateOrder();
   }
 
   function moveLayer(entry, next) {
@@ -587,5 +598,5 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     entry?.enabled.focus();
   });
   updateOrder();
-  return { prepare };
+  return { prepare, reset };
 }

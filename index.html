@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=upper-isotachs">
-  <script src="app.js?v=upper-isotachs" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=wind-core">
+  <script src="app.js?v=wind-core" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -205,7 +205,8 @@
           <strong id="period">降水分布</strong>
           <span id="window">予報データを読み込み中</span>
         </div>
-        <div class="map-buttons" role="group" aria-label="地図の移動と拡大">
+        <div class="map-buttons" role="group" aria-label="地図の表示操作">
+          <button id="viewer-reset" type="button" disabled>初期表示に戻す</button>
           <div class="zoom-buttons">
             <button id="zoom-in" type="button" aria-label="拡大">+</button>
             <button id="zoom-out" type="button" aria-label="縮小">−</button>

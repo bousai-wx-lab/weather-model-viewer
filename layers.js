@@ -4,8 +4,8 @@ export const ISOTACH_LEVELS = [300, 250];
 export const ISOTACH_INTERVAL = 20;
 const UPPER_WIND_SCALE = {
   unit: 'kt',
-  colors: ['#b9e4cf', '#79ca9d', '#49b478', '#249456', '#08703c'],
-  limits: [40, 60, 80, 100, 120],
+  colors: ['#b9e4cf', '#79ca9d', '#49b478', '#249456', '#107b4b', '#00432f'],
+  limits: [40, 60, 80, 100, 120, 140],
 };
 const CLOUD_PALETTE = {
   unit: '%', scale: 1, digits: 0,

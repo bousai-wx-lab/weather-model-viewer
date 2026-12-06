@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=upper-isotachs';
-import { createLayerStack } from './layer-stack.js?v=upper-isotachs';
-import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=upper-isotachs';
+import { WeatherMap } from './map.js?v=wind-core';
+import { createLayerStack } from './layer-stack.js?v=wind-core';
+import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=wind-core';
 import {
   ELEMENTS, ISOTACH_INTERVAL, cellIndex, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation,
-} from './layers.js?v=upper-isotachs';
+} from './layers.js?v=wind-core';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -33,12 +33,16 @@ const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'nu
 const timeOnly = new Intl.DateTimeFormat('ja-JP', formatOptions);
 const dayOnly = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' });
 
+const DEFAULT_MODEL = 'msm';
+const DEFAULT_ELEMENTS = { surface: 'rain', upper: 'height' };
+const DEFAULT_LEVEL = 500;
+const DEFAULT_WIND_MODE = document.querySelector('input[name="wind-mode"][checked]').value;
+const viewerReset = byId('viewer-reset');
 let forecasts;
-let modelKey = 'msm';
+let modelKey = DEFAULT_MODEL;
 let mode = 'surface';
 const selectedRuns = { surface: {}, upper: {} };
-const selectedElements = { surface: 'rain', upper: 'height' };
-const DEFAULT_LEVEL = 500;
+const selectedElements = { ...DEFAULT_ELEMENTS };
 let preferredLevel = DEFAULT_LEVEL;
 let level;
 let model;
@@ -47,8 +51,8 @@ let requestedEnd;
 let selectedPoint;
 let pointValues = [];
 let playback = 0;
-let element = 'rain';
-let windMode = document.querySelector('input[name="wind-mode"]:checked').value;
+let element = DEFAULT_ELEMENTS.surface;
+let windMode = DEFAULT_WIND_MODE;
 let activeDraw = 0;
 let baseData;
 let rainPeriod;
@@ -474,6 +478,42 @@ function resetMap() {
   map.resetView();
 }
 
+function resetViewer() {
+  stopPlayback();
+  clearPoint(false);
+  modelKey = DEFAULT_MODEL;
+  mode = 'surface';
+  selectedRuns.surface = {};
+  selectedRuns.upper = {};
+  Object.assign(selectedElements, DEFAULT_ELEMENTS);
+  preferredLevel = DEFAULT_LEVEL;
+  windMode = DEFAULT_WIND_MODE;
+  rainPeriod = undefined;
+  baseOpacityByField.clear();
+  baseWindColors.clear();
+  document.querySelector('input[name="wind-mode"][checked]').checked = true;
+  for (const id of ['layer-visible', 'inspect', 'place-labels', 'detail-visible', 'terrain-visible', 'aerial-visible']) {
+    const input = byId(id);
+    input.checked = input.defaultChecked;
+  }
+  for (const id of ['detail-opacity', 'terrain-opacity', 'aerial-opacity']) {
+    const input = byId(id);
+    input.value = input.defaultValue;
+  }
+  for (const id of ['terrain-style', 'speed']) {
+    const select = byId(id);
+    select.value = Array.from(select.options).find((option) => option.defaultSelected).value;
+  }
+  overlayStack.reset();
+  updateBasemapLayers();
+  updatePlaceLabels();
+  toggleControls(false);
+  byId('controls').scrollTop = 0;
+  reconcileModel();
+  resetMap();
+  viewerReset.focus({ preventScroll: true });
+}
+
 function showHover(point, pixels) {
   if (!point || !model || !byId('inspect').checked) {
     hover.hidden = true;
@@ -662,6 +702,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopPlayback();
 });
 byId('reset').addEventListener('click', resetMap);
+viewerReset.addEventListener('click', resetViewer);
 byId('zoom-in').addEventListener('click', () => map.zoom(1.45));
 byId('zoom-out').addEventListener('click', () => map.zoom(1 / 1.45));
 byId('layer-visible').addEventListener('change', applyAppearance);
@@ -735,6 +776,7 @@ Promise.all([loadJson('boundaries.json'), loadJson('data/forecast.json')]).then(
   map.setGeometry(geometry);
   forecasts = data;
   reconcileModel();
+  viewerReset.disabled = false;
   setInterval(updateForecast, 5 * 60 * 1000);
 }).catch(() => {
   setStatus('予報データを取得できません', true);

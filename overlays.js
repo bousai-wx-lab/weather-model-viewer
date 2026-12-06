@@ -1,4 +1,4 @@
-import { fieldAt, ISOTACH_INTERVAL, KNOTS_PER_MPS, MISSING } from './layers.js?v=upper-isotachs';
+import { fieldAt, ISOTACH_INTERVAL, KNOTS_PER_MPS, MISSING } from './layers.js?v=wind-core';
 
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;
@@ -758,20 +758,81 @@ function closedJetRegion(points, level, grid, sample) {
     point[1] >= box[1] && point[1] <= box[3] && insideJetContour(points, point) };
 }
 
-function jetCrest(sample, point, [east, north], interval, prominence) {
+function jetCrest(sample, point, [east, north], interval, prominence, wide = false) {
   const across = [-north, east];
-  const speeds = Array.from({ length: 9 }, (_, i) => sample(jetOffset(point, across, (i - 4) * interval)));
-  let best;
-  for (let i = 2; i <= 6; i += 1) {
-    const [left, center, right] = speeds.slice(i - 1, i + 2);
-    const shoulders = Math.max(Math.min(...speeds.slice(i - 2, i)), Math.min(...speeds.slice(i + 1, i + 3)));
-    if (center < JET_AXIS_MIN_KNOTS || !(center >= left && center >= right && center - shoulders >= prominence)) continue;
-    const delta = (left - right) / (2 * (left - 2 * center + right));
-    const offset = (i - 4 + (Number.isFinite(delta) ? delta : 0)) * interval;
-    // Prefer the continuation of this crest over a stronger parallel jet.
-    if (!best || Math.abs(offset) < Math.abs(best.offset)) best = { offset };
+  const radius = wide ? Math.max(5, Math.ceil(190 / interval)) : 4;
+  const speeds = Array.from({ length: 2 * radius + 1 },
+    (_, i) => sample(jetOffset(point, across, (i - radius) * interval)));
+  function shoulder(index, side) {
+    if (!wide) return Math.min(speeds[index + side], speeds[index + 2 * side]);
+    let weakest = speeds[index];
+    for (let i = index + side; i >= 0 && i < speeds.length; i += side) {
+      const speed = speeds[i];
+      // A rise beyond the trough belongs to the next band.
+      if (!Number.isFinite(speed) || speed > weakest + .65) break;
+      weakest = Math.min(weakest, speed);
+    }
+    return weakest;
   }
-  return best ? jetOffset(point, across, best.offset) : null;
+  let best;
+  for (let i = radius - 2; i <= radius + 2; i += 1) {
+    const [left, center, right] = speeds.slice(i - 1, i + 2);
+    if (center < JET_AXIS_MIN_KNOTS || !(center >= left && center >= right)) continue;
+    const drop = center - Math.max(shoulder(i, -1), shoulder(i, 1));
+    if (drop < prominence) continue;
+    const delta = (left - right) / (2 * (left - 2 * center + right));
+    const offset = (i - radius + (Number.isFinite(delta) ? delta : 0)) * interval;
+    // Prefer continuation of the same crest within a short distance of the wind trajectory.
+    if (best === undefined || Math.abs(offset) < Math.abs(best)) best = offset;
+  }
+  return best === undefined ? null : jetOffset(point, across, best);
+}
+
+function edgeJetSeeds(grid, bands, speed, candidates) {
+  const [west, south, dx, dy, width, height] = grid;
+  // Use the strongest connected regions that reach the grid edge. An edge-cut
+  // isotach can enclose a broad jet even when its local crosswind slope is shallow.
+  const offsets = [-width, width, -1, 1];
+  const indexes = candidates.map(({ point: [lon, lat] }) =>
+    Math.round((lat - south) / dy) * width + Math.round((lon - west) / dx));
+  const chosen = [];
+  const picked = new Set();
+  const levels = [...bands].filter(([level, paths]) =>
+    level >= JET_AXIS_MIN_KNOTS && paths.some(({ closed }) => !closed))
+    .map(([level]) => level).sort((a, b) => b - a);
+  const queue = new Int32Array(speed.length);
+  for (const level of levels) {
+    const visited = new Uint8Array(speed.length);
+    for (let j = 0; j < candidates.length; j += 1) {
+      const start = indexes[j];
+      if (visited[start] || !(speed[start] >= level && candidates[j].value >= level)) continue;
+      let touchesEdge = false;
+      let hasStrongerSeed = false;
+      let size = 1;
+      visited[start] = 1;
+      queue[0] = start;
+      for (let i = 0; i < size; i += 1) {
+        const index = queue[i];
+        const col = index % width;
+        const row = Math.floor(index / width);
+        if (picked.has(index)) hasStrongerSeed = true;
+        if (col === 0 || col === width - 1 || row === 0 || row === height - 1) touchesEdge = true;
+        for (const offset of offsets) {
+          if ((offset === -1 && col === 0) || (offset === 1 && col === width - 1)) continue;
+          const next = index + offset;
+          if (next < 0 || next >= speed.length || visited[next] || !(speed[next] >= level)) continue;
+          visited[next] = 1;
+          queue[size++] = next;
+        }
+      }
+      // A stronger nested region already supplies a representative crest.
+      if (touchesEdge && !hasStrongerSeed) {
+        chosen.push({ ...candidates[j], wide: true });
+        picked.add(start);
+      }
+    }
+  }
+  return chosen;
 }
 
 export function jetAxisFeatures(grid, { bands, speed, direction }) {
@@ -785,6 +846,7 @@ export function jetAxisFeatures(grid, { bands, speed, direction }) {
   };
   const peaks = [];
   const openSeeds = [];
+  const edgeCandidates = [];
   const interval = Math.max(25, KM_PER_DEGREE * Math.max(dx * .8, dy) * .75);
   const rowStep = Math.max(1, Math.round(JET_STEP_KM / (KM_PER_DEGREE * dy)));
   const colStep = Math.max(1, Math.round(JET_STEP_KM / (KM_PER_DEGREE * dx * .8)));
@@ -798,7 +860,10 @@ export function jetAxisFeatures(grid, { bands, speed, direction }) {
         .every((offset) => value >= speed[i + offset])) peaks.push({ point, value });
       if ((row - 1) % rowStep || (col - 1) % colStep) continue;
       const heading = flow(point);
-      const crest = heading && jetCrest(sample, point, heading, interval, 2);
+      if (!heading) continue;
+      const wideCrest = jetCrest(sample, point, heading, interval, 2.75, true);
+      if (wideCrest) edgeCandidates.push({ point: wideCrest, value: sample(wideCrest) });
+      const crest = jetCrest(sample, point, heading, interval, 2);
       if (!crest) continue;
       const valueAtCrest = sample(crest);
       const across = [-heading[1], heading[0]];
@@ -811,7 +876,7 @@ export function jetAxisFeatures(grid, { bands, speed, direction }) {
     }
   }
   peaks.sort((a, b) => b.value - a.value);
-  openSeeds.sort((a, b) => b.value - a.value);
+  edgeCandidates.sort((a, b) => b.value - a.value);
   const cores = [];
   // Read the nested contours from the strongest outwards. Separate inner islands
   // keep their own outline at a saddle instead of acquiring a common long axis.
@@ -890,7 +955,7 @@ export function jetAxisFeatures(grid, { bands, speed, direction }) {
     return cap;
   }
 
-  function trace(start, sign, allowed, boundary, split) {
+  function trace(start, sign, allowed, boundary, split, wide) {
     const points = [];
     let current = start;
     let coasted = 0;
@@ -903,7 +968,7 @@ export function jetAxisFeatures(grid, { bands, speed, direction }) {
       const halfway = jetOffset(current, firstHeading, sign * JET_STEP_KM / 2);
       const heading = flow(halfway) ?? firstHeading;
       const predicted = jetOffset(current, heading, sign * JET_STEP_KM);
-      const crest = jetCrest(sample, predicted, heading, interval, .75);
+      const crest = jetCrest(sample, predicted, heading, interval, .75, wide);
       const next = crest && confirmed(current, crest) ? crest : null;
       if (!next && !allowed(predicted)) {
         // Approach the convex end along the flow and stop on its strong side.
@@ -1001,7 +1066,10 @@ export function jetAxisFeatures(grid, { bands, speed, direction }) {
     return result;
   }
 
-  for (const { point, region, basin } of [...cores, ...openSeeds]) {
+  const edgeSeeds = edgeJetSeeds(grid, bands, speed, edgeCandidates);
+  const seeds = [...cores, ...openSeeds, ...edgeSeeds].sort((a, b) =>
+    b.value - a.value || Number(Boolean(b.wide)) - Number(Boolean(a.wide)));
+  for (const { point, region, basin, wide } of seeds) {
     if ((!basin && covered(point)) || (!region && !distinct(point))) continue;
     const boundary = basin ?? (region?.level === JET_AXIS_MIN_KNOTS ? region : null);
     const neighbors = basin ? cores.filter((other) => other.basin === basin && other.point !== point) : [];
@@ -1010,8 +1078,8 @@ export function jetAxisFeatures(grid, { bands, speed, direction }) {
       (boundary ? boundary.contains(point) : distinct(point)) &&
       !neighbors.some((other) => other.region.contains(point));
     if (!allowed(point)) continue;
-    const upstream = trace(point, -1, allowed, boundary, Boolean(basin)).reverse();
-    const downstream = trace(point, 1, allowed, boundary, Boolean(basin));
+    const upstream = trace(point, -1, allowed, boundary, Boolean(basin), wide).reverse();
+    const downstream = trace(point, 1, allowed, boundary, Boolean(basin), wide);
     const raw = [...upstream, point, ...downstream];
     const length = raw.reduce((km, point, i) => km + (i ? jetDistance(raw[i - 1], point) : 0), 0);
     if (length < JET_MIN_LENGTH_KM) continue;
