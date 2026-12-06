@@ -28,6 +28,14 @@ const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 const midpoint = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
+function recentDrawing(cache, key, limit, create) {
+  const drawing = cache.get(key) ?? create();
+  cache.delete(key);
+  cache.set(key, drawing);
+  if (cache.size > limit) cache.delete(cache.keys().next().value);
+  return drawing;
+}
+
 function makePath(lines, closed) {
   const path = new Path2D();
   for (const points of lines) {
@@ -575,11 +583,7 @@ export class WeatherMap {
   }
 
   windAnalysis({ frame, grid, fields: { u, v } }) {
-    if (!this.isotachs.has(frame)) {
-      if (this.isotachs.size >= 8) this.isotachs.delete(this.isotachs.keys().next().value);
-      this.isotachs.set(frame, isotachFeatures(grid, u, v));
-    }
-    return this.isotachs.get(frame);
+    return recentDrawing(this.isotachs, frame, 8, () => isotachFeatures(grid, u, v));
   }
 
   jetFeatures(layer) {
@@ -743,15 +747,13 @@ export class WeatherMap {
     const [x1, y1] = this.pixel([west - dx / 2, south + (ny - .5) * dy]);
     const [x2, y2] = this.pixel([west + (nx - .5) * dx, south - dy / 2]);
     const key = element + '/' + frame;
-    if (!this.images.has(key)) {
-      if (this.images.size >= 18) this.images.delete(this.images.keys().next().value);
+    const { image, thermal } = recentDrawing(this.images, key, 40, () => {
       const spec = elementScale(element, level);
       const thermal = element === 'theta_e' || element === 'upper_temperature'
         ? smoothThermalGrid(grid, fields[element], spec.scale) : null;
       const image = rasterize(grid, element, fields, spec, thermal, hideMissing);
-      this.images.set(key, { image, thermal });
-    }
-    const { image, thermal } = this.images.get(key);
+      return { image, thermal };
+    });
     if (element === 'wet_area') {
       this.paintWetArea(image, opacity, x1, y1, x2 - x1, y2 - y1);
       return null;
@@ -823,17 +825,14 @@ export class WeatherMap {
     const fieldKey = type + '/' + frame;
     const key = cold ? kind + '/' + fieldKey : fieldKey;
     const isPressure = type === 'pressure';
-    if (!this.contours.has(key)) {
-      if (this.contours.size >= 6) this.contours.delete(this.contours.keys().next().value);
+    return recentDrawing(this.contours, key, 40, () => {
       const display = thermal ?? (kind === 'thermal' || cold
         ? this.images.get(fieldKey)?.thermal ?? smoothThermalGrid(grid, fields[type], elementScale(type, level).scale)
         : null);
-      const features = isPressure ? pressureFeatures(grid, fields.pressure)
+      return isPressure ? pressureFeatures(grid, fields.pressure)
         : display ? (cold ? coldIsothermFeatures(grid, display, level) : thermalContourFeatures(grid, display, type))
         : heightFeatures(grid, fields.height, level);
-      this.contours.set(key, features);
-    }
-    return this.contours.get(key);
+    });
   }
 
   paintContours(layer, tiles, placed, opacity, thermal, coldPlacement) {

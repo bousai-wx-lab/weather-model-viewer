@@ -1,4 +1,4 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, isForecastTime, loadElement, loadRainSeries, needsElapsedTime, totalPrecipitation } from './layers.js?v=hourly-map';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, isForecastTime, loadRainSeries, needsElapsedTime, totalPrecipitation } from './layers.js?v=hourly-map';
 import {
   COLD_ISOTHERM_LEVELS, coldIsothermLegend, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
   JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR,
@@ -112,7 +112,7 @@ function layerName(entry, level) {
   return entry.domain === 'surface' ? 'Surface · ' + entry.name : level + ' hPa · ' + entry.name;
 }
 
-export function createLayerStack({ repaint, current, formatTime, renderScale, loadFrame }) {
+export function createLayerStack({ repaint, current, formatTime, renderScale, readFields, loadFields }) {
   const dialog = byId('overlay-picker');
   const domain = byId('overlay-domain');
   const levelSelect = byId('overlay-level');
@@ -553,8 +553,50 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, lo
       ' JST · ' + hours + '時間積算（mm）';
   }
 
+  function layerLevel(entry, state) {
+    return entry.level === 'current' ? state?.level : Number(entry.level) || undefined;
+  }
+
+  function layerTarget(entry, state, forecastFor, level) {
+    if (!entry.enabled.checked || !state || entry.opacity.valueAsNumber === 0) return { reason: '' };
+    if (state.end === state.run && needsElapsedTime(entry.field)) return { reason: '' };
+    if (entry.domain === 'upper' && !level) return { reason: '主表示でUpperを選ぶと表示します' };
+    const partOfCombined = state.element === 'rain_snow' && ['rain', 'snow'].includes(entry.field);
+    const duplicate = entry.field === state.element && !allowOverPrimary(entry, level);
+    if (entry.kind === 'raster' && entry.domain === state.domain &&
+        level === state.level && (duplicate || partOfCombined)) return { reason: '主表示に表示中' };
+    const forecast = forecastFor(entry.domain, state.run);
+    if (!forecast) return { reason: '同じ初期値のデータなし' };
+    const reason = unavailable(entry, entry.domain, level, state);
+    if (reason) return { reason };
+    if ((level && !forecast.levels?.[level]) || !available(entry, level, state.key, forecast)) {
+      return { reason: 'このモデル・気圧面では配信なし' };
+    }
+    const isPeriod = entry.field === 'rain_total';
+    const isIndex = entry.domain === 'indices';
+    const position = forecast.frames.findIndex((frame) => frame.end === state.end);
+    if (isPeriod && !forecast.rain_series) return { reason: '同じ初期値のデータなし' };
+    if (!isPeriod && !isForecastTime(forecast, state.key, state.end)) return { reason: '同じ対象時刻のデータなし' };
+    const end = !isPeriod && (isIndex || forecast.archive || position < 0) ? state.end : undefined;
+    return { forecast, isPeriod, isIndex, position, request: { model: forecast, element: entry.field, level, end, domain: entry.domain } };
+  }
+
+  function prefetchRequests(state, forecastFor) {
+    const requests = [];
+    for (const entry of layers) {
+      if (entry === primary || entry === coast || entry.domain === 'indices') continue;
+      const { request, isPeriod } = layerTarget(entry, state, forecastFor, layerLevel(entry, state));
+      if (!request || isPeriod || readFields(request)) continue;
+      if (requests.some(({ model, element, level }) =>
+        model === request.model && element === request.element && level === request.level)) continue;
+      requests.push(request);
+      if (requests.length === 4) break;
+    }
+    return requests;
+  }
+
   function resolve(entry, state, forecastFor) {
-    const level = entry.level === 'current' ? state?.level : Number(entry.level) || undefined;
+    const level = layerLevel(entry, state);
     const name = layerName(entry, level ?? '—');
     const scope = entry.domain === 'indices' ? '指数' : entry.domain === 'surface' ? 'Surface'
       : entry.level === 'current' ? (level ? level + ' hPa · 主表示に連動' : 'Upper · 主表示に連動')
@@ -574,7 +616,8 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, lo
     }
     entry.displayName = name;
     entry.interval = undefined;
-    function skip(reason = '') {
+    const { forecast, isPeriod, isIndex, position, request, reason } = layerTarget(entry, state, forecastFor, level);
+    if (!forecast) {
       if (entry.load?.controller && !entry.load.fields) {
         entry.load.controller.abort();
         entry.load = null;
@@ -582,41 +625,21 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, lo
       setStatus(entry, reason);
       return null;
     }
-    if (!entry.enabled.checked || !state || entry.opacity.valueAsNumber === 0) return skip();
-    if (state.end === state.run && needsElapsedTime(entry.field)) return skip();
-    if (entry.domain === 'upper' && !level) return skip('主表示でUpperを選ぶと表示します');
-    const partOfCombined = state.element === 'rain_snow' && ['rain', 'snow'].includes(entry.field);
-    const duplicate = entry.field === state.element && !allowOverPrimary(entry, level);
-    if (entry.kind === 'raster' && entry.domain === state.domain &&
-        level === state.level && (duplicate || partOfCombined)) return skip('主表示に表示中');
-    const forecast = forecastFor(entry.domain, state.run);
-    if (!forecast) return skip('同じ初期値のデータなし');
-    const reason = unavailable(entry, entry.domain, level, state);
-    if (reason) return skip(reason);
-    if ((level && !forecast.levels?.[level]) || !available(entry, level, state.key, forecast)) {
-      return skip('このモデル・気圧面では配信なし');
-    }
-    const isPeriod = entry.field === 'rain_total';
-    const isIndex = entry.domain === 'indices';
-    const position = forecast.frames.findIndex((frame) => frame.end === state.end);
-    if (isPeriod && !forecast.rain_series) return skip('同じ初期値のデータなし');
-    if (!isPeriod && !isForecastTime(forecast, state.key, state.end)) return skip('同じ対象時刻のデータなし');
-    const single = !isPeriod && (isIndex || forecast.archive || position < 0);
     entry.interval = forecast.interval;
     const source = isPeriod ? forecast.rain_series :
       level ? forecast.levels[level] : forecast.layers;
-    const archiveEnd = single ? state.end : undefined;
+    const archiveEnd = request.end;
     if (entry.load?.forecast !== forecast || entry.load?.level !== level || entry.load?.archiveEnd !== archiveEnd) {
       entry.load?.controller?.abort();
-      const controller = isIndex ? new AbortController() : null;
-      const pending = { forecast, level, archiveEnd, controller, fields: entry.field === 'rain' && !single ? {} : null };
+      const fields = isPeriod ? null : readFields(request);
+      const controller = isIndex && !fields ? new AbortController() : null;
+      const pending = { forecast, level, archiveEnd, controller, fields };
       entry.load = pending;
-      if (!pending.fields) {
-        const request = single
-          ? loadFrame({ model: forecast, element: entry.field, level, end: state.end, domain: entry.domain }, state.key, controller?.signal)
-          : isPeriod ? (forecast.archive ? forecast.archive.rainSeries() : loadRainSeries(forecast, state.key))
-            : loadElement(forecast, state.key, level, entry.field);
-        request.then((data) => {
+      if (!fields) {
+        const loading = isPeriod
+          ? (forecast.archive ? forecast.archive.rainSeries() : loadRainSeries(forecast, state.key))
+          : loadFields(request, state.key, controller?.signal);
+        loading.then((data) => {
           if (entry.load !== pending || !entry.row.isConnected) return;
           if (isPeriod) {
             pending.series = data;
@@ -629,7 +652,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, lo
           }
           repaint();
         }).catch((error) => {
-          pending.failed = single ? error.message :
+          pending.failed = archiveEnd ? error.message :
             '取得できません。表示を入れ直すと再試行します';
           if (entry.load === pending && entry.row.isConnected) repaint();
         });
@@ -639,7 +662,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, lo
       setStatus(entry, entry.load.failed || '読み込み中');
       return null;
     }
-    const fields = isPeriod || single ? entry.load.fields :
+    const fields = isPeriod || archiveEnd ? entry.load.fields :
       elementFrame(forecast, position, entry.field, entry.load.fields);
     setStatus(entry, '');
     const interpolated = state.key === 'msm' && entry.domain !== 'surface' &&
@@ -755,5 +778,5 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, lo
     entry?.enabled.focus();
   });
   updateOrder();
-  return { prepare, reset, replaceOverlays };
+  return { prepare, prefetchRequests, reset, replaceOverlays };
 }

@@ -1,5 +1,5 @@
-import { WeatherMap } from './map.js?v=hourly-map';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=hourly-map';
+import { WeatherMap } from './map.js?v=smooth-time';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=smooth-time';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import {
@@ -79,11 +79,16 @@ let activeRunItem;
 let selectedRunItem;
 let playback = 0;
 let seekTimeout;
+let prefetchTimeout;
+let loadingTimeout;
 let element = DEFAULT_ELEMENTS.surface;
 let windMode = DEFAULT_WIND_MODE;
 let activeDraw = 0;
-let baseData;
-let baseFrame;
+const readyWeatherFields = new WeakMap();
+const pendingWeatherFields = new WeakMap();
+const emptyFields = Object.freeze({});
+// Keep room for the hourly gaps across the Surface preset in one MSM run.
+const MAX_REMEMBERED_FIELDS = 120;
 let rainPeriod;
 const baseOpacityByField = new Map();
 const baseWindColors = new Map();
@@ -144,7 +149,8 @@ function runOptions(key, domain = mode) {
 }
 const layerReference = () => level ? model?.levels[level] : model?.layers;
 const overlayStack = createLayerStack({
-  repaint: paintSelectedFrame, current: layerState, formatTime: jst, renderScale, loadFrame: loadMapFields,
+  repaint: paintSelectedFrame, current: layerState, formatTime: jst, renderScale,
+  readFields: readWeatherFields, loadFields: loadWeatherFields,
 });
 
 function layerState() {
@@ -175,6 +181,7 @@ function setStatus(message, warning = false) {
 
 function reconcileModel(preferred) {
   clearTimeout(seekTimeout);
+  clearTimeout(prefetchTimeout);
   indexRequest?.abort();
   showPresetStatus('');
   const available = runOptions(modelKey);
@@ -366,14 +373,15 @@ function changeTime(position) {
   canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の' + fieldLabel() + '地図 ' + label);
   showHover(null);
   paintSelectedFrame();
-  if (isInitialTime() && needsElapsedTime(element)) {
-    updateLayerStatus('');
-  } else if (isAccumulation() ? !periodMatches() : !currentBaseData()) {
+  const blank = isInitialTime() && needsElapsedTime(element);
+  const fields = blank || isAccumulation() ? null : currentBaseData();
+  if (!blank && (isAccumulation() ? !periodMatches() : !fields)) {
     loadSelectedFields();
+    queueAdjacentFrames();
     return;
-  } else {
-    updateLayerStatus('');
   }
+  updateLayerStatus(indexAvailabilityMessage(fields));
+  queueAdjacentFrames();
   if (selectedPoint) {
     renderPoint();
     updatePointTime();
@@ -490,11 +498,12 @@ function usesFrameData(position = index) {
     !model.frames.some(({ end }) => end === timeFrames[position]?.end)));
 }
 
+function primaryWeatherRequest(position) {
+  return { model, element, level, domain: mode, end: usesFrameData(position) ? timeFrames[position].end : undefined };
+}
+
 function currentBaseData(position = index) {
-  const single = usesFrameData(position);
-  const data = single ? baseFrame : baseData;
-  return data?.model === model && data?.element === element && data?.level === level &&
-    (!single || data.end === timeFrames[position]?.end) ? data.fields : null;
+  return readWeatherFields(primaryWeatherRequest(position));
 }
 
 function valuesFor(position) {
@@ -532,6 +541,7 @@ function paintSelectedFrame() {
 }
 
 function updateLayerStatus(message, failed = false) {
+  clearTimeout(loadingTimeout);
   const mapMessage = byId('map-message');
   layerStatus.hidden = !message;
   layerStatus.textContent = message;
@@ -540,37 +550,41 @@ function updateLayerStatus(message, failed = false) {
   mapMessage.textContent = message;
 }
 
+function indexAvailabilityMessage(fields) {
+  return fields && mode === 'indices' && !isInitialTime() &&
+    !fields[element]?.some((_, i, values) => Number.isFinite(fieldAt(values, i)))
+    ? fieldLabel() + 'が求まる格子がありません。' : '';
+}
+
+function queueLayerLoading(message, token) {
+  updateLayerStatus('');
+  loadingTimeout = setTimeout(() => {
+    if (token !== activeDraw) return;
+    layerStatus.textContent = message;
+    layerStatus.hidden = false;
+  }, 250);
+}
+
 async function loadSelectedFields() {
-  if (!model) return;
-  const end = timeFrames[index].end;
-  const expected = { model, level, element, end, domain: mode };
+  const expected = primaryWeatherRequest(index);
   const token = ++activeDraw;
   indexRequest?.abort();
   const indices = mode === 'indices';
-  const single = usesFrameData();
   const request = indices ? new AbortController() : null;
   indexRequest = request;
   if (isAccumulation()) {
     await setupRainPeriod(token);
     return;
   }
-  paintSelectedFrame();
-  if (!currentBaseData() && (usesFrameData() || element !== 'rain')) {
-    updateLayerStatus(indices ? fieldLabel() + 'のデータを取得・計算中' : '気象データを読み込み中');
-  }
+  queueLayerLoading(indices ? fieldLabel() + 'のデータを取得・計算中' : '気象データを読み込み中', token);
   if (selectedPoint) {
     renderPoint();
     updatePointTime();
   }
   try {
-    const fields = currentBaseData() ?? (single
-      ? await loadMapFields(expected, modelKey, request?.signal)
-      : await loadElement(model, modelKey, level, element));
+    const fields = await loadWeatherFields(expected, modelKey, request?.signal);
     if (token !== activeDraw) return;
-    if (single) baseFrame = { ...expected, fields };
-    else baseData = { ...expected, fields };
-    const empty = !isInitialTime() && indices && !fields[element]?.some((_, i, values) => Number.isFinite(fieldAt(values, i)));
-    updateLayerStatus(empty ? fieldLabel() + 'が求まる格子がありません。' : '');
+    updateLayerStatus(indexAvailabilityMessage(fields));
     paintSelectedFrame();
     if (selectedPoint) {
       renderPoint();
@@ -587,6 +601,66 @@ async function loadSelectedFields() {
       }
     }
   }
+}
+
+function weatherFieldKey({ level, element, end }) {
+  return [level, element, end].join('/');
+}
+
+function readWeatherFields(request) {
+  if (!request.end && request.element === 'rain') return emptyFields;
+  const fields = readyWeatherFields.get(request.model);
+  const key = weatherFieldKey(request);
+  const ready = fields?.get(key);
+  if (ready) {
+    fields.delete(key);
+    fields.set(key, ready);
+  }
+  return ready;
+}
+
+function loadWeatherFields(request, key, signal) {
+  const ready = readWeatherFields(request);
+  if (ready) return Promise.resolve(ready);
+  const { model, element, level, end } = request;
+  if (!readyWeatherFields.has(model)) readyWeatherFields.set(model, new Map());
+  if (!pendingWeatherFields.has(model)) pendingWeatherFields.set(model, new Map());
+  const cached = readyWeatherFields.get(model);
+  const pending = pendingWeatherFields.get(model);
+  const field = weatherFieldKey(request);
+  // Index requests have their own cancellation signals.
+  if (!signal && pending.has(field)) return pending.get(field);
+  const load = end ? loadMapFields(request, key, signal) : loadElement(model, key, level, element);
+  const result = load.then((fields) => {
+    cached.delete(field);
+    cached.set(field, fields);
+    if (cached.size > MAX_REMEMBERED_FIELDS) cached.delete(cached.keys().next().value);
+    return fields;
+  }).finally(() => {
+    if (!signal) pending.delete(field);
+  });
+  if (!signal) pending.set(field, result);
+  return result;
+}
+
+function queueAdjacentFrames() {
+  clearTimeout(prefetchTimeout);
+  if (!byId('layer-visible').checked) return;
+  const token = activeDraw;
+  const state = layerState();
+  const positions = [index + 1, index - 1].filter((position) => timeFrames[position]);
+  prefetchTimeout = setTimeout(async () => {
+    for (const position of positions) {
+      if (token !== activeDraw || document.hidden || !byId('layer-visible').checked) return;
+      const neighbor = { ...state, end: timeFrames[position].end };
+      const requests = overlayStack.prefetchRequests(neighbor, overlayForecast);
+      if (mode !== 'indices' && !isAccumulation() && !currentBaseData(position) &&
+          !(isInitialTime(position) && needsElapsedTime(element))) {
+        requests.unshift(primaryWeatherRequest(position));
+      }
+      await Promise.allSettled(requests.map((request) => loadWeatherFields(request, neighbor.key)));
+    }
+  }, 180);
 }
 
 async function loadMapFields(request, key, signal) {
@@ -649,7 +723,7 @@ async function setupRainPeriod(token) {
   }
   updateRainCaption();
   paintSelectedFrame();
-  updateLayerStatus('積算期間のデータを読み込み中');
+  queueLayerLoading('積算期間のデータを読み込み中', token);
   if (selectedPoint) {
     renderPoint();
     updatePointTime();
@@ -1273,10 +1347,11 @@ levelControl.addEventListener('change', () => {
 timeControl.addEventListener('change', () => seek(timeControl.selectedIndex));
 timeline.addEventListener('input', () => {
   const position = Number(timeline.value);
-  if (usesFrameData(position)) {
+  if (usesFrameData(position) && !isAccumulation() && !currentBaseData(position) &&
+      !(isInitialTime(position) && needsElapsedTime(element))) {
     stopPlayback();
     clearTimeout(seekTimeout);
-    seekTimeout = setTimeout(() => seek(position), 170);
+    seekTimeout = setTimeout(() => seek(position), 90);
   } else {
     seek(position);
   }
