@@ -598,10 +598,10 @@ export function paintColdIsothermLabels(context, features, map, landMask, placed
   context.restore();
 }
 
-function addWindBarb(stems, flags, x, y, east, north) {
+export function addWindBarb(stems, flags, x, y, east, north, unitsPerMps = KNOTS_PER_MPS) {
   const speed = Math.hypot(east, north);
-  const knots = Math.round(speed * KNOTS_PER_MPS / 5) * 5;
-  if (knots === 0) {
+  const barbUnits = Math.round(speed * unitsPerMps / 5) * 5;
+  if (barbUnits === 0) {
     stems.moveTo(x + 2.4, y);
     stems.arc(x, y, 2.4, 0, 2 * Math.PI);
     return;
@@ -611,9 +611,9 @@ function addWindBarb(stems, flags, x, y, east, north) {
   const dx = -east / speed;
   const dy = north / speed;
   const point = (along, right = 0) => [x + along * dx - right * dy, y + along * dy + right * dx];
-  const pennants = Math.floor(knots / 50);
-  const longFeathers = Math.floor((knots % 50) / 10);
-  const shortFeather = knots % 10 !== 0;
+  const pennants = Math.floor(barbUnits / 50);
+  const longFeathers = Math.floor((barbUnits % 50) / 10);
+  const shortFeather = barbUnits % 10 !== 0;
   let distance = Math.max(22, 7 * pennants + 3.5 * longFeathers + (shortFeather ? 4 : 0) + 7);
   stems.moveTo(x, y);
   stems.lineTo(...point(distance));
@@ -630,7 +630,7 @@ function addWindBarb(stems, flags, x, y, east, north) {
     distance -= 3.5;
   }
   if (shortFeather) {
-    if (knots === 5) distance -= 3.5;
+    if (barbUnits === 5) distance -= 3.5;
     stems.moveTo(...point(distance));
     stems.lineTo(...point(distance + 2, 4.5));
   }

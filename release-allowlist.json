@@ -22,6 +22,7 @@
     "om-codec/worker.js",
     "overlays.js",
     "point-profile.js",
+    "profile-thermodynamics.js",
     "release-allowlist.json",
     "release-manifest.json",
     "scripts/forecast.py",

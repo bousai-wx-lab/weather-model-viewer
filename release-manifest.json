@@ -27,8 +27,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 51333,
-      "sha256": "78bf4ecf766ba308bf33803c6c4ed3052be2f1853b2b838ed011788006e9c952",
+      "bytes": 51336,
+      "sha256": "18f0cbafea01d1fceb9c95f6b3decc6b328d51342ac25cace2210a623e517b9d",
       "mime_type": "text/javascript"
     },
     {
@@ -57,8 +57,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 33820,
-      "sha256": "5aa9a67fc1d5a2022e8c82fc5f9e431afe2395de45f39dcab8bdcc8339c5ecad",
+      "bytes": 35668,
+      "sha256": "3de0bb1c4f0f7c031d3f0d825815ab08cb9d914d4e3619bbb87dff0321d8600f",
       "mime_type": "text/html"
     },
     {
@@ -111,20 +111,26 @@
     },
     {
       "path": "overlays.js",
-      "bytes": 51759,
-      "sha256": "76918580eae86d139c9595927c99e33e4df191033ce31e8f7a1576b70af9d86d",
+      "bytes": 51817,
+      "sha256": "b39d69c887e005558c061c5a795fd25c106c204cbe241773305afa28cb965f99",
       "mime_type": "text/javascript"
     },
     {
       "path": "point-profile.js",
-      "bytes": 19467,
-      "sha256": "54b9621f0eefc31bf88f258552a743d06a9bec39c832d257e8ce8739a5da85bb",
+      "bytes": 37098,
+      "sha256": "95ab1dd3db8881fe1a4f0ef088bb14be2183959823aa761577f88420645bfa42",
+      "mime_type": "text/javascript"
+    },
+    {
+      "path": "profile-thermodynamics.js",
+      "bytes": 3652,
+      "sha256": "23cecc933b4c261b69df1888147dacad99cb62387456556bccabbf05566313eb",
       "mime_type": "text/javascript"
     },
     {
       "path": "release-allowlist.json",
-      "bytes": 2228,
-      "sha256": "67e569cce9c04ef92055d352d45fdf7282d6789c7baa5b4ee2d773b2ce68b215",
+      "bytes": 2261,
+      "sha256": "085a2b446d221b4beefc57c0d06a996f46f32966e47de381b6bed7727a642a45",
       "mime_type": "application/json"
     },
     {
@@ -135,8 +141,8 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 5108,
-      "sha256": "3c358e27c25107c18b3747f99ae2e39ca3713d766a99437552fadfff3ca28333",
+      "bytes": 5137,
+      "sha256": "8d012ca868bac9e8ad5b6f56810a048eceec50c9849c628f023982ba48770cba",
       "mime_type": "text/x-python"
     },
     {
@@ -159,8 +165,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 27864,
-      "sha256": "90497e2e50917ab1bd6f962db03999c4af5c2f4a54c63d9460f6a35ab4b6b7ce",
+      "bytes": 32803,
+      "sha256": "edb162ddd96277e2acd3dbde8ec49ef668d1a9d62a3ccceba2ef962d23609aca",
       "mime_type": "text/css"
     }
   ]
