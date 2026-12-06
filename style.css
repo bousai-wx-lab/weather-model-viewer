@@ -265,6 +265,9 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .profile-thermal-key span::before { content: ""; display: inline-block; width: 12px; margin-right: 3px;
   border-top: var(--profile-key-width, 1px) solid var(--profile-key-color); vertical-align: middle; }
 .profile-thermal-key span.dashed::before { border-top-style: dashed; }
+.profile-parcel-metrics { display: flex; flex-wrap: wrap; gap: 1px 9px; margin-block: 2px;
+  font-size: 11px; font-variant-numeric: tabular-nums; }
+.profile-parcel-source { display: block; font-size: 10px; }
 .profile-plot { flex: 1; min-height: 0; position: relative; overflow: hidden; border: 1px solid #344350;
   border-radius: 5px; background: #111923; }
 .profile-plot canvas { display: block; width: 100%; height: 100%; }

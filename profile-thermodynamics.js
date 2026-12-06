@@ -25,9 +25,13 @@ function mixingTemperature(pressure, mixingRatio) {
   return temperatureForVapor(pressure * mixingRatio / (EPSILON + mixingRatio));
 }
 
+function humidityRatio(pressure, dewpoint) {
+  const vapor = vaporPressure(dewpoint);
+  return vapor < pressure ? EPSILON * vapor / (pressure - vapor) : NaN;
+}
+
 function moistDerivative(logPressure, kelvin) {
-  const vapor = vaporPressure(kelvin - KELVIN);
-  const ratio = EPSILON * vapor / (Math.exp(logPressure) - vapor);
+  const ratio = humidityRatio(Math.exp(logPressure), kelvin - KELVIN);
   return (RD * kelvin + LATENT_HEAT * ratio) / (CP + LATENT_HEAT ** 2 * ratio * EPSILON / (RD * kelvin ** 2));
 }
 
@@ -48,17 +52,144 @@ export function moistTemperature(celsius, fromPressure, toPressure) {
   return kelvin - KELVIN;
 }
 
-export function wetBulb(celsius, dewpoint, pressure) {
-  if (!Number.isFinite(celsius) || !Number.isFinite(dewpoint) || !(pressure > 0) || dewpoint > celsius + .00001) return NaN;
-  if (dewpoint >= celsius - .00001) return celsius;
+function condensationLevel(pressure, celsius, dewpoint) {
   const temperature = celsius + KELVIN;
   const atDewpoint = dewpoint + KELVIN;
-  if (!(atDewpoint > 100)) return NaN;
+  if (!(pressure > 0) || !Number.isFinite(celsius) || !(atDewpoint > 100) || dewpoint > celsius + .00001 ||
+      !Number.isFinite(humidityRatio(pressure, dewpoint))) return null;
+  const lcl = dewpoint >= celsius - .00001 ? temperature
+    : 56 + 1 / (1 / (atDewpoint - 56) + Math.log(temperature / atDewpoint) / 800);
+  return { pressure: pressure * (lcl / temperature) ** (1 / KAPPA), temperature: lcl - KELVIN };
+}
+
+export function wetBulb(celsius, dewpoint, pressure) {
   // Bolton LCL, then descend along the liquid-water moist adiabat (Normand's rule).
-  const lcl = 56 + 1 / (1 / (atDewpoint - 56) + Math.log(temperature / atDewpoint) / 800);
-  const lclPressure = pressure * (lcl / temperature) ** (1 / KAPPA);
-  const result = moistTemperature(lcl - KELVIN, lclPressure, pressure);
+  const lcl = condensationLevel(pressure, celsius, dewpoint);
+  if (!lcl) return NaN;
+  const result = moistTemperature(lcl.temperature, lcl.pressure, pressure);
   return Math.min(celsius, Math.max(dewpoint, result));
+}
+
+export function pressureAtElevation(msl, temperature, elevation) {
+  const kelvin = temperature + KELVIN;
+  return msl * (kelvin / (kelvin + .0065 * elevation)) ** (9.80665 / (RD * .0065));
+}
+
+function logFraction(pressure, lower, upper) {
+  return Math.log(pressure / lower) / Math.log(upper / lower);
+}
+
+function endpointPressure(lower, upper, fraction) {
+  return lower * (upper / lower) ** fraction;
+}
+
+export function soundingHeight(levels, pressure) {
+  const exact = levels.find((level) => level.pressure === pressure && Number.isFinite(level.height));
+  if (exact) return exact.height;
+  for (let i = 1; i < levels.length; i += 1) {
+    const [lower, upper] = [levels[i - 1], levels[i]];
+    if (!(pressure < lower.pressure && pressure > upper.pressure)) continue;
+    if (!(upper.height > lower.height)) return null;
+    return lower.height + logFraction(pressure, lower.pressure, upper.pressure) * (upper.height - lower.height);
+  }
+  return null;
+}
+
+function virtualTemperature(temperature, ratio) {
+  return (temperature + KELVIN) * (1 + ratio / EPSILON) / (1 + ratio);
+}
+
+function parcelTrace(start, top, lcl, stops = []) {
+  const range = Math.log(start.pressure / top);
+  const count = Math.ceil(range / .0125);
+  const pressures = [...new Set([start.pressure, top, ...stops,
+    ...(lcl.pressure < start.pressure && lcl.pressure > top ? [lcl.pressure] : []),
+    ...Array.from({ length: Math.max(0, count - 1) }, (_, i) => start.pressure * Math.exp(-range * (i + 1) / count)),
+  ])].sort((a, b) => b - a);
+  const dryRatio = humidityRatio(start.pressure, start.dewpoint);
+  let previous = lcl;
+  return pressures.map((pressure) => {
+    if (pressure === start.pressure) return { pressure, temperature: start.temperature,
+      virtual: virtualTemperature(start.temperature, dryRatio) };
+    const dry = pressure > lcl.pressure;
+    const temperature = dry ? (start.temperature + KELVIN) * (pressure / start.pressure) ** KAPPA - KELVIN
+      : moistTemperature(previous.temperature, previous.pressure, pressure);
+    if (!dry) previous = { pressure, temperature };
+    const ratio = dry ? dryRatio : humidityRatio(pressure, temperature);
+    return { pressure, temperature, virtual: virtualTemperature(temperature, ratio) };
+  });
+}
+
+function buoyancyLayer(points, lclPressure) {
+  let cape = 0;
+  let lfc = null;
+  let el = null;
+  for (let i = 1; i < points.length; i += 1) {
+    let [lower, upper] = [points[i - 1], points[i]];
+    if (upper.pressure >= lclPressure || !Number.isFinite(lower.delta) || !Number.isFinite(upper.delta)) continue;
+    if (lower.delta <= 0 && upper.delta <= 0) continue;
+    if (lower.delta < 0 || upper.delta < 0) {
+      const fraction = lower.delta / (lower.delta - upper.delta);
+      const crossing = { pressure: endpointPressure(lower.pressure, upper.pressure, fraction), delta: 0 };
+      if (lower.delta < 0) lower = crossing;
+      else upper = crossing;
+    }
+    lfc ??= lower.pressure;
+    el = upper.delta > 0 ? null : upper.pressure;
+    cape += RD * (lower.delta + upper.delta) / 2 * Math.log(lower.pressure / upper.pressure);
+  }
+  return { cape, lfc, el };
+}
+
+// The first LFC and last EL bound the positive-buoyancy layers of the surface parcel.
+export function surfaceParcel(start, levels) {
+  const lcl = condensationLevel(start.pressure, start.temperature, start.dewpoint);
+  if (!lcl) return null;
+  const environment = [{ ...start, virtual: virtualTemperature(start.temperature, humidityRatio(start.pressure, start.dewpoint)) }];
+  let dryApproximation = false;
+  for (const level of levels) {
+    if (!(level.pressure < start.pressure)) continue;
+    if (!Number.isFinite(level.temperature)) break;
+    const ratio = humidityRatio(level.pressure, level.dewpoint);
+    if (!Number.isFinite(ratio) && level.pressure >= 300) break;
+    dryApproximation ||= !Number.isFinite(ratio);
+    environment.push({ ...level,
+      virtual: virtualTemperature(level.temperature, Number.isFinite(ratio) ? ratio : 0) });
+  }
+
+  const heights = [start, ...levels.filter((level) => level.pressure < start.pressure)];
+  const top = environment.at(-1).pressure;
+  const drawingTop = levels.filter((level) => Number.isFinite(level.temperature)).at(-1)?.pressure;
+  const trace = parcelTrace(start, Math.min(top, drawingTop ?? top), lcl, environment.map((level) => level.pressure));
+  let layer = 0;
+  const sampled = trace.filter(({ pressure }) => pressure >= top).map(({ pressure, virtual }) => {
+    while (layer + 1 < environment.length && pressure < environment[layer + 1].pressure) layer += 1;
+    const lower = environment[layer];
+    const upper = environment[layer + 1];
+    const reference = upper ? lower.virtual + logFraction(pressure, lower.pressure, upper.pressure) *
+      (upper.virtual - lower.virtual) : lower.virtual;
+    return { pressure, delta: virtual - reference };
+  });
+  const { cape, lfc, el } = buoyancyLayer(sampled, lcl.pressure);
+  const mark = (pressure) => pressure === null ? null : { pressure, height: soundingHeight(heights, pressure) };
+  const complete = top <= 100;
+  return {
+    ...start, trace, lcl: mark(lcl.pressure), lfc: mark(lfc), el: mark(el),
+    cape: lfc !== null || complete ? cape : null,
+    incomplete: !complete || (lfc !== null && el === null),
+    dryApproximation,
+  };
+}
+
+export function showalterParcel(levels, surfacePressure) {
+  if (Number.isFinite(surfacePressure) && surfacePressure < 850) return null;
+  const start = levels.find(({ pressure }) => pressure === 850);
+  const end = levels.find(({ pressure }) => pressure === 500);
+  if (!start || !Number.isFinite(end?.temperature)) return null;
+  const lcl = condensationLevel(start.pressure, start.temperature, start.dewpoint);
+  if (!lcl) return null;
+  const trace = parcelTrace(start, 500, lcl);
+  return { trace, index: end.temperature - trace.at(-1).temperature, environment: end.temperature };
 }
 
 let curves;
