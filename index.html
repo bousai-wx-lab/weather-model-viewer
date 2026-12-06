@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=index-map">
-  <script src="app.js?v=restored-presets" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=coast-layer">
+  <script src="app.js?v=coast-layer" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -190,6 +190,21 @@
           <h4 id="overlay-settings-heading" tabindex="-1">レイヤー調整</h4>
           <p class="hint" id="overlay-order-hint">上ほど手前。左端のつまみをドラッグ。</p>
           <ol id="weather-layers" class="overlay-list" aria-label="気象レイヤー" aria-describedby="overlay-order-hint">
+            <li class="overlay-row" id="coast-weather-layer">
+              <div class="overlay-row-heading">
+                <span class="overlay-drag" aria-hidden="true" title="ドラッグして並べ替え"></span>
+                <input class="overlay-enabled" type="checkbox" aria-label="海岸線を表示" checked>
+                <div class="overlay-name"><strong>海岸線</strong></div>
+                <button class="overlay-up" type="button" aria-label="海岸線を前面に移動">↑</button>
+                <button class="overlay-down" type="button" aria-label="海岸線を背面に移動">↓</button>
+              </div>
+              <details name="weather-layer-options">
+                <summary aria-label="海岸線の設定" title="海岸線の設定">⚙</summary>
+                <label for="coast-opacity">濃さ <output for="coast-opacity">100%</output></label>
+                <input class="overlay-opacity" id="coast-opacity" type="range" min="0" max="100" step="1" value="100">
+                <button class="coast-order-reset" type="button">初期の描画順に戻す</button>
+              </details>
+            </li>
             <li class="overlay-row" id="primary-weather-layer">
               <div class="overlay-row-heading">
                 <span class="overlay-drag" aria-hidden="true" title="ドラッグして並べ替え"></span>
@@ -411,8 +426,9 @@
         <button class="overlay-remove" type="button">×</button>
       </div>
       <p class="hint overlay-status" hidden></p>
-      <details>
-        <summary>濃さ <output></output><span class="overlay-details-summary" hidden> · 色</span></summary>
+      <details name="weather-layer-options">
+        <summary title="レイヤーの設定">⚙</summary>
+        <label class="overlay-opacity-label">濃さ <output></output></label>
         <input class="overlay-opacity" type="range" min="0" max="100" step="1">
         <label>矢羽根の密度 <select><option value="1.45">疎</option><option value="1" selected>標準</option><option value="0.68">密</option></select></label>
         <label class="wind-color-control" hidden>風の色 <input type="color" class="overlay-wind-color"></label>
@@ -434,6 +450,10 @@
     </div>
     <label for="overlay-field">気象要素</label>
     <select id="overlay-field"></select>
+    <div id="overlay-parcel-control" hidden>
+      <label for="overlay-parcel">出発点</label>
+      <select id="overlay-parcel"></select>
+    </div>
     <p class="hint archive-notice" id="overlay-archive-notice" hidden></p>
     <div class="overlay-picker-actions">
       <button id="overlay-cancel" type="button">閉じる</button>
@@ -456,7 +476,7 @@
       <li>気圧面を選ぶと、その面の気温と露点を出発点にします。</li>
     </ul>
     <p>各方式の出発点は<a href="https://github.com/sharppy/SHARPpy/blob/main/sharppy/sharptab/params.py">SHARPpy</a>を参照しています。EDITで気温・露点の丸を左右にドラッグすると、同じ出発気圧と環境プロファイルで仮の解析を行えます。LCLまでは乾燥断熱、その先は湿潤擬断熱で持ち上げ、CAPEはLFC以降の正の浮力を仮温度で積分します。LCL・LFC・ELの高度は海抜です。取得できた範囲で積分が途切れる場合は参考値です。SSIは500 hPaの環境気温から、850 hPaの空気塊を500 hPaまで持ち上げた気温を引いた値です。</p>
-    <p>「指数」ではCAPE（J/kg）、LCL・LFC・EL（hPa）、SSI（℃）、可降水量（mm）を高層格子に表示します。CAPE・LCL・LFC・ELは、SFC、ML、FCST、MU、または気温と湿度のある気圧面を出発点に選べます。地表気圧はモデル格子の標高で補正します。詳細なSoundingでは地点の標高や海上格子も使うため、地図と値が異なることがあります。</p>
+    <p>「指数」ではCAPE（J/kg）、LCL・LFC・EL（hPa）、SSI（℃）、可降水量（mm）を高層格子に表示します。CAPE・LCL・LFC・ELは、SFC、ML、FCST、MU、または配信されている1000・975・950 hPaを出発点に選べます。地表気圧はモデル格子の標高で補正します。詳細なSoundingでは地点の標高や海上格子も使うため、地図と値が異なることがあります。</p>
     <p>SSIは850 hPaから持ち上げた空気と500 hPaの環境の気温差です。CAPEが0の格子と、正の浮力がなくLFC・ELが存在しない格子は着色しません。地下にあたる出発面や、入力不足などで計算できない格子は灰色です。</p>
     <p>「指数」の「可降水量」は、気温と相対湿度から求めた比湿を、モデル地形で補正した地表気圧から300 hPaまで積分した水蒸気量（mm）です。地上と高層の予報が同じ初期値・時刻にそろう場合に高層の格子で計算します。</p>
     <p>「すべてから選ぶ」のSurfaceから期間総降水量を、「指数」から可降水量を重ねられます。期間総降水量の開始と終了は、追加したレイヤーの設定で指定します。</p>
@@ -470,7 +490,7 @@
     <p>「すべてから選ぶ」で選べる等高度線は、500 hPaとそれより上空では30 m間隔、500 hPaより下層では10 m間隔です。線は周囲の格子を使って滑らかに描きます。500 hPaでは5400 m線と5700 m線を太く表示します。</p>
     <p>風の矢羽根とアニメーションは、Surfaceでは地上10 m、Upperでは選んだ気圧面の風を重ねます。矢羽根の軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。矢羽根の間隔は地図の拡大率と密度設定に応じて変わります。</p>
     <p>風のアニメーションは、主表示と重ね合わせの各レイヤーで色を選べます。重ね合わせの色は各レイヤーの「濃さ・色」から設定します。</p>
-    <p>重ね合わせでは、Surface・Upper・指数からレイヤーを選び、表示のオン・オフと濃さを個別に設定できます。主表示と各レイヤーの濃さは0〜100%で調整でき、0%で透明になります。一覧で上にある気象レイヤーほど手前に描きます。主表示も含め、左端のつまみをドラッグするか、↑・↓を押して順番を変えられます。同じモデル・初期値・対象時刻の予報を使います。</p>
+    <p>重ね合わせでは、Surface・Upper・指数からレイヤーを選び、表示のオン・オフと濃さを個別に設定できます。主表示と各レイヤーの濃さは0〜100%で調整でき、0%で透明になります。一覧で上にある気象レイヤーほど手前に描きます。海岸線は初期状態で着色の手前、等圧線などの線や数値・スタンプの奥に描きます。左端のつまみや↑・↓で順番を変え、歯車から濃さを調整できます。同じモデル・初期値・対象時刻の予報を使います。</p>
     <p>地上の降水量、L・Hスタンプだけ、等圧線とL・Hスタンプ、全・上層・中層・下層の雲量は、Surface・Upperのどの主表示にも重ねられます。「L・Hスタンプのみ」は中心の文字だけを表示します。降水量はMSMが直前1時間、GSMが直前6時間です。</p>
     <p>「クイック」では、地上の降水量・全雲量・等圧線・L/Hスタンプ、850・925・950 hPaの相当温位、500 hPaの相対渦度・等高度線・寒気の等温線、700 hPaの鉛直流、850 hPaの寒気の等温線を各ボタンでオン・オフできます。寒気の等温線は、500 hPaでは−27〜−45 ℃、850 hPaでは0〜−9 ℃を3 ℃刻みの太点線で重ねます。GSMの相当温位は配信のある850・925 hPaをクイックで選べます。</p>
     <p>300・250 hPaの強風軸は、モデル風の35 m/s以上の帯で、流れを横切る向きの風速ピークを追った推定です。300 hPaを黄緑、250 hPaを青緑で描き、矢印は下流を向きます。</p>

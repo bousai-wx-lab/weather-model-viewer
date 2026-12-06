@@ -147,7 +147,7 @@ const PARCEL_PRESSURE = {
 };
 export const INDEX_PARCELS = { sfc: 'SFC', ml: 'ML', fcst: 'FCST', mu: 'MU' };
 const capeNames = { sfc: 'SBCAPE', ml: 'MLCAPE', fcst: 'FCST CAPE', mu: 'MUCAPE' };
-export const PARCEL_PRESSURES = [1000, 975, 950, 925, 900, 850, 800, 700, 600, 500, 400, 300];
+export const PARCEL_PRESSURES = [1000, 975, 950];
 for (const parcel of [...Object.keys(INDEX_PARCELS), ...PARCEL_PRESSURES.map((p) => 'p' + p)]) {
   const launch = INDEX_PARCELS[parcel] ?? parcel.slice(1) + ' hPa';
   ELEMENTS['cape_' + parcel] = { ...CAPE, name: capeNames[parcel] ?? launch + ' CAPE' };

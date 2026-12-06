@@ -1,10 +1,10 @@
-import { WeatherMap } from './map.js?v=cape-palette';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=restored-presets';
+import { WeatherMap } from './map.js?v=coast-layer';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=coast-layer';
 import { ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR } from './overlays.js?v=point-profile';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import {
   ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, cellIndex, fieldAt, colorFor, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, reading, totalPrecipitation, totalSnowfall,
-} from './layers.js?v=cape-palette';
+} from './layers.js?v=coast-layer';
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('map');
@@ -41,7 +41,7 @@ const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'nu
 const timeOnly = new Intl.DateTimeFormat('ja-JP', formatOptions);
 const dayOnly = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=cape-palette');
+const archiveModule = () => import('./archive.js?v=coast-layer');
 
 const DEFAULT_MODEL = 'msm';
 const ELEMENT_CONTROLS = { surface: 'elements', upper: 'upper-elements', indices: 'index-elements' };
@@ -141,7 +141,9 @@ function runOptions(key, domain = mode) {
   return [...available, archived];
 }
 const layerReference = () => level ? model?.levels[level] : model?.layers;
-const overlayStack = createLayerStack({ repaint: paintSelectedFrame, current: layerState, formatTime: jst, renderScale });
+const overlayStack = createLayerStack({
+  repaint: paintSelectedFrame, current: layerState, formatTime: jst, renderScale, loadIndex: loadIndexFields,
+});
 
 function layerState() {
   if (!model) return null;
@@ -149,7 +151,7 @@ function layerState() {
   const levels = Object.keys(upper?.levels ?? {}).map(Number).sort((a, b) => b - a);
   return {
     domain: mode, level, element, key: modelKey, run: model.run, end: model.frames[index]?.end,
-    levels, upper, missingLevels: upper?.archive?.missing ?? [],
+    levels, upper, indices: overlayForecast('indices', model.run), missingLevels: upper?.archive?.missing ?? [],
     surface: overlayForecast('surface', model.run) ?? (model.archive ? undefined : forecasts.models[modelKey]),
   };
 }
@@ -196,8 +198,7 @@ function reconcileModel(preferred) {
     byId('caption-model').textContent = MODEL[modelKey].label + ' · ' + MODE_LABELS[mode];
     byId('window').textContent = '配信データなし';
     pointPanel.hidden = true;
-    map.setFrame(undefined, '', element, {}, windMode, level);
-    overlayStack.prepare(null, overlayForecast);
+    paintSelectedFrame();
     updateLegend();
     setStatus(missingDomain ? 'この初期値では配信なし' : '上層データの配信待ち', true);
     updateLayerStatus(mode === 'indices' ? '同じ初期値の地上・高層データがそろっていません。' : missingDomain ? '選んだ初期値に' + (mode === 'upper' ? '上層' : '地上') +
@@ -486,7 +487,10 @@ function primaryGrid() {
 }
 
 function paintSelectedFrame() {
-  if (!model) return;
+  if (!model) {
+    map.setFrame(undefined, '', element, {}, windMode, level, overlayStack.prepare(null, overlayForecast));
+    return;
+  }
   const frame = model.frames[index];
   const signature = isAccumulation()
     ? (periodMatches() ? [rainPeriod.start, rainPeriod.end, model.rain_series?.sha256] : [])

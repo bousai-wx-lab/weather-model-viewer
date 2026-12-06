@@ -1,4 +1,4 @@
-import { ELEMENTS, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=index-map';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, loadElement, loadRainSeries, totalPrecipitation } from './layers.js?v=coast-layer';
 import {
   COLD_ISOTHERM_LEVELS, coldIsothermLegend, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
   JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR,
@@ -31,7 +31,10 @@ const options = {
     ...['temperature', 'snow', 'humidity', 'shortwave'].map(filled),
     ...windOptions,
   ],
-  indices: [filled('pw')],
+  indices: [
+    ...['cape', 'lcl', 'lfc', 'el'].map((field) => ({ field, name: field.toUpperCase(), kind: 'raster', parcel: true })),
+    filled('ssi'), filled('pw'),
+  ],
   upper: [
     ...upperFields.map(filled),
     { field: 'height', name: '等高度線', kind: 'height' },
@@ -109,11 +112,12 @@ function layerName(entry, level) {
   return entry.domain === 'surface' ? 'Surface · ' + entry.name : level + ' hPa · ' + entry.name;
 }
 
-export function createLayerStack({ repaint, current, formatTime, renderScale }) {
+export function createLayerStack({ repaint, current, formatTime, renderScale, loadIndex }) {
   const dialog = byId('overlay-picker');
   const domain = byId('overlay-domain');
   const levelSelect = byId('overlay-level');
   const fieldSelect = byId('overlay-field');
+  const parcelSelect = byId('overlay-parcel');
   const add = byId('overlay-add');
   const commit = byId('overlay-confirm');
   const quick = byId('overlay-quick');
@@ -126,12 +130,28 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   const primaryRow = byId('primary-weather-layer');
   const primary = { row: primaryRow, kind: 'primary',
     up: primaryRow.querySelector('.overlay-up'), down: primaryRow.querySelector('.overlay-down') };
-  const layers = [primary];
+  const coastRow = byId('coast-weather-layer');
+  const coast = { row: coastRow, kind: 'coastline', enabled: coastRow.querySelector('.overlay-enabled'),
+    opacity: byId('coast-opacity'), up: coastRow.querySelector('.overlay-up'), down: coastRow.querySelector('.overlay-down') };
+  const layers = [coast, primary];
+  let automatic = true;
   bindOrder(primary);
+  bindOrder(coast);
+  coast.enabled.addEventListener('change', repaint);
+  coast.opacity.addEventListener('input', () => {
+    coastRow.querySelector('output').value = coast.opacity.value + '%';
+    repaint();
+  });
   let sequence = 0;
   let choices = [];
   let legendKey = '';
   let drag;
+  const resetOrder = coastRow.querySelector('.coast-order-reset');
+  resetOrder.addEventListener('click', () => {
+    automatic = true;
+    updateOrder();
+    repaint();
+  });
   const quickButtons = quickSections.flatMap(({ id, domain: domainName, showPressure, shortcuts }) => shortcuts.map((shortcut) => {
     const { choice, label } = shortcut;
     const levelValue = shortcut.level?.toString();
@@ -171,9 +191,12 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   }
 
   function unavailable({ field }, domainName, level, state) {
-    const forecast = state?.[domainName === 'indices' ? 'surface' : domainName];
-    if (domainName === 'indices' && !forecast?.pw_series) {
-      return forecast?.archive?.pwReason || '同じ初期値の可降水量のデータなし';
+    const forecast = state?.[domainName];
+    if (domainName === 'indices') {
+      if (!forecast) return '同じ初期値の地上・高層データなし';
+      const pressure = field.match(/_p(\d+)$/)?.[1];
+      if (pressure && !forecast.levels?.[pressure]) return pressure + ' hPa はこの初期値で配信されていません。';
+      return field === 'pw' ? forecast.surface.archive?.pwReason ?? '' : '';
     }
     return forecast?.archive?.reason(level, field) ?? '';
   }
@@ -195,14 +218,45 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     }
   }
 
+  function pickerChoice() {
+    if (fieldSelect.selectedIndex < 0) return null;
+    const choice = choices[Number(fieldSelect.value)];
+    return choice?.parcel ? filled(choice.field + '_' + parcelSelect.value) : choice;
+  }
+
+  function updatePickerSelection() {
+    const state = current();
+    const choice = pickerChoice();
+    const levelValue = domain.value === 'upper' ? levelSelect.value : undefined;
+    const requiresParcel = choices[Number(fieldSelect.value)]?.parcel && fieldSelect.selectedIndex >= 0;
+    byId('overlay-parcel-control').hidden = !requiresParcel;
+    const reason = choice && unavailable(choice, domain.value, selectedLevel(), state);
+    const duplicate = choice && layers.some((layer) => equivalent(layer, domain.value, choice, levelValue));
+    commit.disabled = !choice || Boolean(reason) || duplicate || (domain.value === 'upper' && !selectedLevel());
+    const notice = byId('overlay-archive-notice');
+    const missing = domain.value === 'upper' && state?.missingLevels?.length
+      ? state.missingLevels.join('・') + ' hPa はこの初期値で配信されていません。' : '';
+    const message = reason || (duplicate ? 'このレイヤーは追加済みです。' : missing);
+    notice.textContent = message;
+    notice.hidden = !message;
+  }
+
   function updatePicker() {
     const state = current();
     const level = selectedLevel();
     const previous = fieldSelect.selectedOptions[0]?.textContent;
     const levelValue = domain.value === 'upper' ? levelSelect.value : undefined;
     byId('overlay-level-control').hidden = domain.value !== 'upper';
-    const forecast = state?.surface;
-    choices = options[domain.value].filter((entry) => available(entry, level, state?.key, forecast));
+    if (domain.value === 'indices') {
+      const previousParcel = parcelSelect.value;
+      const parcels = [
+        ...Object.entries(INDEX_PARCELS).map(([value, text]) => new Option(text, value)),
+        ...PARCEL_PRESSURES.filter((p) => state?.indices?.levels?.[p]).map((p) => new Option(p + ' hPa', 'p' + p)),
+      ];
+      parcelSelect.replaceChildren(...parcels);
+      parcelSelect.value = parcels.some((option) => option.value === previousParcel) ? previousParcel : 'sfc';
+    }
+    choices = options[domain.value].filter((entry) => available(entry, level, state?.key, state?.surface));
     fieldSelect.replaceChildren(...choices.map((entry, index) => {
       const reason = unavailable(entry, domain.value, level, state);
       const option = new Option(entry.name + (reason ? '（配信なし）' : ''), String(index));
@@ -213,12 +267,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     const selected = Array.from(fieldSelect.options).find((option) => !option.disabled && option.text === previous)
       ?? Array.from(fieldSelect.options).find((option) => !option.disabled);
     fieldSelect.selectedIndex = selected?.index ?? -1;
-    commit.disabled = !selected || (domain.value === 'upper' && !level);
-    const notice = byId('overlay-archive-notice');
-    const message = domain.value === 'indices' ? unavailable({ field: 'pw' }, 'indices', undefined, state) :
-      domain.value === 'upper' && state?.missingLevels?.length ? state.missingLevels.join('・') + ' hPa はこの初期値で配信されていません。' : '';
-    notice.textContent = message ?? '';
-    notice.hidden = !message;
+    updatePickerSelection();
   }
 
   function openPicker() {
@@ -240,22 +289,42 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     domain.focus();
   }
 
+  function arrangeCoastline(state) {
+    if (!automatic) return false;
+    const lines = [];
+    const fills = [];
+    for (const layer of layers) {
+      if (layer === coast) continue;
+      const lineOnly = layer === primary ? state?.element === 'pressure' : layer.kind !== 'raster';
+      (lineOnly ? lines : fills).push(layer);
+    }
+    const next = [...lines, coast, ...fills];
+    if (next.every((entry, index) => entry === layers[index])) return false;
+    layers.splice(0, layers.length, ...next);
+    return true;
+  }
+
   function updateOrder() {
     cancelDrag();
-    settings.hidden = jump.hidden = layers.length === 1;
+    arrangeCoastline(current());
+    settings.hidden = jump.hidden = false;
+    resetOrder.disabled = automatic;
     for (const [index, entry] of layers.entries()) {
       if (list.children[index] !== entry.row) list.insertBefore(entry.row, list.children[index] ?? null);
       entry.up.disabled = index === 0;
       entry.down.disabled = index === layers.length - 1;
     }
-    byId('overlay-empty').hidden = layers.length > 1;
+    byId('overlay-empty').hidden = layers.length > 2;
     setAvailable();
   }
 
   function replaceOverlays(overlays) {
-    const previous = layers.splice(0, layers.length, primary);
+    automatic = true;
+    const previous = layers.splice(0, layers.length, coast, primary);
     for (const layer of previous) {
-      if (layer !== primary) layer.row.remove();
+      if (layer === primary || layer === coast) continue;
+      layer.load?.controller?.abort();
+      layer.row.remove();
     }
     for (const { domain, choice, level } of overlays.slice().reverse()) {
       layers.unshift(createEntry(domain, choice, level?.toString()));
@@ -264,6 +333,10 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   }
 
   function reset() {
+    coast.enabled.checked = coast.enabled.defaultChecked;
+    coast.opacity.value = coast.opacity.defaultValue;
+    coastRow.querySelector('output').value = coast.opacity.value + '%';
+    coastRow.querySelector('details').open = false;
     replaceOverlays([]);
     quickPanel.hidden = true;
     quick.setAttribute('aria-expanded', 'false');
@@ -273,6 +346,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   function moveLayer(entry, next) {
     const index = layers.indexOf(entry);
     if (index < 0 || next === index || next < 0 || next >= layers.length) return false;
+    automatic = false;
     layers.splice(index, 1);
     layers.splice(next, 0, entry);
     updateOrder();
@@ -396,7 +470,6 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     const id = 'weather-overlay-' + ++sequence;
     const row = byId('overlay-row-template').content.firstElementChild.cloneNode(true);
     const find = (selector) => row.querySelector(selector);
-    const details = find('details');
     const enabled = find('.overlay-enabled');
     const opacity = find('.overlay-opacity');
     const opacityValue = find('output');
@@ -411,21 +484,21 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     const entry = {
       ...choice, domain: domainName, level: levelValue, id, row, enabled, opacity, spacing, color, status, scope, up, down,
     };
-    nameLabel.textContent = choice.name;
+    row.dataset.domain = domainName;
+    nameLabel.textContent = choice.kind === 'pressure' ? '等圧線＋L/H' : choice.name;
+    nameLabel.title = choice.name;
+    find('summary').setAttribute('aria-label', choice.name + 'の設定');
     enabled.checked = true;
     opacity.value = choice.initialOpacity ?? (choice.field === 'rain' ? 70 : choice.kind === 'raster' ? 55 : 90);
     opacityValue.value = opacity.value + '%';
     opacity.id = id + '-opacity';
     opacityValue.setAttribute('for', opacity.id);
-    details.open = choice.field === 'rain' || !layers.some((entry) => entry.kind === choice.kind);
+    find('.overlay-opacity-label').htmlFor = opacity.id;
     spacing.parentElement.hidden = choice.kind !== 'barbs';
     if (choice.field === 'rain_total') {
       entry.rainStart = find('.overlay-rain-start');
       entry.rainEnd = find('.overlay-rain-end');
       find('.overlay-rain-period').hidden = false;
-      find('.overlay-details-summary').textContent = ' · 期間';
-      find('.overlay-details-summary').hidden = false;
-      details.open = true;
       for (const control of [entry.rainStart, entry.rainEnd]) {
         control.addEventListener('change', () => {
           const start = Number(entry.rainStart.value);
@@ -437,7 +510,6 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     if (choice.kind === 'animation') {
       entry.windColors = new Map();
       color.parentElement.hidden = false;
-      find('.overlay-details-summary').hidden = false;
       color.addEventListener('input', () => {
         entry.windColors.set(entry.colorLevel, color.value);
         repaint();
@@ -454,6 +526,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     spacing.addEventListener('change', repaint);
     bindOrder(entry);
     remove.addEventListener('click', () => {
+      entry.load?.controller?.abort();
       layers.splice(layers.indexOf(entry), 1);
       row.remove();
       updateOrder();
@@ -488,6 +561,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
       : level + ' hPa';
     if (entry.scope.textContent !== scope) {
       entry.scope.textContent = scope;
+      entry.scope.title = scope;
       if (entry.windColors) {
         entry.colorLevel = level;
         entry.color.value = entry.windColors.get(level) ?? entry.initialWindColor ?? WIND_PARTICLE_COLOR;
@@ -500,57 +574,46 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
     }
     entry.displayName = name;
     entry.interval = undefined;
-    if (!entry.enabled.checked || !state || entry.opacity.valueAsNumber === 0) {
-      setStatus(entry, '');
-      return null;
-    }
-    if (entry.domain === 'upper' && !level) {
-      setStatus(entry, '主表示でUpperを選ぶと表示します');
-      return null;
-    }
-    const partOfCombined = state.element === 'rain_snow' && ['rain', 'snow'].includes(entry.field);
-    const duplicate = entry.field === state.element && !allowOverPrimary(entry, level);
-    if (entry.kind === 'raster' && entry.domain === state.domain &&
-        level === state.level && (duplicate || partOfCombined)) {
-      setStatus(entry, '主表示に表示中');
-      return null;
-    }
-    const forecast = forecastFor(entry.domain === 'indices' ? 'surface' : entry.domain, state.run);
-    if (!forecast) {
-      setStatus(entry, '同じ初期値のデータなし');
-      return null;
-    }
-    const reason = unavailable(entry, entry.domain, level, state);
-    if (reason) {
+    function skip(reason = '') {
+      if (entry.load?.controller && !entry.load.fields) {
+        entry.load.controller.abort();
+        entry.load = null;
+      }
       setStatus(entry, reason);
       return null;
     }
+    if (!entry.enabled.checked || !state || entry.opacity.valueAsNumber === 0) return skip();
+    if (entry.domain === 'upper' && !level) return skip('主表示でUpperを選ぶと表示します');
+    const partOfCombined = state.element === 'rain_snow' && ['rain', 'snow'].includes(entry.field);
+    const duplicate = entry.field === state.element && !allowOverPrimary(entry, level);
+    if (entry.kind === 'raster' && entry.domain === state.domain &&
+        level === state.level && (duplicate || partOfCombined)) return skip('主表示に表示中');
+    const forecast = forecastFor(entry.domain, state.run);
+    if (!forecast) return skip('同じ初期値のデータなし');
+    const reason = unavailable(entry, entry.domain, level, state);
+    if (reason) return skip(reason);
     if ((level && !forecast.levels?.[level]) || !available(entry, level, state.key, forecast)) {
-      setStatus(entry, 'このモデル・気圧面では配信なし');
-      return null;
+      return skip('このモデル・気圧面では配信なし');
     }
     const isPeriod = entry.field === 'rain_total';
-    const isPW = entry.field === 'pw';
+    const isIndex = entry.domain === 'indices';
     const position = forecast.frames.findIndex((frame) => frame.end === state.end);
-    if ((isPeriod && !forecast.rain_series) || (isPW && !forecast.pw_series)) {
-      setStatus(entry, '同じ初期値のデータなし');
-      return null;
-    }
-    if (!isPeriod && position < 0) {
-      setStatus(entry, '同じ対象時刻のデータなし');
-      return null;
-    }
+    if (isPeriod && !forecast.rain_series) return skip('同じ初期値のデータなし');
+    if (!isPeriod && position < 0) return skip('同じ対象時刻のデータなし');
     entry.interval = forecast.interval;
-    const source = isPeriod ? forecast.rain_series : isPW ? forecast.pw_series :
+    const source = isPeriod ? forecast.rain_series :
       level ? forecast.levels[level] : forecast.layers;
-    const archiveEnd = forecast.archive && !isPeriod ? state.end : undefined;
+    const archiveEnd = (isIndex || forecast.archive) && !isPeriod ? state.end : undefined;
     if (entry.load?.forecast !== forecast || entry.load?.level !== level || entry.load?.archiveEnd !== archiveEnd) {
-      const pending = { forecast, level, archiveEnd, fields: entry.field === 'rain' && !forecast.archive ? {} : null };
+      entry.load?.controller?.abort();
+      const controller = isIndex ? new AbortController() : null;
+      const pending = { forecast, level, archiveEnd, controller, fields: entry.field === 'rain' && !forecast.archive ? {} : null };
       entry.load = pending;
       if (!pending.fields) {
-        const request = forecast.archive ? (isPeriod ? forecast.archive.rainSeries() :
-          forecast.archive.frame(level, entry.field, state.end)) :
-          isPeriod ? loadRainSeries(forecast, state.key) : loadElement(forecast, state.key, level, entry.field);
+        const request = isIndex
+          ? loadIndex({ model: forecast, element: entry.field, end: state.end }, state.key, controller.signal)
+          : forecast.archive ? (isPeriod ? forecast.archive.rainSeries() : forecast.archive.frame(level, entry.field, state.end))
+            : isPeriod ? loadRainSeries(forecast, state.key) : loadElement(forecast, state.key, level, entry.field);
         request.then((data) => {
           if (entry.load !== pending || !entry.row.isConnected) return;
           if (isPeriod) {
@@ -564,7 +627,7 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
           }
           repaint();
         }).catch((error) => {
-          pending.failed = forecast.archive && !isPeriod ? error.message :
+          pending.failed = (isIndex || forecast.archive) && !isPeriod ? error.message :
             '取得できません。表示を入れ直すと再試行します';
           if (entry.load === pending && entry.row.isConnected) repaint();
         });
@@ -574,18 +637,14 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
       setStatus(entry, entry.load.failed || '読み込み中');
       return null;
     }
-    const fields = isPeriod || forecast.archive ? entry.load.fields :
+    const fields = isPeriod || isIndex || forecast.archive ? entry.load.fields :
       elementFrame(forecast, position, entry.field, entry.load.fields);
-    if (isPW && !fields.pw) {
-      setStatus(entry, '同じ対象時刻のデータなし');
-      return null;
-    }
     setStatus(entry, '');
     const time = isPeriod ? entry.load.range.join('-') : state.end;
     return {
       id: entry.id, kind: entry.kind, element: entry.field, opacity: entry.opacity.valueAsNumber / 100,
       windColor: entry.windColors ? entry.color.value : undefined,
-      spacing: Number(entry.spacing.value), level, grid: isPW ? entry.load.fields.grid : forecast.grid,
+      spacing: Number(entry.spacing.value), level, grid: fields.grid ?? forecast.grid,
       frame: ['overlay', state.key, forecast.run, time, level, source?.sha256].join('/'),
       fields, hideMissing: true,
     };
@@ -614,13 +673,18 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   }
 
   function prepare(state, forecastFor) {
-    setAvailable();
+    if (arrangeCoastline(state)) updateOrder();
+    else setAvailable();
     const primaryName = state ? layerName({ domain: state.domain, name: ELEMENTS[state.element].name }, state.level) : '';
     const label = primaryRow.querySelector('small');
-    if (label.textContent !== primaryName) label.textContent = primaryName;
-    const views = layers.map((entry) => entry === primary ? { kind: 'primary' } : resolve(entry, state, forecastFor));
+    if (label.textContent !== primaryName) label.textContent = label.title = primaryName;
+    const views = layers.map((entry) => {
+      if (entry === primary) return { kind: 'primary' };
+      if (entry === coast) return { kind: coast.kind, automatic, opacity: coast.enabled.checked ? coast.opacity.valueAsNumber / 100 : 0 };
+      return resolve(entry, state, forecastFor);
+    });
     const visible = layers.flatMap((entry, i) => {
-      if (entry === primary) return [];
+      if (entry === primary || entry === coast) return [];
       if (!entry.enabled.checked || entry.opacity.valueAsNumber === 0) return [];
       const view = views[i];
       const scale = view && entry.kind === 'raster' ? elementScale(entry.field, view.level) : null;
@@ -667,9 +731,11 @@ export function createLayerStack({ repaint, current, formatTime, renderScale }) 
   byId('overlay-cancel').addEventListener('click', () => dialog.close());
   domain.addEventListener('change', updatePicker);
   levelSelect.addEventListener('change', updatePicker);
+  fieldSelect.addEventListener('change', updatePickerSelection);
+  parcelSelect.addEventListener('change', updatePickerSelection);
   commit.addEventListener('click', () => {
-    const choice = choices[Number(fieldSelect.value)];
-    if (!choice || fieldSelect.selectedIndex < 0) return;
+    const choice = pickerChoice();
+    if (!choice || commit.disabled) return;
     const entry = addLayer(domain.value, choice, domain.value === 'upper' ? levelSelect.value : undefined);
     dialog.close();
     entry?.enabled.focus();

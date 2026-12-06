@@ -1,5 +1,5 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=marine-sounding';
-import { elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=cape-palette';
+import { elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=coast-layer';
 import {
   coldIsothermFeatures, heightFeatures, isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
   paintStreamlines,
@@ -11,6 +11,7 @@ const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
 const JAPAN_BOUNDS = [125, 147, 25, 46];
 const LAND_COLORS = { land: '#262f38', water: '#131b25' };
+const DEFAULT_COASTLINE = { kind: 'coastline', opacity: 1, automatic: true };
 const MASK_COLORS = { land: '#fff', water: '#000' };
 const PLACES = [
   [141.35, 43.06, '札幌', 0], [140.74, 41.77, '函館', 42], [140.74, 40.82, '青森', 40],
@@ -121,6 +122,32 @@ function rasterizeIsotachs(grid, speed, spec) {
   return raster;
 }
 
+export function weatherDrawOrder(layers, primary) {
+  const coast = layers.find(({ kind }) => kind === 'coastline');
+  if (!coast?.automatic) return layers;
+  const fills = [];
+  const lines = [];
+  for (const layer of layers) {
+    if (layer === coast) continue;
+    const isPrimary = layer.kind === 'primary';
+    const { element, level, windMode } = isPrimary ? primary : layer;
+    if (isPrimary ? element === 'pressure' : layer.kind !== 'raster') {
+      lines.push(layer);
+      continue;
+    }
+    const hasLines = (element === 'wind' && (ISOTACH_LEVELS.includes(level) ||
+      (isPrimary && (windMode === 'stream' || windMode === 'animate')))) ||
+      (isPrimary && (element === 'theta_e' || element === 'upper_temperature'));
+    if (hasLines) {
+      fills.push({ ...layer, pass: 'fill' });
+      lines.push({ ...layer, pass: 'line' });
+    } else {
+      fills.push(layer);
+    }
+  }
+  return [...fills, coast, ...lines];
+}
+
 export class WeatherMap {
   constructor(canvas, motionCanvas, annotationCanvas, scaleLabel, callbacks) {
     this.canvas = canvas;
@@ -142,7 +169,7 @@ export class WeatherMap {
     this.windAnimation = new WindAnimation(motionCanvas, this);
     this.overlayAnimations = new Map();
     this.stackCanvases = [];
-    this.weatherOverlays = [];
+    this.weatherOverlays = [DEFAULT_COASTLINE];
     this.frameRequest = 0;
     this.opacity = 0.9;
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -188,7 +215,7 @@ export class WeatherMap {
       source.weatherOverlays, source.windColor);
   }
 
-  setFrame(grid, frame, element, fields, windMode, level, overlays = [], windColor) {
+  setFrame(grid, frame, element, fields, windMode, level, overlays = [DEFAULT_COASTLINE], windColor) {
     this.grid = grid;
     this.frame = frame;
     this.element = element;
@@ -406,18 +433,16 @@ export class WeatherMap {
       if (this.land) this.paintBorders(false, tiles, this.annotationContext);
       this.paintDetail(tiles, false, this.annotationContext);
     }
-    if (this.land) {
-      this.paintCoastlines(tiles);
-      if (this.showPlaceLabels) this.paintPlaces(centers, detailTiles);
-    }
+    if (this.land && this.showPlaceLabels) this.paintPlaces(centers, detailTiles);
     if (this.pin) this.paintPin();
     this.paintScale();
   }
 
   paintWeatherStack(tiles) {
     const background = this.context;
-    const layers = this.layerVisible && this.frame ? this.weatherOverlays : [];
-    const stack = layers.filter((layer) => layer.kind !== 'primary' || this.opacity > 0);
+    const layers = this.weatherOverlays.filter(({ kind }) => kind === 'coastline' ||
+      (this.layerVisible && this.frame && (kind !== 'primary' || this.opacity > 0)));
+    const stack = weatherDrawOrder(layers, this);
     const placed = [];
     const centers = [];
     const cold = stack.some((layer) => layer.kind === 'cold-isotherms')
@@ -426,6 +451,7 @@ export class WeatherMap {
     const activeAnimations = new Set();
     let staticCount = 0;
     let requiresCanvas = false;
+    let primaryThermal;
 
     const insertMotion = (layer, sample) => {
       const primary = layer === this;
@@ -455,24 +481,28 @@ export class WeatherMap {
           canvases.push(this.context.canvas);
           requiresCanvas = false;
         }
-        if (layer.kind === 'primary') {
+        const fill = layer.pass !== 'line';
+        const lines = layer.pass !== 'fill';
+        if (layer.kind === 'coastline') {
+          if (this.land && layer.opacity > 0) this.paintCoastLayer(tiles, layer.opacity);
+        } else if (layer.kind === 'primary') {
           if (this.element === 'pressure' && this.fields.pressure) {
             centers.push(...this.paintContours(this, tiles, placed, this.opacity));
           } else if (this.element === 'wind' && ISOTACH_LEVELS.includes(this.level)) {
-            this.paintIsotachs(this, placed);
+            this.paintIsotachs(this, placed, { fill, lines });
           } else {
-            const thermal = this.paintField(this, this.opacity);
-            if (thermal) this.paintContours(this, tiles, placed, this.opacity, thermal);
+            if (fill) primaryThermal = this.paintField(this, this.opacity);
+            if (lines && primaryThermal) this.paintContours(this, tiles, placed, this.opacity, primaryThermal);
           }
-          if (this.sampleWind && this.windMode === 'animate') insertMotion(this, this.sampleWind);
-          if (this.sampleWind && this.windMode === 'stream') {
+          if (lines && this.sampleWind && this.windMode === 'animate') insertMotion(this, this.sampleWind);
+          if (lines && this.sampleWind && this.windMode === 'stream') {
             this.context.save();
             this.context.globalAlpha = this.opacity;
             paintStreamlines(this.context, this, this.sampleWind);
             this.context.restore();
           }
         } else if (layer.kind === 'raster') {
-          if (layer.element === 'wind' && ISOTACH_LEVELS.includes(layer.level)) this.paintIsotachs(layer, placed);
+          if (layer.element === 'wind' && ISOTACH_LEVELS.includes(layer.level)) this.paintIsotachs(layer, placed, { fill, lines });
           else this.paintField(layer, layer.opacity);
         } else if (['streamlines', 'barbs', 'jet-axis'].includes(layer.kind)) {
           this.paintWindOverlay(layer, placed);
@@ -558,19 +588,21 @@ export class WeatherMap {
     return analysis.axes;
   }
 
-  paintIsotachs(layer, placed) {
+  paintIsotachs(layer, placed, { fill, lines }) {
     if (!layer.fields.u || !layer.fields.v) return;
     const analysis = this.windAnalysis(layer);
     const [west, south, dx, dy, width, height] = layer.grid;
-    analysis.fill ??= rasterizeIsotachs(layer.grid, analysis.speed, elementScale('wind', layer.level));
-    const [left, top] = this.pixel([west, south + dy * (height - 1)]);
-    const [right, bottom] = this.pixel([west + dx * (width - 1), south]);
     const c = this.context;
     c.save();
     c.globalAlpha = layer.opacity;
-    c.imageSmoothingEnabled = true;
-    c.drawImage(analysis.fill, left, top, right - left, bottom - top);
-    paintUpperContours(c, analysis, this, null, placed);
+    if (fill) {
+      analysis.fill ??= rasterizeIsotachs(layer.grid, analysis.speed, elementScale('wind', layer.level));
+      const [left, top] = this.pixel([west, south + dy * (height - 1)]);
+      const [right, bottom] = this.pixel([west + dx * (width - 1), south]);
+      c.imageSmoothingEnabled = true;
+      c.drawImage(analysis.fill, left, top, right - left, bottom - top);
+    }
+    if (lines) paintUpperContours(c, analysis, this, null, placed);
     c.restore();
   }
 
@@ -643,8 +675,25 @@ export class WeatherMap {
     c.restore();
   }
 
-  paintCoastlines(tiles) {
-    const c = this.annotationContext;
+  paintCoastLayer(tiles, opacity) {
+    if (opacity === 1) {
+      this.paintCoastlines(tiles, this.context);
+      return;
+    }
+    const raster = this.coastRaster ??= document.createElement('canvas');
+    if (raster.width !== this.canvas.width) raster.width = this.canvas.width;
+    if (raster.height !== this.canvas.height) raster.height = this.canvas.height;
+    const coast = raster.getContext('2d');
+    coast.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    coast.clearRect(0, 0, this.width, this.height);
+    this.paintCoastlines(tiles, coast);
+    this.context.save();
+    this.context.globalAlpha = opacity;
+    this.context.drawImage(raster, 0, 0, this.width, this.height);
+    this.context.restore();
+  }
+
+  paintCoastlines(tiles, c) {
     const [originX, originY] = this.pixel([0, 0]);
     const { scale } = this.view;
     const detailedCoasts = tiles.filter((tile) => tile.hasCoast);
