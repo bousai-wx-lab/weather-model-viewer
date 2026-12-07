@@ -67,12 +67,15 @@ h1, h2, h3, p { margin: 0; }
 }
 .controls > .control-group:first-child,
 .controls > .control-group[hidden]:first-child + .control-group { padding-top: 0; }
-.controls > .map-panel-bars { display: flex; gap: 5px; padding: 0 0 3px; }
+.controls:has(> .map-panel-bars:not([hidden])) { padding-top: 5px; }
+.controls > .map-panel-bars { display: flex; gap: 5px; padding: 0; }
 .map-panel-bars button {
   display: grid;
   flex: 1 1 0;
   min-width: 0;
   height: 24px;
+  /* Extend the hit area into the space above and below the row. */
+  margin-block: -4px;
   padding: 0 4px;
   border: 0;
   border-radius: 3px;
@@ -93,7 +96,8 @@ h1, h2, h3, p { margin: 0; }
   filter: drop-shadow(0 0 3px #90e4df70);
 }
 @media (pointer: coarse) {
-  .map-panel-bars button { height: 44px; }
+  .controls:has(> .map-panel-bars:not([hidden])) { padding-top: 8px; }
+  .map-panel-bars button { height: 44px; margin-block: -7px; }
 }
 .map-panel > .control-group:last-child { padding-bottom: 0; }
 .inspection-controls { padding-top: 0; }

@@ -21,7 +21,8 @@ const windOptions = [
 ];
 const options = {
   surface: [
-    ...['rain', 'snow', 'rain_snow', 'temperature', 'humidity'].map(filled),
+    filled('rain'), { ...filled('snow'), label: '降雪量（簡易版）' },
+    ...['rain_snow', 'temperature', 'humidity'].map(filled),
     pressure, ...['cloud_total', ...cloudLevelFields, 'shortwave', 'rain_total', 'snow_total'].map(filled),
     { field: 'pressure', name: 'L・Hスタンプのみ', kind: 'pressure-stamps' },
     ...windOptions,

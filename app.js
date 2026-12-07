@@ -1,5 +1,5 @@
 import { WeatherMap } from './map.js?v=map-comparison';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=preset-selection';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=snow-button-label';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
