@@ -1,17 +1,14 @@
 import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall } from './layers.js?v=snow-hue-one';
 import {
   COLD_ISOTHERM_LEVELS, coldIsothermLegend, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
-  JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR,
-} from './overlays.js?v=barb-density';
+  HUMIDITY_INTERVAL, JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR, WIND_SPEED_INTERVAL,
+} from './overlays.js?v=upper-contours';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
 const quickThetaLevels = [850, 925, 950];
-const vorticityFields = ['vorticity', 'curvature_vorticity', 'shear_vorticity'];
-const upperFields = [
-  'theta_e', 'height', 'upper_temperature', 'upper_humidity', 'wet_area', 'omega', ...vorticityFields,
-];
 const filled = (field) => ({ field, name: ELEMENTS[field].name, kind: 'raster' });
+const withContours = (field) => ({ ...filled(field), contours: true });
 const pressure = { field: 'pressure', name: '等圧線', kind: 'pressure' };
 const pressureStamps = { field: 'pressure', name: 'L・Hスタンプ', kind: 'pressure-stamps' };
 const windOptions = [
@@ -32,16 +29,12 @@ const options = {
     filled('ssi'), filled('pw'),
   ],
   upper: [
-    ...upperFields.map((field) => ({
-      ...filled(field),
-      contours: field === 'theta_e' || field === 'upper_temperature',
-    })),
-    { field: 'height', name: '等高度線', kind: 'height' },
-    { field: 'upper_temperature', name: '等温線', kind: 'thermal' },
+    withContours('theta_e'), { ...withContours('height'), name: '等高度線' },
+    withContours('upper_temperature'), withContours('upper_humidity'),
+    ...['wet_area', 'omega', 'vorticity'].map(filled),
     { field: 'upper_temperature', name: '寒気の等温線', kind: 'cold-isotherms' },
-    { field: 'theta_e', name: '相当温位線', kind: 'thermal' },
     { field: 'wind', name: '強風軸', kind: 'jet-axis' },
-    ...windOptions,
+    ...windOptions.map((choice) => choice.kind === 'raster' ? { ...choice, contours: true } : choice),
   ],
 };
 
@@ -84,7 +77,7 @@ export const WEATHER_PRESETS = {
         domain: 'upper', level: 500,
         choice: { ...layerChoice('upper', 'wind', 'animation'), initialWindColor: '#b8f45d' },
       },
-      { domain: 'upper', level: 500, choice: layerChoice('upper', 'height', 'height') },
+      { domain: 'upper', level: 500, choice: { ...layerChoice('upper', 'height'), initialFill: false, initialOpacity: 90 } },
       { domain: 'upper', level: 500, choice: layerChoice('upper', 'wind', 'barbs') },
       { domain: 'upper', level: 500, choice: layerChoice('upper', 'vorticity') },
     ],
@@ -93,7 +86,7 @@ export const WEATHER_PRESETS = {
 
 function available({ field, kind }, level, modelKey, forecast) {
   if (kind === 'cold-isotherms') return COLD_ISOTHERM_LEVELS.includes(level);
-  if (kind === 'jet-axis') return ISOTACH_LEVELS.includes(level);
+  if (kind === 'jet-axis') return level === 300;
   if (['theta_e', 'upper_humidity', 'wet_area'].includes(field) && level < 300) return false;
   if (field.endsWith('vorticity') && level !== 500) return false;
   if (field === 'shortwave' && modelKey !== 'msm') return false;
@@ -158,6 +151,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       const windColor = choice.initialWindColor ?? WIND_PARTICLE_COLOR;
       return entry.enabled.checked && equivalent(entry, domain, choice, level?.toString()) &&
         entry.opacity.valueAsNumber === initialOpacity(choice) &&
+        (entry.fillToggle?.checked ?? true) === (choice.initialFill ?? true) &&
         [...(entry.windColors?.values() ?? [])].every((color) => color === windColor);
     });
   }
@@ -208,8 +202,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
         const targetDomain = domainName;
         const targetLevel = level ? String(level) : undefined;
         button.type = 'button';
-        button.textContent = choice.field === 'wind' && choice.kind === 'raster' && ISOTACH_LEVELS.includes(level)
-          ? '風速・等風速線' : base.label ?? (choice.field === 'snow_total' ? '期間総降雪量' : choice.name);
+        button.textContent = base.label ?? (choice.field === 'snow_total' ? '期間総降雪量' : choice.name);
         button.title = unavailable(choice, targetDomain, level, state);
         const existing = () => layers.find((entry) => equivalent(entry, targetDomain, choice, targetLevel));
         button.addEventListener('click', () => {
@@ -260,7 +253,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const fills = [];
     for (const layer of layers) {
       if (layer === coast) continue;
-      const lineOnly = layer.kind !== 'raster';
+      const lineOnly = layer.kind !== 'raster' || layer.fillToggle?.checked === false;
       (lineOnly ? lines : fills).push(layer);
     }
     const next = [...lines, coast, ...fills];
@@ -461,6 +454,13 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     opacity.id = id + '-opacity';
     opacityValue.setAttribute('for', opacity.id);
     find('.overlay-opacity-label').htmlFor = opacity.id;
+    if (choice.field === 'height') {
+      const control = find('.overlay-height-fill');
+      entry.fillToggle = control.querySelector('input');
+      entry.fillToggle.checked = choice.initialFill ?? true;
+      entry.fillToggle.addEventListener('change', repaint);
+      control.hidden = false;
+    }
     if (choice.kind === 'barbs') {
       const controls = find('.overlay-density');
       const density = controls.querySelector('input');
@@ -673,7 +673,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
 
   function layerAppearance(entry) {
     return {
-      opacity: entry.opacity.valueAsNumber / 100, contours: entry.contours,
+      opacity: entry.opacity.valueAsNumber / 100, contours: entry.contours, filled: entry.fillToggle?.checked ?? true,
       windColor: entry.windColors ? entry.color.value : undefined, barbDensity: entry.density?.valueAsNumber,
     };
   }
@@ -769,17 +769,18 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (entry.field === 'pw') return '地表〜300 hPa · 推定（mm）';
     if (entry.kind === 'pressure') return ISOBAR_INTERVAL + ' hPa間隔';
     if (entry.kind === 'pressure-stamps') return '高・低気圧の中心';
-    if (entry.kind === 'height') return heightContourInterval(view.level) + ' m間隔';
+    if (entry.field === 'height') return heightContourInterval(view.level) + ' m間隔';
     if (entry.kind === 'barbs') return '短5・長10・旗50 kt';
     if (entry.kind === 'cold-isotherms') return coldIsothermLegend(view.level) + '（太点線）';
     if (entry.kind === 'jet-axis') return JET_AXIS_MIN_KNOTS + ' ktを目安に強風帯の芯を推定 · 矢印は下流向き';
-    if (entry.field === 'wind' && entry.kind === 'raster' && ISOTACH_LEVELS.includes(view.level)) {
-      return '等風速線 ' + ISOTACH_INTERVAL + ' kt間隔';
-    }
     if (entry.field === 'wet_area') return 'T−Td < 3 ℃ · 露点に近いほど白';
     if (entry.field === 'omega') return 'Pa/s · 負が上昇、正が下降';
-    if (entry.kind === 'thermal') {
-      return entry.field === 'theta_e' ? THETA_E_INTERVAL + ' K間隔' : TEMPERATURE_INTERVAL + ' ℃間隔';
+    if (entry.contours) {
+      if (entry.field === 'theta_e') return '等値線 ' + THETA_E_INTERVAL + ' K間隔';
+      if (entry.field === 'upper_temperature') return '等温線 ' + TEMPERATURE_INTERVAL + ' ℃間隔';
+      if (entry.field === 'upper_humidity') return '等値線 ' + HUMIDITY_INTERVAL + '%間隔';
+      if (entry.field === 'wind') return '等風速線 ' + (ISOTACH_LEVELS.includes(view.level)
+        ? ISOTACH_INTERVAL + ' kt間隔' : WIND_SPEED_INTERVAL + ' m/s間隔');
     }
     return scale?.unit ? '（' + scale.unit + '）' : '';
   }
@@ -795,10 +796,11 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       if (entry === coast) return [];
       if (!entry.enabled.checked || entry.opacity.valueAsNumber === 0) return [];
       const view = views[i];
-      const scale = view && entry.kind === 'raster' ? elementScale(entry.field, view.level) : null;
+      const scale = view?.filled && entry.kind === 'raster' ? elementScale(entry.field, view.level) : null;
       return [{ entry, view, detail: describe(entry, view, scale), scale }];
     });
-    const key = JSON.stringify(visible.map(({ entry, view, detail }) => [entry.id, entry.displayName, view?.level, detail]));
+    const key = JSON.stringify(visible.map(({ entry, view, detail, scale }) =>
+      [entry.id, entry.displayName, view?.level, detail, Boolean(scale)]));
     legend.hidden = !visible.length;
     legend.classList.toggle('dense-legend', visible.some(({ entry, scale }) => entry.field === 'wind' &&
       scale?.unit === 'm/s'));

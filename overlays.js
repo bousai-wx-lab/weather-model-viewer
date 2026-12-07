@@ -3,6 +3,8 @@ import { fieldAt, ISOTACH_INTERVAL, KNOTS_PER_MPS, MISSING } from './layers.js?v
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;
 export const TEMPERATURE_INTERVAL = 3;
+export const HUMIDITY_INTERVAL = 10;
+export const WIND_SPEED_INTERVAL = 5;
 export const WIND_PARTICLE_COLOR = '#e2fff2';
 export const JET_AXIS_MIN_KNOTS = 60;
 const COLD_ISOTHERM_COLORS = {
@@ -140,14 +142,38 @@ export function smoothThermalGrid(grid, values, scale) {
   return smoothGrid(grid, values, THERMAL_SMOOTHING_KM, scale);
 }
 
-export function thermalContourFeatures(grid, values, element) {
-  const theta = element === 'theta_e';
-  const interval = theta ? THETA_E_INTERVAL : TEMPERATURE_INTERVAL;
-  const bands = gridContours(grid, values, interval);
-  const isMajor = (value) => value % (4 * interval) === 0;
-  const style = theta ? { lineColor: '#9ce5e6', majorColor: '#bdf3f1', labelColor: '#c5fffa' }
-    : { lineColor: '#f2d9b9', majorColor: '#ffe8c8', labelColor: '#ffebd8' };
-  return upperContourFeatures(bands, isMajor, 2 * interval, style);
+const fieldContourStyles = {
+  theta_e: {
+    interval: THETA_E_INTERVAL,
+    style: { opacityBoost: .65, outline: 2.15, width: 1.05, majorOutline: 2.9, majorWidth: 1.55,
+      outlineColor: '#142832', lineColor: '#b4f5f3', majorColor: '#d8ffff', labelColor: '#e0ffff' },
+  },
+  upper_temperature: {
+    interval: TEMPERATURE_INTERVAL,
+    style: { opacityBoost: .65, outline: 2.15, width: 1.05, majorOutline: 2.9, majorWidth: 1.55,
+      outlineColor: '#30251d', lineColor: '#ffdeb2', majorColor: '#fff2cc', labelColor: '#fff0d7' },
+  },
+  upper_humidity: {
+    interval: HUMIDITY_INTERVAL, minimum: 10, maximum: 90,
+    style: { outline: 2.2, width: 1, majorOutline: 2.8, majorWidth: 1.4,
+      outlineColor: '#e7f5f0', lineColor: '#25495a', majorColor: '#142f45', labelColor: '#e9fffb' },
+  },
+  wind: {
+    interval: WIND_SPEED_INTERVAL, minimum: WIND_SPEED_INTERVAL,
+    style: { outline: 2.3, width: 1.05, majorOutline: 2.95, majorWidth: 1.5,
+      outlineColor: '#172234', lineColor: '#e3eafa', majorColor: '#ffffff', labelColor: '#eef3ff' },
+  },
+};
+
+export function fieldContourFeatures(grid, values, element) {
+  const { interval, minimum, maximum, style } = fieldContourStyles[element];
+  const bands = gridContours(grid, values, interval, minimum, maximum);
+  return upperContourFeatures(bands, (value) => value % (4 * interval) === 0, 2 * interval, style);
+}
+
+export function windSpeedContourFeatures(grid, u, v) {
+  const speed = Float64Array.from(u, (_, i) => Math.hypot(fieldAt(u, i), fieldAt(v, i)));
+  return fieldContourFeatures(grid, smoothThermalGrid(grid, speed, 1), 'wind');
 }
 
 export function coldIsothermFeatures(grid, values, pressure) {

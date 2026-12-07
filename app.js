@@ -1,5 +1,5 @@
-import { WeatherMap } from './map.js?v=500hpa-contours';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=500hpa-preset';
+import { WeatherMap } from './map.js?v=upper-contours';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=upper-contours';
 import { createPointProfile } from './point-profile.js?v=sounding-map-time';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 

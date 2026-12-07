@@ -1,10 +1,10 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=marine-sounding';
 import { elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=snow-hue-one';
 import {
-  coldIsothermFeatures, heightFeatures, isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
+  coldIsothermFeatures, fieldContourFeatures, heightFeatures, isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
   paintUpperContours, paintWindBarbs,
-  pressureFeatures, smoothThermalGrid, thermalContourFeatures, visiblePressureCenters, WindAnimation, windSampler,
-} from './overlays.js?v=500hpa-contours';
+  pressureFeatures, smoothThermalGrid, visiblePressureCenters, WindAnimation, windSampler, windSpeedContourFeatures,
+} from './overlays.js?v=upper-contours';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -151,7 +151,7 @@ export function weatherDrawOrder(layers) {
     if (layer.kind !== 'raster') {
       lines.push(layer);
     } else if (layer.contours || (layer.element === 'wind' && ISOTACH_LEVELS.includes(layer.level))) {
-      fills.push({ ...layer, pass: 'fill' });
+      if (layer.filled !== false) fills.push({ ...layer, pass: 'fill' });
       lines.push({ ...layer, pass: 'line' });
     } else {
       fills.push(layer);
@@ -481,7 +481,7 @@ export class WeatherMap {
           canvases.push(this.context.canvas);
           requiresCanvas = false;
         }
-        const fill = layer.pass !== 'line';
+        const fill = layer.pass !== 'line' && layer.filled !== false;
         const lines = layer.pass !== 'fill';
         if (layer.kind === 'coastline') {
           if (this.land && layer.opacity > 0) this.paintCoastLayer(tiles, layer.opacity);
@@ -491,7 +491,7 @@ export class WeatherMap {
           } else {
             const thermal = fill ? this.paintField(layer, layer.opacity) : undefined;
             if (lines && layer.contours) {
-              this.paintContours({ ...layer, kind: 'thermal' }, tiles, placed, layer.opacity, thermal);
+              this.paintContours(layer, tiles, placed, layer.opacity, thermal);
             }
           }
         } else if (layer.kind === 'barbs' || layer.kind === 'jet-axis') {
@@ -830,14 +830,13 @@ export class WeatherMap {
     const cold = kind === 'cold-isotherms';
     const fieldKey = type + '/' + frame;
     const key = cold ? kind + '/' + fieldKey : fieldKey;
-    const isPressure = type === 'pressure';
     return recentDrawing(this.contours, key, 40, () => {
-      const display = thermal ?? (kind === 'thermal' || cold
-        ? this.images.get(fieldKey)?.thermal ?? smoothThermalGrid(grid, fields[type], elementScale(type, level).scale)
-        : null);
-      return isPressure ? pressureFeatures(grid, fields.pressure)
-        : display ? (cold ? coldIsothermFeatures(grid, display, level) : thermalContourFeatures(grid, display, type))
-        : heightFeatures(grid, fields.height, level);
+      if (type === 'pressure') return pressureFeatures(grid, fields.pressure);
+      if (type === 'height') return heightFeatures(grid, fields.height, level);
+      if (type === 'wind') return windSpeedContourFeatures(grid, fields.u, fields.v);
+      const display = thermal ?? this.images.get(fieldKey)?.thermal ??
+        smoothThermalGrid(grid, fields[type], elementScale(type, level).scale);
+      return cold ? coldIsothermFeatures(grid, display, level) : fieldContourFeatures(grid, display, type);
     });
   }
 
@@ -845,7 +844,7 @@ export class WeatherMap {
     const features = this.contourFeatures(layer, thermal);
     const c = this.context;
     c.save();
-    c.globalAlpha = opacity;
+    c.globalAlpha = opacity + (features.style.opacityBoost ?? 0) * opacity * (1 - opacity);
     if (layer.kind === 'cold-isotherms') {
       const { mask, centers: pressureMarks, blocked, reserved } = coldPlacement;
       paintUpperContours(c, features, this, null, placed);
