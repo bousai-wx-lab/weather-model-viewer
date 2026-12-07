@@ -7,6 +7,12 @@ import {
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
 const quickThetaLevels = [850, 925, 950];
+const parcelDescriptions = {
+  sfc: '地上のパーセル',
+  ml: '地表から100 hPaを混合',
+  fcst: '昇温後の地上を想定',
+  mu: '最も不安定なパーセル',
+};
 const filled = (field) => ({ field, name: ELEMENTS[field].name, kind: 'raster' });
 const withContours = (field) => ({ ...filled(field), contours: true });
 const pressure = { field: 'pressure', name: '等圧線', kind: 'pressure' };
@@ -229,7 +235,8 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       }));
       levelSelect.value = levelValue;
       parcelSelect.replaceChildren(...[
-        ...Object.entries(INDEX_PARCELS).map(([value, label]) => new Option(label, value)),
+        ...Object.entries(INDEX_PARCELS).map(([value, label]) =>
+          new Option(label + '（' + parcelDescriptions[value] + '）', value)),
         ...pressures.map((value) => new Option(value + ' hPa', 'p' + value)),
       ]);
       parcelSelect.value = parcel;
