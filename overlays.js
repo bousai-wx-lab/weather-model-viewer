@@ -129,7 +129,7 @@ export function heightFeatures(grid, values, level) {
   const is500hPa = level === 500;
   const isMajor = (value) => is500hPa && (value === 5400 || value === 5700);
   const style = is500hPa ? {
-    outline: 3.2, width: 1.6, majorOutline: 5.2, majorWidth: 3,
+    outline: 2.5, width: 1.2, majorOutline: 3.7, majorWidth: 2.1,
     outlineColor: '#241d16', lineColor: '#ffe096', majorColor: '#ffd05a', labelColor: '#fff1c5',
     majorLabelFont: '750 13px system-ui',
   } : undefined;
