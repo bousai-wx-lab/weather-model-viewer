@@ -8,6 +8,7 @@ const KAPPA = RD / CP;
 const LATENT_HEAT = 2500840;
 
 export const virtualTemperatureCelsius = (kelvin) => kelvin - KELVIN;
+export const potentialTemperature = (celsius, pressure) => (celsius + KELVIN) * (1000 / pressure) ** KAPPA;
 
 export function soundingProjection(format, topPressure, bottomPressure) {
   const stuve = (pressure) => (pressure / 1000) ** KAPPA;
@@ -141,13 +142,13 @@ export function boundaryLayerStarts(surface, levels, parcel) {
   const unstableLayer = parcel === undefined || parcel === 'mu' ? layer(300) : [];
   const starts = {};
   if (mixedLayer.length) {
-    const potential = (level) => (level.temperature + KELVIN) * (1000 / level.pressure) ** KAPPA;
     let theta = 0;
     let mixing = 0;
     for (let i = 1; i < mixedLayer.length; i += 1) {
       const [bottom, top] = [mixedLayer[i - 1], mixedLayer[i]];
       const weight = (bottom.pressure - top.pressure) / 200;
-      theta += (potential(bottom) + potential(top)) * weight;
+      theta += (potentialTemperature(bottom.temperature, bottom.pressure) +
+        potentialTemperature(top.temperature, top.pressure)) * weight;
       mixing += (humidityRatio(bottom.pressure, bottom.dewpoint) + humidityRatio(top.pressure, top.dewpoint)) * weight;
     }
     const dewpoint = mixingTemperature(pressure, mixing);

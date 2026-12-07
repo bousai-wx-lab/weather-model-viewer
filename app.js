@@ -1,7 +1,7 @@
 import { WeatherMap } from './map.js?v=vertical-section';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=index-parcel-labels';
-import { createPointProfile } from './point-profile.js?v=sounding-map-time';
-import { createCrossSection, sectionRoute } from './cross-section.js?v=vertical-section';
+import { createPointProfile, municipalityAt } from './point-profile.js?v=cross-section-wind';
+import { createCrossSection, sectionRoute } from './cross-section.js?v=cross-section-wind';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
 const byId = (id) => document.getElementById(id);
@@ -37,7 +37,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=vertical-section');
+const archiveModule = () => import('./archive.js?v=cross-section-wind');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation'];
@@ -95,7 +95,7 @@ const profile = createPointProfile(byId('profile-dialog'), archiveModule, jstPro
 const crossSection = createCrossSection(sectionDialog, async ({ key, run, end }, signal) => {
   const { crossSectionFields } = await archiveModule();
   return crossSectionFields(key, run, end, signal);
-});
+}, municipalityAt);
 sectionDialog.addEventListener('close', () => {
   if (sectionSelection && selectingSection(sectionSelection.pane)) {
     sectionSelection.pane.canvas.focus({ preventScroll: true });

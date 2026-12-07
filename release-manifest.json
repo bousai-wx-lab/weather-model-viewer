@@ -27,14 +27,14 @@
     },
     {
       "path": "app.js",
-      "bytes": 64344,
-      "sha256": "1125268ac160ca0850d13fa3f135ec46db96667da7c69c72220073d2b8a53260",
+      "bytes": 64381,
+      "sha256": "7ad199f317aea795aa5c2d243c849fe1d9ec49685a3fd94401c13af75dbdb815",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
-      "bytes": 35325,
-      "sha256": "e5c567a0fff5b5f15553016353ec318bd366ce2eb28f138c085700ff51e6807d",
+      "bytes": 35555,
+      "sha256": "1c09cead56200e2bda34309d00999df575b1e128b657d315f278e67d0f110f9a",
       "mime_type": "text/javascript"
     },
     {
@@ -57,8 +57,8 @@
     },
     {
       "path": "cross-section.js",
-      "bytes": 11794,
-      "sha256": "1db7be86d767e5335bbed36cbe3e38a52d1ee7a6d04bb6d1213f16124b4d4a2e",
+      "bytes": 22933,
+      "sha256": "5edc3aa368cbf8ec0852d05f9031a2d87743211655f3e469e4c50a9d1d3766ea",
       "mime_type": "text/javascript"
     },
     {
@@ -69,8 +69,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 45082,
-      "sha256": "f97324b2f151f06e364b3fb6a16c9999cb6cf74e9e510384d88c44a3baaf4eff",
+      "bytes": 46197,
+      "sha256": "0cd0d748c9fe43c10a53d6a222f8ab6ca810dd61cf756d3129ee8bf7a9b3912c",
       "mime_type": "text/html"
     },
     {
@@ -129,14 +129,14 @@
     },
     {
       "path": "point-profile.js",
-      "bytes": 69872,
-      "sha256": "468525e7f28988ad58518d06cef83fe3112a50b2453fc95e71a2be60917922f9",
+      "bytes": 70021,
+      "sha256": "2c785ab0e4c14e42627e7c6866cd5fe96fbaa33ef7128f66f60634092adb9841",
       "mime_type": "text/javascript"
     },
     {
       "path": "profile-thermodynamics.js",
-      "bytes": 14643,
-      "sha256": "7c92945b9ee900313d7862bf077dbce458b98d52334e9b99addebdedef70e074",
+      "bytes": 14738,
+      "sha256": "7363df93784c4efc88e2f84db157e9d8cb0f75be6aa083edd9b8a6d269aadbd2",
       "mime_type": "text/javascript"
     },
     {
@@ -183,8 +183,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 45342,
-      "sha256": "e9a6d63b81d177514ad3924fc9b5a14ba7901e8e2f5cdf62883551e1107b7e14",
+      "bytes": 46725,
+      "sha256": "d05e01ddcbf5e41a8c5e1d1d2aa7d1b933d689603b21ce261001f052ea30ccb8",
       "mime_type": "text/css"
     }
   ]

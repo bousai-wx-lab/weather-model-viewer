@@ -1,7 +1,7 @@
 import { MISSING, colorFor, elementScale, equivalentPotentialTemperature, fieldAt, reading, snowGrid, windDirection } from './layers.js?v=point-profile';
 import { addWindBarb } from './overlays.js?v=profile-controls';
 import { boundaryLayerStarts, dewPoint, pressureAtElevation, showalterParcel, soundingCurves, soundingProjection,
-  surfaceParcel, virtualTemperatureCelsius, wetBulb } from './profile-thermodynamics.js?v=virtual-temperature';
+  surfaceParcel, virtualTemperatureCelsius, wetBulb } from './profile-thermodynamics.js?v=cross-section-wind';
 
 const HOUR = 3600000;
 const ELEVATION_URL = 'https://cyberjapandata2.gsi.go.jp/general/dem/scripts/getelevation.php';
@@ -76,13 +76,14 @@ async function readMunicipalityNames() {
   // Read the published names as text without executing the source as JavaScript.
   const entry = /^GSI\.MUNI_ARRAY\["(\d{4,5})"\]\s*=\s*'\d{1,2},([^,']+),\1,([^']+)';/gm;
   for (const [, code, prefecture, municipality] of source.matchAll(entry)) {
-    names.set(code.padStart(5, '0'), prefecture + municipality.replace(/\s+/g, ''));
+    names.set(code.padStart(5, '0'), { prefecture, municipality: municipality.replace(/\s+/g, '') });
   }
   if (!names.size) throw new Error('Municipality names unavailable');
   return names;
 }
 
-async function municipalityAt(query, signal) {
+export async function municipalityAt([lon, lat], signal) {
+  const query = new URLSearchParams({ lon, lat });
   const response = await locationResponse(MUNICIPALITY_URL + '?' + query, signal);
   const { results } = await response.json();
   const code = results?.muniCd;
@@ -92,8 +93,7 @@ async function municipalityAt(query, signal) {
     municipalityNames = undefined;
     throw error;
   });
-  const name = (await municipalityNames).get(code.padStart(5, '0'));
-  return name ? name + '付近' : null;
+  return (await municipalityNames).get(code.padStart(5, '0')) ?? null;
 }
 
 async function elevationAt(query, signal) {
@@ -483,7 +483,9 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     const query = new URLSearchParams({ lon, lat });
     municipality.textContent = '地名取得中…';
     elevation.textContent = '標高取得中…';
-    showLocationValue(municipality, municipalityAt(query, signal), '市区町村データなし', '地名を取得できません', signal);
+    const place = municipalityAt(point, signal).then((name) =>
+      name ? name.prefecture + name.municipality + '付近' : null);
+    showLocationValue(municipality, place, '市区町村データなし', '地名を取得できません', signal);
     const elevationText = elevationAt(query, signal).then(async (height) => {
       const sea = !(height > 0) && await seaAt(point).catch(() => false);
       signal.throwIfAborted();

@@ -689,15 +689,17 @@ export async function crossSectionFields(key, run, end, signal) {
   if (names(300).some((name) => !airVariables.has(name))) {
     throw new Error('300 hPaの気温・湿度がそろっていません。');
   }
-  const available = levels.flatMap(names).filter((name) => airVariables.has(name));
+  const airNames = levels.flatMap((p) => [...names(p), ...['u', 'v', 'omega', 'height'].map((field) => variable(field, p))])
+    .filter((name) => airVariables.has(name));
+  groundNames.push(...[SURFACE.u[0], SURFACE.v[0]].filter((name) => surface.archive.meta.variables.has(name)));
   const [ground, { elevation }, air] = await Promise.all([
     weatherGrid(key, surface, groundNames, end),
     modelTerrain(key, surface.archive.spec),
-    weatherGrid(key, upper, available, end, key === 'msm'),
+    weatherGrid(key, upper, airNames, end, key === 'msm'),
   ]);
   signal.throwIfAborted();
   return { surfaceGrid: surface.grid, upperGrid: upper.grid, levels, elevation, ground, air,
-    interpolated: times.length > 1 };
+    heightFactor: UPPER.height[4], interpolated: times.length > 1 };
 }
 
 function specificHumidity(pressure, temperature, humidity) {

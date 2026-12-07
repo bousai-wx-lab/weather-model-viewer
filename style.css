@@ -447,13 +447,35 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 #section-dialog p { margin: 0; color: #bdcbd6; font-size: 12px; line-height: 1.4; }
 .section-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12px; }
 .section-options label { display: flex; align-items: center; gap: 4px; }
+.section-theta-key { color: #ffe3a6; }
 .section-humidity-key { display: inline-flex; align-items: center; gap: 4px; color: #bdcbd6; font-size: 11px; }
 .section-humidity-key span {
   width: 72px; height: 8px; border: 1px solid #617484;
   background: linear-gradient(to right, #243346, #2a475e, #2c6477, #3d8a9b, #77b9ba);
 }
-#section-chart { flex: 1; width: 100%; min-height: 210px; margin-top: 3px; }
-#section-values { min-height: 16px; font-variant-numeric: tabular-nums; }
+#section-figure { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0; }
+.section-keys { display: flex; flex-wrap: wrap; gap: 1px 14px; color: #c4d0dd; font-size: 11px; min-height: 16px; }
+#section-across-key b:first-child { color: #8ff5f2; }
+#section-across-key b:last-child { color: #e8b2ff; }
+#section-flow-key b:first-child { color: #a9ffc7; }
+#section-flow-key b:last-child { color: #ff9d82; }
+.section-plot { position: relative; flex: 1; min-height: 210px; }
+#section-chart, #section-particles { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+#section-particles { pointer-events: none; }
+#section-places {
+  display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); list-style: none; padding: 0;
+  margin: 0 calc(54px - (100% - 104px) / 18) 0 calc(50px - (100% - 104px) / 18);
+  font-size: 11px; line-height: 1.2; text-align: center; color: #e4edf5;
+}
+#section-places li { padding-inline: 2px; min-width: 0; }
+.section-distance { display: block; margin-bottom: 4px; font-size: 10px; color: #bdcbd6; font-variant-numeric: tabular-nums; }
+.section-place-name { overflow-wrap: anywhere; }
+.section-place-name span { display: block; }
+#section-values { min-height: 2.7em; font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+  .section-place-name { display: inline-block; writing-mode: vertical-rl; text-align: start; overflow-wrap: normal; }
+  #section-values { min-height: 4.05em; }
+}
 #profile-dialog { width: calc(100% - 10px); max-width: none; height: calc(100dvh - 10px); max-height: none;
   padding: 6px 8px; overflow: hidden; }
 #profile-dialog[open] { display: flex; flex-direction: column; }
