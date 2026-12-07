@@ -43,7 +43,27 @@ h1, h2, h3, p { margin: 0; }
 .masthead h1 { font-size: clamp(14px, 2.3vw, 17px); letter-spacing: .025em; font-weight: 680; white-space: nowrap; }
 .brand { margin-left: 3px; padding-left: 13px; border-left: 1px solid var(--edge); color: var(--muted); font-size: 11px; white-space: nowrap; }
 .header-actions { grid-area: actions; justify-self: end; display: flex; gap: 6px; }
-.header-actions :is(button, select) { padding: 0 9px; height: 30px; font-size: 12px; white-space: nowrap; }
+.header-actions > button { padding: 0 9px; height: 30px; font-size: 12px; white-space: nowrap; }
+#tools-button { display: flex; align-items: center; gap: 7px; }
+#tools-button::after { content: ""; width: 6px; height: 6px; margin-top: -3px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
+#tools-button:is([aria-expanded="true"], .tool-selected) { color: var(--accent); background: #223735; border-color: #56817d; }
+.tools-panel {
+  position: fixed; inset: auto; margin: 0; width: min(234px, calc(100vw - 16px)); padding: 7px;
+  color: inherit; background: #171f27; border: 1px solid #526574; border-radius: var(--radius);
+  box-shadow: 0 6px 16px #0008; font-size: 12px;
+}
+.tools-panel:popover-open { display: grid; gap: 5px; }
+.tools-viewer {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px;
+  padding: 3px 3px 6px; border-bottom: 1px solid var(--edge);
+}
+.tools-viewer label { font-weight: 650; }
+.tools-viewer select { padding: 0 5px; min-height: 28px; }
+.tools-panel > button {
+  display: flex; justify-content: space-between; align-items: center; gap: 4px;
+  min-height: 32px; padding: 0 7px; text-align: left;
+}
+.tools-panel > button span { color: var(--muted); font-size: 11px; font-weight: 500; }
 .header-sounding { font-weight: 680; background: #131921; }
 .header-sounding[aria-pressed="true"] { color: #b5ff62; background: #24391e; border-color: #88bc55; }
 .header-section { font-weight: 680; background: #131921; }
@@ -223,7 +243,7 @@ h1, h2, h3, p { margin: 0; }
 .masthead-forecast select { width: 100%; min-width: 0; padding: 0 4px 0 7px; font-size: 12px; }
 .forecast-time { grid-area: time; min-width: 0; }
 #ft { min-width: 5ch; padding-left: 4px; color: var(--accent); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.time-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.time-row { display: flex; align-items: center; gap: 4px; }
 .forecast-navigation { display: flex; gap: 4px; }
 .forecast-time-value { display: flex; align-items: center; gap: 4px; }
 .time-picker { display: grid; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -255,7 +275,7 @@ h1, h2, h3, p { margin: 0; }
   background: #263e45;
   box-shadow: inset 0 1px 4px #0b151caa;
 }
-.time-mode { display: flex; gap: 4px; margin-inline-start: 2px; }
+.time-mode { display: flex; justify-content: flex-end; grid-column: 1 / -1; gap: 4px; }
 .time-mode button { padding: 0 6px; font-size: 11px; white-space: nowrap; }
 .time-mode button[aria-pressed="true"] { color: var(--accent); background: #223735; border-color: #3f6460; }
 .time-mode button, .masthead-forecast select, .play-row button { height: 26px; }
@@ -297,7 +317,6 @@ h1, h2, h3, p { margin: 0; }
 }
 .map-scroll-strip { background: #131921; padding: 0 12px; border-top: 1px solid #364553; }
 .map-scroll-strip input { height: 26px; margin: 0; }
-.map-side { color: var(--muted); font-size: 11px; }
 .forecast-map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 .forecast-map.sounding-select { cursor: url("sounding-cursor.png") 12 12, crosshair; }
 .forecast-map:active { cursor: grabbing; }
@@ -320,22 +339,20 @@ h1, h2, h3, p { margin: 0; }
   pointer-events: none;
 }
 .map-caption {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; justify-self: start; gap: 2px 6px;
-  max-width: 100%; min-width: 0; padding: 4px 6px;
+  display: grid; justify-items: start; align-content: start; justify-self: start;
+  gap: 4px; max-width: 100%; min-width: 0;
+}
+.map-caption-label {
+  display: flex; align-items: baseline; gap: 7px; padding: 4px 7px;
   background: #10161eef; border: 1px solid #3a4857; border-radius: 6px;
-  box-shadow: 0 2px 6px #0004; font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px #0004; font-variant-numeric: tabular-nums; white-space: nowrap;
+  font-size: 17px; line-height: 1.2; font-weight: 700;
 }
-.map-period { font-size: 14px; line-height: 1.2; font-weight: 680; white-space: nowrap; }
-.map-caption-meta {
-  grid-column: 1 / -1;
-  display: flex; min-width: 0; gap: 6px; align-items: baseline;
-  white-space: nowrap; font-size: 11px; line-height: 1.2;
-}
-.caption-model { color: var(--accent); font-weight: 670; }
-.map-side-name:not(:empty)::after { content: " · "; }
-.map-window {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted);
-  pointer-events: auto;
+.map-period { font-weight: inherit; }
+.caption-model { color: var(--accent); }
+.map-time-note {
+  max-width: 100%; padding: 3px 5px; border-radius: 4px;
+  background: #10161eef; color: #ffd1a2; font-size: 11px; overflow-wrap: anywhere;
 }
 .map-time-steps { display: flex; gap: 3px; pointer-events: auto; }
 .map-time-steps .forecast-step { width: 25px; height: 23px; border-radius: 5px; }
@@ -361,10 +378,7 @@ h1, h2, h3, p { margin: 0; }
 }
 @container map-pane (max-width: 420px) {
   .map-toolbar { inset: 6px 6px auto; gap: 4px; }
-  .map-caption { gap: 2px 4px; padding-inline: 5px; }
-  .map-period { font-size: 12px; }
-  .map-caption-meta { gap: 4px; font-size: 10px; }
-  .map-side-name { display: none; }
+  .map-caption-label { gap: 5px; padding-inline: 5px; font-size: 15px; }
   .map-time-steps .forecast-step { width: 22px; }
   .map-buttons button { min-height: 24px; font-size: 10px; }
   .zoom-buttons button { width: 21px; min-height: 22px; font-size: 15px; }
@@ -581,7 +595,15 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
   .profile-graph-toolbar { flex-wrap: wrap; }
 }
 
-@media (max-width: 1320px) {
+@media (min-width: 1021px) and (max-width: 1220px) {
+  .masthead { padding-inline: 10px; gap: 10px; }
+  .masthead-identity .brand { display: none; }
+  .masthead-forecast { grid-template-columns: max-content minmax(65px, 1fr) 130px; gap: 8px; }
+  .forecast-navigation { gap: 3px; }
+  .forecast-navigation .forecast-step { width: 28px; }
+}
+
+@media (max-width: 1020px) {
   .masthead {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "identity actions" "forecast forecast";
@@ -601,6 +623,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
     padding: 3px 0 4px;
   }
   .play-row { align-self: end; }
+  .time-row { flex-wrap: wrap; }
   .forecast-navigation { gap: 3px; }
   .forecast-navigation .forecast-step { width: 28px; }
   .forecast-slider {
@@ -616,14 +639,12 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
   #last-ft { grid-area: last; }
   .mark { width: 28px; height: 28px; }
   .brand { display: none; }
-  .header-actions :is(button, select) { padding: 0 6px; }
+  .header-actions > button { padding: 0 6px; }
   .masthead h1 { font-size: clamp(11px, 3.2vw, 17px); }
   .header-actions { gap: 4px; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .controls { position: absolute; inset: 0 auto 0 0; z-index: 3; width: min(280px, 87vw); box-shadow: 8px 0 24px #0007; }
   .controls:not(.open) { display: none; }
-  .header-sounding .map-action-label { display: none; }
-  .header-sounding .map-action-short { display: inline; }
   .map-bottom { left: 8px; right: 8px; bottom: 7px; }
   .point-panel { padding: 6px 8px 8px; }
   .point-header { gap: 6px; }
@@ -639,7 +660,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 @media (max-width: 355px) {
   .masthead { padding: 0 6px; gap: 0 5px; }
   .masthead-identity { gap: 5px; }
-  .header-actions :is(button, select) { padding-inline: 4px; }
+  .header-actions > button { padding-inline: 4px; }
   .mark { width: 24px; height: 24px; }
   .masthead h1 { font-size: 11px; }
   .header-actions { gap: 4px; }

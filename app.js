@@ -19,6 +19,8 @@ const timeline = byId('timeline');
 const forecastMoveButtons = [...byId('forecast-navigation').querySelectorAll('[data-forecast-move]')];
 const play = byId('play');
 const playSpeed = byId('speed');
+const toolsButton = byId('tools-button');
+const toolsPanel = byId('tools-panel');
 const soundingButton = byId('sounding-mode');
 const sectionButton = byId('section-mode');
 const sectionHint = byId('section-instruction');
@@ -168,7 +170,7 @@ function createMapPane(number) {
   const get = (id) => byId(prefix + id);
   const canvas = get('map');
   const pane = {
-    number, get, canvas, area: get('map-area'), panel: get('map-panel'),
+    number, get, canvas, area: get('map-area'), panel: get('map-panel'), side: '',
     hover: get('hover'), cursorMarker: get('map-peer-cursor'), views: [],
     modelKey: panes[0]?.modelKey ?? DEFAULT_MODEL, selectedRuns: {}, archives: {}, timeFrames: [], index: 0,
     drawVersion: 0, runProblem: '', statusMessage: 'データを読み込み中', statusWarning: false,
@@ -295,11 +297,8 @@ function setMapCount(count) {
     const visible = pane.number < count;
     pane.area.hidden = !visible;
     if (visible && pane.number >= previousCount) pane.map.followView(panes[0].map);
-    const side = labels[pane.number] ?? '';
-    pane.area.setAttribute('aria-label', side && count > 1 ? side + 'の地図' : '気象予報地図');
-    const sideLabel = pane.get('map-side');
-    pane.get('map-side-name').textContent = side;
-    sideLabel.hidden = count === 1 || !visible;
+    pane.side = count > 1 ? labels[pane.number] ?? '' : '';
+    pane.area.setAttribute('aria-label', pane.side ? pane.side + 'の地図' : '気象予報地図');
     pane.get('map-layer-settings').hidden = count === 1;
   }
   for (const [index, button] of mapPanelButtons.entries()) {
@@ -440,7 +439,7 @@ function renderForecastTimeMode() {
   timeMode.hidden = mapCount === 1;
   timeMatch.disabled = matchingTime || !panes[0]?.timeFrames.length;
   timeMatch.textContent = matchingTime ? 'Matching…' : 'Match';
-  const side = activePane().get('map-side-name').textContent;
+  const { side } = activePane();
   const scope = mapCount === 1 ? '' : timeSyncEnabled() ? '全画面の' : side + 'の地図の';
   timeControl.setAttribute('aria-label', scope + '予報対象時刻');
   timeline.setAttribute('aria-label', scope + '予報対象時刻');
@@ -557,10 +556,9 @@ function renderPaneTimeNote(pane) {
   const target = timeSyncTarget(pane);
   const note = pane.timeMatchNotice || (target && Date.parse(frame.end) !== Date.parse(target)
     ? '同期時刻 ' + jst(target) + ' JSTの予報なし' : '');
-  const caption = pane.get('window');
-  caption.textContent = note;
-  caption.title = note || pane.get('map-side').textContent;
-  caption.hidden = !note;
+  const status = pane.get('map-time-note');
+  if (status.textContent !== note) status.textContent = note;
+  status.hidden = !note;
 }
 
 function followForecastTime(pane) {
@@ -657,22 +655,18 @@ function paintSelectedFrame(pane) {
   const overlays = stack.prepare(frame ? layerState(pane) : null);
   pane.views = overlays.filter((layer) => layer.kind !== 'coastline');
   map.setLayers(overlays);
-  get('map-init').textContent = frame && mapCount > 1 ? '初期 ' + jst(model.run) : '';
   get('weather-clear').disabled = !stack.hasWeatherLayers();
   syncPresetButtons(pane);
+  get('caption-model').textContent = MODEL[modelKey].label;
   if (frame) {
     const label = jst(frame.end) + ' JST';
-    get('caption-model').textContent = MODEL[modelKey].label + ' · FT' + ft(frame, model) +
-      (pane.views.some((layer) => layer.interpolated) ? ' · 上層内挿' : '');
     get('period').textContent = label;
     canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の気象予報地図 ' + label);
     renderPaneTimeNote(pane);
   } else {
-    get('caption-model').textContent = MODEL[modelKey].label;
-    get('period').textContent = '気象予報地図';
-    get('window').hidden = false;
-    get('window').textContent = forecasts ? '配信データなし' : '予報データを読み込み中';
-    get('map-message').textContent = get('window').textContent;
+    get('period').textContent = '—';
+    get('map-time-note').hidden = true;
+    get('map-message').textContent = forecasts ? '配信データなし' : '予報データを読み込み中';
   }
   get('map-message').hidden = Boolean(frame);
   if (selectedPoint && pointPane === pane) renderPoint();
@@ -898,6 +892,8 @@ function renderAnalysisModes() {
   }
   if (unavailable && sectionSelection) resetSectionSelection();
   sectionHint.hidden = sectionButton.getAttribute('aria-pressed') !== 'true';
+  toolsButton.classList.toggle('tool-selected', [soundingButton, sectionButton].some((button) =>
+    button.getAttribute('aria-pressed') === 'true'));
   for (const pane of panes) {
     const sounding = selectingSounding(pane);
     pane.canvas.classList.toggle('sounding-select', sounding);
@@ -952,13 +948,13 @@ function clearPoint(returnFocus) {
 
 function renderPoint() {
   const pane = pointPane;
-  const { views, get, model, modelKey, timeFrames, index } = pane;
+  const { views, model, modelKey, timeFrames, index } = pane;
   if (!model || !views.length) {
     pointPanel.hidden = true;
     return;
   }
   byId('point-coords').textContent = coords(selectedPoint);
-  byId('point-title').textContent = mapCount > 1 ? get('map-side-name').textContent + 'の地図の地点予報' : '地点予報';
+  byId('point-title').textContent = pane.side ? pane.side + 'の地図の地点予報' : '地点予報';
   byId('point-note').textContent = MODEL[modelKey].label + ' · 初期値 ' + jst(model.run) + ' · 各レイヤーの最寄り格子';
   const heading = document.createElement('tr');
   const timeHead = document.createElement('th');
@@ -1097,7 +1093,7 @@ narrowLayout.addEventListener('change', (event) => toggleControls(!event.matches
 byId('controls-open').addEventListener('click', () => toggleControls(true));
 byId('controls-close').addEventListener('click', () => toggleControls(false));
 document.addEventListener('keydown', (event) => {
-  if (help.open || runMenu.matches(':popover-open')) return;
+  if (help.open || runMenu.matches(':popover-open') || toolsOpen()) return;
   const pane = event.target === document.body ? activePane() : shownPanes().find((map) => map.canvas === event.target);
   if (pane?.timeFrames.length > 1 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
       (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
@@ -1430,7 +1426,52 @@ timeSync.addEventListener('click', () => {
   renderForecastTimeMode();
 });
 timeMatch.addEventListener('click', matchFirstForecast);
+let toolsPinned = false;
+let toolsCloseTimer;
+const toolsOpen = () => toolsPanel.matches(':popover-open');
+function positionToolsPanel() {
+  const rect = toolsButton.getBoundingClientRect();
+  const width = Math.min(234, window.innerWidth - 16);
+  toolsPanel.style.top = rect.bottom + 'px';
+  toolsPanel.style.left = Math.max(8, rect.right - width) + 'px';
+}
+
+toolsPanel.addEventListener('beforetoggle', (event) => {
+  if (event.newState === 'open') positionToolsPanel();
+});
+toolsPanel.addEventListener('toggle', () => {
+  const open = toolsOpen();
+  toolsButton.setAttribute('aria-expanded', String(open));
+  if (!open) toolsPinned = false;
+});
+for (const control of [toolsButton, toolsPanel]) {
+  control.addEventListener('pointerenter', (event) => {
+    if (event.pointerType !== 'mouse') return;
+    clearTimeout(toolsCloseTimer);
+    if (control === toolsButton && !toolsOpen()) toolsPanel.showPopover();
+  });
+  control.addEventListener('pointerleave', (event) => {
+    if (event.pointerType !== 'mouse' || toolsPinned) return;
+    toolsCloseTimer = setTimeout(() => {
+      if (toolsOpen() && !toolsPinned && !toolsPanel.contains(document.activeElement)) toolsPanel.hidePopover();
+    }, 140);
+  });
+}
+toolsButton.addEventListener('click', (event) => {
+  event.preventDefault();
+  clearTimeout(toolsCloseTimer);
+  if (toolsOpen() && toolsPinned) {
+    toolsPanel.hidePopover();
+    return;
+  }
+  toolsPinned = true;
+  if (!toolsOpen()) toolsPanel.showPopover();
+  if (event.detail === 0) mapCountControl.focus();
+});
+window.addEventListener('resize', () => { if (toolsOpen()) positionToolsPanel(); });
+
 soundingButton.addEventListener('click', (event) => {
+  if (toolsOpen()) toolsPanel.hidePopover();
   const enabled = soundingButton.getAttribute('aria-pressed') !== 'true';
   soundingButton.setAttribute('aria-pressed', String(enabled));
   if (enabled) {
@@ -1444,6 +1485,7 @@ soundingButton.addEventListener('click', (event) => {
   }
 });
 sectionButton.addEventListener('click', () => {
+  if (toolsOpen()) toolsPanel.hidePopover();
   const enabled = sectionButton.getAttribute('aria-pressed') !== 'true';
   sectionButton.setAttribute('aria-pressed', String(enabled));
   if (enabled) soundingButton.setAttribute('aria-pressed', 'false');

@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=map-divider">
-  <script src="app.js?v=warm-surface-rain" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=tools-menu">
+  <script src="app.js?v=tools-menu" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -33,10 +33,6 @@
             <div class="time-picker"><select id="time" disabled><option>読み込み中</option></select></div>
             <span id="ft">FT —</span>
           </div>
-          <div id="time-mode" class="time-mode" hidden>
-            <button id="time-sync" type="button" aria-pressed="true" title="予報時刻を全画面で同期">Sync</button>
-            <button id="time-match" type="button" title="1枚目の初期値とFTに揃える" disabled>Match</button>
-          </div>
         </div>
       </div>
       <div class="forecast-slider">
@@ -53,13 +49,23 @@
       </div>
     </div>
     <div class="header-actions">
-      <button id="sounding-mode" class="header-sounding" type="button" aria-pressed="false" aria-controls="profile-dialog" aria-label="Sounding（鉛直分布）" title="地図上で鉛直分布を見る地点を選択" disabled><span class="map-action-label">Sounding</span><span class="map-action-short" aria-hidden="true">鉛直</span></button>
-      <button id="section-mode" class="header-section" type="button" aria-pressed="false" aria-controls="section-dialog" aria-label="鉛直断面" title="地図上で断面の始点と終点を選択" disabled>断面</button>
-      <select id="map-count" aria-label="地図の画面数" aria-controls="map-viewport">
-        <option value="1" selected>1画面</option>
-        <option value="2">2画面</option>
-        <option value="3">3画面</option>
-      </select>
+      <button id="tools-button" type="button" popovertarget="tools-panel" aria-controls="tools-panel" aria-expanded="false">Tools</button>
+      <div id="tools-panel" class="tools-panel" popover="auto" role="group" aria-label="Tools">
+        <div class="tools-viewer">
+          <label for="map-count">マルチビュー</label>
+          <select id="map-count" aria-controls="map-viewport">
+            <option value="1" selected>1画面</option>
+            <option value="2">2画面</option>
+            <option value="3">3画面</option>
+          </select>
+          <div id="time-mode" class="time-mode" hidden>
+            <button id="time-sync" type="button" aria-pressed="true" title="予報時刻を全画面で同期">Sync</button>
+            <button id="time-match" type="button" title="1枚目の初期値とFTに揃える" disabled>Match</button>
+          </div>
+        </div>
+        <button id="sounding-mode" class="header-sounding" type="button" aria-pressed="false" aria-controls="profile-dialog" title="地図上で鉛直分布を見る地点を選択" disabled>Sounding <span>鉛直分布</span></button>
+        <button id="section-mode" class="header-section" type="button" aria-pressed="false" aria-controls="section-dialog" title="地図上で断面の始点と終点を選択" disabled>Cross section <span>鉛直断面</span></button>
+      </div>
       <button id="help-open" type="button" aria-haspopup="dialog">使い方・出典</button>
     </div>
   </header>
@@ -191,17 +197,16 @@
           <p id="map-usage" class="sr-only">ドラッグで移動し、ホイールまたはピンチで拡大縮小できます。左右キーで予報時刻を切り替え、プラスとマイナスで拡大縮小、ホームで全国表示、Enterで地図中央の地点を選択できます。</p>
           <div class="map-toolbar">
             <div class="map-caption">
-              <strong id="period" class="map-period">気象予報地図</strong>
+              <div class="map-caption-label">
+                <span id="caption-model" class="caption-model">MSM</span>
+                <strong id="period" class="map-period">—</strong>
+              </div>
               <div id="map-time-steps" class="map-time-steps" role="group" aria-label="この地図の予報時刻を操作" hidden>
                 <button id="map-previous" class="forecast-step forecast-step-back" type="button" aria-label="この地図を前の予報時刻へ" title="この地図だけ前へ" disabled></button>
                 <button id="map-next" class="forecast-step" type="button" aria-label="この地図を次の予報時刻へ" title="この地図だけ次へ" disabled></button>
                 <button id="map-play" class="forecast-step forecast-play" type="button" aria-label="この地図だけ再生" aria-pressed="false" title="この地図だけ再生" disabled>▶</button>
               </div>
-              <div class="map-caption-meta">
-                <span id="caption-model" class="caption-model">MSM</span>
-                <span id="map-side" class="map-side" hidden><span id="map-side-name" class="map-side-name"></span><span id="map-init"></span></span>
-                <span id="window" class="map-window">予報データを読み込み中</span>
-              </div>
+              <p id="map-time-note" class="map-time-note" role="status" hidden></p>
             </div>
             <div class="map-buttons" role="group" aria-label="地図の表示操作">
               <button id="map-layer-settings" type="button" aria-label="レイヤー設定" title="レイヤー設定" hidden><span class="map-action-label">レイヤー</span><span class="map-action-short" aria-hidden="true">層</span></button>
@@ -401,13 +406,13 @@
   <dialog id="help" aria-labelledby="help-title">
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。ヘッダーの |&lt; と &gt;| は最初・最後の予報時刻、3h&lt; と &gt;3h は予報がある場合に3時間前・後へ移動します。スライダーや左右キーでも時刻を切り替えられます。地図をクリックまたはタップすると、表示中の気象レイヤーを、最も近い格子の時系列で表示します。</p>
-    <p>画面数を切り替えると最大3枚の地図を並べられます。左の操作パネル上部の細い線で対象を選ぶと、その地図のモデルと初期値を設定できます。「Sync」がオンの間は、全画面の予報対象時刻が連動します。同じ時刻の配信がない地図には、最も近い予報と同期先の時刻を表示します。ヘッダーの前・次、再生・停止は常に全画面に適用されます。「Sync」をオフにすると、各地図がそれぞれの時刻から進みます。地図内の矢印と再生・停止は、その地図だけを操作します。ヘッダーの「Sounding」（狭い画面では「鉛直」）を押して地点を選ぶと、その地図の鉛直分布が開きます。「Match」は、同じ初期値とFTの予報がある地図を1枚目に揃えます。地図の位置と拡大率は連動します。マウスを地図に置くと、ほかの地図の同じ地点に青灰色の目印が出ます。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
+    <p>「Tools」のマルチビューで最大3枚の地図を並べられます。左の操作パネル上部の細い線で対象を選ぶと、その地図のモデルと初期値を設定できます。「Sync」がオンの間は、全画面の予報対象時刻が連動します。同じ時刻の配信がない地図には、最も近い予報と同期先の時刻を表示します。ヘッダーの前・次、再生・停止は常に全画面に適用されます。「Sync」をオフにすると、各地図がそれぞれの時刻から進みます。地図内の矢印と再生・停止は、その地図だけを操作します。「Match」は、同じ初期値とFTの予報がある地図を1枚目に揃えます。地図の位置と拡大率は連動します。マウスを地図に置くと、ほかの地図の同じ地点に青灰色の目印が出ます。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
     <p>FT0はモデルの計算開始時刻です。直前の時間幅が必要な降水量・降雪量・短波日射量などはFT0で着色しません。MSMの地図は1時間ごとに選べます。高層データの間は前後3時間値から時間内挿し、片側が欠ける格子は欠測とします。</p>
-    <p>ヘッダーの「断面」を押し、同じ地図で始点 A と終点 B を選ぶと、その時刻の鉛直断面が開きます。色は相対湿度、線は5℃間隔の等温線です。縦軸はモデルの地表から300 hPaまで、横軸は A からの距離です。</p>
+    <p>「Tools」の「Cross section」を押し、同じ地図で始点 A と終点 B を選ぶと、その時刻の鉛直断面が開きます。色は相対湿度、線は5℃間隔の等温線です。縦軸はモデルの地表から300 hPaまで、横軸は A からの距離です。</p>
     <p>初期値はモデル計算の開始時刻です。右の「最新」で、選択中のモデルと地上・上層の最新の初期値に戻れます。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
     <p>「期間総降雪量」は、指定した期間の各時刻の降水量と地上気温から推定した降雪量を積算します。単位はcmです。途中に降雪量を推定できない時間帯がある格子は灰色で表示します。</p>
-    <p>「Sounding」を選んで地図をクリックすると、同じモデル・初期値のFT0〜39を右から左へ並べた表が開きます。表のみ・Soundingのみ・両方を選べます。Soundingのみの初期表示は100 hPaまでです。解析結果と地点地図を折りたたむと、グラフに画面幅を使えます。「グラフを追加」で別の要素を並べられます。地点地図にはSoundingを開いたときの気象レイヤーを選択中のFTで表示し、クリック・タップで解析地点を変更できます。「形式」の初期設定はSkew‑T log‑Pで、エマグラム・Stüveにも切り替えられます。グラフはホイールで拡大・縮小し、拡大後はドラッグで移動できます。カーソルを置くと値と軸への補助線が出ます。降水・降雪・地上気圧は表で確認できます。地上気圧は海面更正気圧・気温・モデル格子の標高から推定します。「表に地点標高相当の気圧」を選ぶと、クリック地点の国土地理院の標高を挟む気圧面の高度から、同じ標高での気圧を内挿して表示します。グラフでは選んだ時刻のモデル高度を赤い km 目盛りで気圧軸に併記します。表のみ・両方の初期表示は500 hPaまでです。高層の表示範囲は500・300・100 hPaから選べます。MSMの高層は前後の3時間値がそろう区間を1時間刻みに内挿し、風は東西・南北成分から風向・風速を求めます。GSMは6時間刻みです。</p>
+    <p>「Tools」の「Sounding」を選んで地図をクリックすると、同じモデル・初期値のFT0〜39を右から左へ並べた表が開きます。表のみ・Soundingのみ・両方を選べます。Soundingのみの初期表示は100 hPaまでです。解析結果と地点地図を折りたたむと、グラフに画面幅を使えます。「グラフを追加」で別の要素を並べられます。地点地図にはSoundingを開いたときの気象レイヤーを選択中のFTで表示し、クリック・タップで解析地点を変更できます。「形式」の初期設定はSkew‑T log‑Pで、エマグラム・Stüveにも切り替えられます。グラフはホイールで拡大・縮小し、拡大後はドラッグで移動できます。カーソルを置くと値と軸への補助線が出ます。降水・降雪・地上気圧は表で確認できます。地上気圧は海面更正気圧・気温・モデル格子の標高から推定します。「表に地点標高相当の気圧」を選ぶと、クリック地点の国土地理院の標高を挟む気圧面の高度から、同じ標高での気圧を内挿して表示します。グラフでは選んだ時刻のモデル高度を赤い km 目盛りで気圧軸に併記します。表のみ・両方の初期表示は500 hPaまでです。高層の表示範囲は500・300・100 hPaから選べます。MSMの高層は前後の3時間値がそろう区間を1時間刻みに内挿し、風は東西・南北成分から風向・風速を求めます。GSMは6時間刻みです。</p>
     <p>白い破線は選んだ出発点から持ち上げるパーセルです。陸上のSFCでは国土地理院の標高を高層のジオポテンシャル高度に対応させ、1000 hPa面より低い地点では気温を使って地表気圧を推定します。海上のSFCは標高0 mとし、選択地点に近い海上のモデル格子から、同じ時刻の海面更正気圧と2 m気温・湿度を使います。沿岸の判定は国土地理院最適化ベクトルタイル、沖合の判定は<a href="https://www.naturalearthdata.com/downloads/10m-physical-vectors/">Natural Earthの海域データ</a>を使います。</p>
     <ul>
       <li>SFCは地表の気温と露点を使います。</li>
