@@ -26,10 +26,12 @@ const elements = {
   surface_pressure: { name: '地上気圧', unit: 'hPa', digits: 1, surface: ['surface_pressure'], ground: '地上（推定）' },
   wind: { name: '風向・風速', unit: 'm/s', digits: 1, surface: ['u', 'v'], upper: ['u', 'v'], ground: '地上10 m' },
   humidity: { name: '湿度', unit: '%', digits: 1, surface: ['humidity'], upper: ['upper_humidity'], ground: '地上2 m' },
-  height: { name: '高度', unit: 'm', digits: 0, upper: ['height'] },
+  height: { name: '高度', unit: 'm', digits: 0, scale: 1, upper: ['height'] },
   theta_e: { name: '相当温位', unit: 'K', digits: 0, upper: ['upper_temperature', 'upper_humidity'] },
+  omega: { name: '鉛直流', unit: 'Pa/s', digits: 2, scale: elementScale('omega').scale, upper: ['omega'], tableOnly: true },
 };
-const graphElements = Object.keys(elements).filter((element) => element !== 'temperature' && elements[element].upper);
+const graphElements = Object.keys(elements).filter((element) =>
+  element !== 'temperature' && elements[element].upper && !elements[element].tableOnly);
 const capeLabels = { sfc: 'SBCAPE', ml: 'MLCAPE', fcst: 'FCST CAPE', mu: 'MUCAPE' };
 const fieldsByDomain = Object.fromEntries(['surface', 'upper'].map((domain) =>
   [domain, [...new Set(Object.values(elements).flatMap((spec) => spec[domain] ?? []))]]));
@@ -180,7 +182,7 @@ function number(value, digits) {
 }
 
 function valuesFor(element, { level, fields }, hours) {
-  const { digits } = elements[element];
+  const { digits, scale = 10 } = elements[element];
   const snow = element === 'snow' && fields.rain && fields.temperature ? snowGrid(fields.rain, fields.temperature) : null;
   const theta = element === 'theta_e' && fields.upper_temperature && fields.upper_humidity
     ? equivalentPotentialTemperature(level, fields.upper_temperature, fields.upper_humidity) : null;
@@ -202,11 +204,12 @@ function valuesFor(element, { level, fields }, hours) {
       value = theta[hour];
     } else {
       const field = level && (element === 'humidity' || element === 'temperature') ? 'upper_' + element : element;
-      value = fieldAt(fields[field], hour, element === 'height' ? 1 : 10);
+      value = fieldAt(fields[field], hour, scale);
     }
     if (!Number.isFinite(value)) return null;
     const label = number(value, digits);
-    return { value: Number(label), direction, label, wind };
+    const rounded = Number(label);
+    return { value: rounded, direction, label: element === 'omega' && rounded > 0 ? '+' + label : label, wind };
   });
 }
 
