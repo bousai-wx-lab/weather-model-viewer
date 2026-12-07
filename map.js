@@ -1,11 +1,11 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=marine-sounding';
 import { elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=snow-hue-one';
 import {
-  fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
+  EDITABLE_LAYER_COLORS, fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
   isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
   paintIsobars, paintJetAxes, paintPressureStamps, paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, visiblePressureCenters, WindAnimation, windSampler, windSpeedContourFeatures,
-} from './overlays.js?v=forecast-navigation';
+} from './overlays.js?v=layer-adjustment';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -46,14 +46,14 @@ function makePath(lines, closed) {
   return path;
 }
 
-function strokeCoastline(context, path, scale) {
+function strokeCoastline(context, path, scale, color = EDITABLE_LAYER_COLORS.coastline) {
   context.lineJoin = 'round';
   context.lineCap = 'round';
   context.lineWidth = 3.9 / scale;
   context.strokeStyle = '#e4edf5';
   context.stroke(path);
   context.lineWidth = 2.3 / scale;
-  context.strokeStyle = '#000000';
+  context.strokeStyle = color;
   context.stroke(path);
 }
 
@@ -466,7 +466,7 @@ export class WeatherMap {
         animation = new WindAnimation(canvas, this);
         this.overlayAnimations.set(id, animation);
       }
-      animation.setView(sample, layer.opacity, layer.frame, layer.windColor);
+      animation.setView(sample, layer.opacity, layer.frame, layer.color);
       canvases.push(animation.canvas);
       requiresCanvas = true;
     };
@@ -485,7 +485,7 @@ export class WeatherMap {
         const fill = layer.pass !== 'line' && layer.filled !== false;
         const lines = layer.pass !== 'fill';
         if (layer.kind === 'coastline') {
-          if (this.land && layer.opacity > 0) this.paintCoastLayer(tiles, layer.opacity);
+          if (this.land && layer.opacity > 0) this.paintCoastLayer(tiles, layer.opacity, layer.color);
         } else if (layer.kind === 'raster') {
           if (layer.element === 'wind' && ISOTACH_LEVELS.includes(layer.level)) {
             this.paintIsotachs(layer, placed, { fill, lines });
@@ -502,7 +502,7 @@ export class WeatherMap {
           c.save();
           c.globalAlpha = layer.opacity;
           if (layer === stamps) paintPressureStamps(c, centers, isobars);
-          if (layer.kind === 'pressure') paintIsobars(c, this.contourFeatures(layer), this, placed, centers);
+          if (layer.kind === 'pressure') paintIsobars(c, this.contourFeatures(layer), this, placed, centers, layer.color);
           c.restore();
         } else {
           this.paintContours(layer, tiles, placed, layer.opacity, undefined, highlightedLabels);
@@ -597,7 +597,7 @@ export class WeatherMap {
     c.save();
     c.globalAlpha = layer.opacity;
     if (layer.kind === 'jet-axis') paintJetAxes(c, this.jetFeatures(layer), this, placedLabels);
-    else paintWindBarbs(c, this, grid, u, v, layer.barbDensity);
+    else paintWindBarbs(c, this, grid, u, v, layer.barbDensity, layer.color);
     c.restore();
   }
 
@@ -659,9 +659,9 @@ export class WeatherMap {
     c.restore();
   }
 
-  paintCoastLayer(tiles, opacity) {
+  paintCoastLayer(tiles, opacity, color) {
     if (opacity === 1) {
-      this.paintCoastlines(tiles, this.context);
+      this.paintCoastlines(tiles, this.context, color);
       return;
     }
     const raster = this.coastRaster ??= document.createElement('canvas');
@@ -670,14 +670,14 @@ export class WeatherMap {
     const coast = raster.getContext('2d');
     coast.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
     coast.clearRect(0, 0, this.width, this.height);
-    this.paintCoastlines(tiles, coast);
+    this.paintCoastlines(tiles, coast, color);
     this.context.save();
     this.context.globalAlpha = opacity;
     this.context.drawImage(raster, 0, 0, this.width, this.height);
     this.context.restore();
   }
 
-  paintCoastlines(tiles, c) {
+  paintCoastlines(tiles, c, color) {
     const [originX, originY] = this.pixel([0, 0]);
     const { scale } = this.view;
     const detailedCoasts = tiles.filter((tile) => tile.hasCoast);
@@ -685,7 +685,7 @@ export class WeatherMap {
     this.clipOutsideTiles(c, detailedCoasts);
     c.translate(originX, originY);
     c.scale(scale * LON_SCALE, -scale);
-    strokeCoastline(c, this.land, scale);
+    strokeCoastline(c, this.land, scale, color);
     c.restore();
     for (const tile of detailedCoasts) {
       c.save();
@@ -694,7 +694,7 @@ export class WeatherMap {
       c.clip();
       c.translate(originX, originY);
       c.scale(scale * LON_SCALE, -scale);
-      strokeCoastline(c, tile.coast, scale);
+      strokeCoastline(c, tile.coast, scale, color);
       c.restore();
     }
   }
@@ -842,7 +842,9 @@ export class WeatherMap {
   }
 
   paintContours(layer, tiles, placed, opacity, thermal, highlightedLabels) {
-    const features = this.contourFeatures(layer, thermal);
+    const contours = this.contourFeatures(layer, thermal);
+    const features = layer.color
+      ? { ...contours, style: { ...contours.style, levelColor: () => layer.color } } : contours;
     const c = this.context;
     c.save();
     c.globalAlpha = opacity + (features.style.opacityBoost ?? 0) * opacity * (1 - opacity);

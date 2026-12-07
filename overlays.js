@@ -5,7 +5,9 @@ export const THETA_E_INTERVAL = 3;
 export const TEMPERATURE_INTERVAL = 3;
 export const HUMIDITY_INTERVAL = 10;
 export const WIND_SPEED_INTERVAL = 5;
-export const WIND_PARTICLE_COLOR = '#e2fff2';
+export const EDITABLE_LAYER_COLORS = {
+  animation: '#e2fff2', barbs: '#111922', coastline: '#000000', pressure: '#e1e6ec', 'jet-guide': '#ffd05a',
+};
 export const JET_AXIS_MIN_KNOTS = 60;
 const highlightedContours = {
   'cold-isotherms': {
@@ -35,7 +37,7 @@ const highlightedContours = {
   },
   'jet-guide': {
     interval: 300, unit: 'm', colors: {
-      500: { 5400: '#ffd05a', 5700: '#ffd05a' },
+      500: { 5400: EDITABLE_LAYER_COLORS['jet-guide'], 5700: EDITABLE_LAYER_COLORS['jet-guide'] },
     },
   },
 };
@@ -486,7 +488,7 @@ export function paintPressureStamps(context, markers, showPressure) {
 
 function paintContourLines(context, bands, map, isMajor, {
   outline, width, majorOutline = 2.5, majorWidth = 1.25, outlineColor = '#111922ce', linearly = false,
-  majorColor = '#fff2c7', lineColor = '#e1e6ec', levelColor, dash = [],
+  majorColor = '#fff2c7', lineColor = EDITABLE_LAYER_COLORS.pressure, levelColor, dash = [],
 }) {
   context.lineJoin = 'round';
   context.lineCap = 'round';
@@ -521,10 +523,11 @@ function prepareContourLabels(context) {
   context.fillStyle = '#fff1d1';
 }
 
-export function paintIsobars(context, { bands, labels }, map, placed, markers) {
+export function paintIsobars(context, { bands, labels }, map, placed, markers, color) {
   context.save();
-  paintContourLines(context, bands, map, majorIsobar, { outline: 2, width: .85 });
+  paintContourLines(context, bands, map, majorIsobar, { outline: 2, width: .85, lineColor: color, majorColor: color });
   prepareContourLabels(context);
+  if (color) context.fillStyle = color;
   for (const { point, level } of labels) {
     const [x, y] = map.pixel(point);
     if (x < 20 || x > map.width - 20 || y < 11 || y > map.height - 10) continue;
@@ -622,27 +625,29 @@ export function paintHighlightedContourLabels(context, features, map, landMask, 
   context.setLineDash([]);
   context.lineWidth = 1.25;
   const labelFont = '700 12px system-ui';
-  const pressureFont = '650 9px system-ui';
+  const pressureFont = '650 7px system-ui';
   const pressure = features.style.labelPressure;
-  const pressureGap = 3;
+  const pressureGap = 2;
+  const labelTop = pressure ? 12 : 10;
   context.font = pressureFont;
-  const suffixWidth = pressure ? context.measureText(pressure).width + pressureGap : 0;
+  const suffixWidth = pressure ? Math.ceil(context.measureText(pressure).width) + pressureGap + 1 : 0;
   for (const [level, contours] of features.labelledBands) {
     const label = String(level).replace('-', '−');
     context.font = labelFont;
     const labelWidth = context.measureText(label).width;
-    const radiusX = Math.max(12, Math.ceil((labelWidth + suffixWidth) / 2) + 6);
+    const radiusX = Math.max(12, Math.ceil(labelWidth / 2) + 6);
+    const labelRight = radiusX + suffixWidth;
     const candidates = contours.flatMap((contour) => visibleContourAnchors(contour, map, radiusX + 15, 19))
       .sort((a, b) => a.distance - b.distance);
     const occupied = [...placed, ...reserved];
-    const allows = ({ x, y }) => !occupied.some(([px, py]) => Math.abs(px - x) < radiusX + 27 && Math.abs(py - y) < 20) &&
+    const allows = ({ x, y }) => !occupied.some(([px, py]) => px > x - radiusX - 27 && px < x + labelRight + 27 && Math.abs(py - y) < 20) &&
       !centers.some((marker) => nearPressureCenter(marker, x, y)) &&
-      !blocked.some(([left, top, right, bottom]) => x + radiusX > left && x - radiusX < right && y + 10 > top && y - 10 < bottom);
+      !blocked.some(([left, top, right, bottom]) => x + labelRight > left && x - radiusX < right && y + 10 > top && y - labelTop < bottom);
     const offshore = (gap) => candidates.find((point) => {
       const { x, y } = point;
       const marginX = radiusX + gap;
       const marginY = 10 + gap;
-      return x >= marginX && x < map.width - marginX && y >= marginY && y < map.height - marginY &&
+      return x >= marginX && x < map.width - labelRight - gap && y >= marginY && y < map.height - marginY &&
         allows(point) && clearOfLand(landMask, map.width, x, y, marginX, marginY);
     });
     const anchor = offshore(24) ?? offshore(10);
@@ -656,11 +661,18 @@ export function paintHighlightedContourLabels(context, features, map, landMask, 
     context.strokeStyle = color;
     context.stroke();
     context.fillStyle = '#fff0f3';
-    context.fillText(label, x - suffixWidth / 2, y);
+    context.fillText(label, x, y);
     if (pressure) {
+      context.save();
       context.font = pressureFont;
-      context.fillStyle = '#bfd3de';
-      context.fillText(pressure, x + (labelWidth + pressureGap) / 2, y - 1);
+      context.textAlign = 'left';
+      context.lineWidth = 1.4;
+      context.lineJoin = 'round';
+      context.strokeStyle = '#111922';
+      context.fillStyle = '#c8d7e0';
+      context.strokeText(pressure, x + radiusX + pressureGap, y - 7);
+      context.fillText(pressure, x + radiusX + pressureGap, y - 7);
+      context.restore();
     }
     placed.push([x, y]);
   }
@@ -721,7 +733,7 @@ for (let row = 0; row < BARB_TILE_SIZE; row += 1) {
   }
 }
 
-export function paintWindBarbs(context, map, grid, u, v, density = 100) {
+export function paintWindBarbs(context, map, grid, u, v, density = 100, color = EDITABLE_LAYER_COLORS.barbs) {
   const [west, south, dx, dy, width, height] = grid;
   const [originX, originY] = map.pixel([west, south]);
   const [nextX, nextY] = map.pixel([west + dx, south + dy]);
@@ -759,7 +771,7 @@ export function paintWindBarbs(context, map, grid, u, v, density = 100) {
   context.stroke(stems);
   context.stroke(flags);
   context.lineWidth = Math.max(.2, 1.4 * size);
-  context.strokeStyle = context.fillStyle = '#111922';
+  context.strokeStyle = context.fillStyle = color;
   context.stroke(stems);
   context.fill(flags);
   context.restore();
@@ -1253,7 +1265,7 @@ export class WindAnimation {
     document.removeEventListener('visibilitychange', this.visibilityChanged);
   }
 
-  setView(sample, opacity, frame, color = WIND_PARTICLE_COLOR) {
+  setView(sample, opacity, frame, color = EDITABLE_LAYER_COLORS.animation) {
     const { lon, lat, scale } = this.map.view;
     const view = [lon, lat, scale, this.map.canvas.width, this.map.canvas.height].join('/');
     const newField = frame !== this.frame || Boolean(sample) !== Boolean(this.sample);

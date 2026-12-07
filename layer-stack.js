@@ -1,8 +1,8 @@
 import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall } from './layers.js?v=snow-hue-one';
 import {
-  heightContourInterval, hasHighlightedContours, highlightedContourLegend, HUMIDITY_INTERVAL, ISOBAR_INTERVAL,
-  isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR, WIND_SPEED_INTERVAL,
-} from './overlays.js?v=forecast-navigation';
+  EDITABLE_LAYER_COLORS, heightContourInterval, hasHighlightedContours, highlightedContourLegend,
+  HUMIDITY_INTERVAL, ISOBAR_INTERVAL, isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_SPEED_INTERVAL,
+} from './overlays.js?v=layer-adjustment';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
@@ -127,6 +127,16 @@ function initialOpacity({ initialOpacity: value, field, kind }) {
   return value ?? (field === 'rain' ? 70 : kind === 'raster' ? 55 : 90);
 }
 
+function initialLayerColor({ kind, initialWindColor }) {
+  return initialWindColor ?? EDITABLE_LAYER_COLORS[kind];
+}
+
+function updateOpacityReadout(row, opacity) {
+  const label = opacity.value + '%';
+  row.querySelector('.overlay-strength').textContent = label;
+  row.querySelector('output').value = label;
+}
+
 function layerName(entry, level) {
   if (entry.domain === 'indices') return '指数 · ' + entry.name;
   return entry.domain === 'surface' ? 'Surface · ' + entry.name : level + ' hPa · ' + entry.name;
@@ -144,7 +154,6 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   const coastRow = byId('coast-weather-layer');
   const coast = { row: coastRow, kind: 'coastline', enabled: coastRow.querySelector('.overlay-enabled'),
     opacity: byId('coast-opacity'), up: coastRow.querySelector('.overlay-up'), down: coastRow.querySelector('.overlay-down') };
-  const coastOpacityValue = coastRow.querySelector('output');
   const layers = [coast];
   let automatic = true;
   let domainName = 'surface';
@@ -156,9 +165,10 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   let legendKey = '';
   let drag;
   bindOrder(coast);
+  bindColor(coast, '海岸線');
   coast.enabled.addEventListener('change', repaint);
   coast.opacity.addEventListener('input', () => {
-    coastOpacityValue.value = coast.opacity.value + '%';
+    updateOpacityReadout(coastRow, coast.opacity);
     repaint();
   });
   const resetOrder = coastRow.querySelector('.coast-order-reset');
@@ -174,15 +184,15 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
 
   function matchesPreset(preset) {
     if (preset.coastlineIndex !== undefined && (layers.indexOf(coast) !== preset.coastlineIndex ||
-      !coast.enabled.checked || coast.opacity.value !== coast.opacity.defaultValue)) return false;
+      !coast.enabled.checked || coast.opacity.value !== coast.opacity.defaultValue ||
+      coast.color.value !== initialLayerColor(coast))) return false;
     const weather = layers.filter((entry) => entry !== coast);
     return weather.length === preset.layers.length && preset.layers.every(({ domain, choice, level }, index) => {
       const entry = weather[index];
-      const windColor = choice.initialWindColor ?? WIND_PARTICLE_COLOR;
       return entry.enabled.checked && equivalent(entry, domain, choice, level?.toString()) &&
         entry.opacity.valueAsNumber === initialOpacity(choice) &&
         (entry.fillToggle?.checked ?? true) === (choice.initialFill ?? true) &&
-        [...(entry.windColors?.values() ?? [])].every((color) => color === windColor);
+        (!entry.color || entry.color.value === initialLayerColor(choice));
     });
   }
 
@@ -322,7 +332,8 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       layers.splice(coastlineIndex, 0, coast);
       coast.enabled.checked = true;
       coast.opacity.value = coast.opacity.defaultValue;
-      coastOpacityValue.value = coast.opacity.value + '%';
+      coast.color.value = initialLayerColor(coast);
+      updateOpacityReadout(coastRow, coast.opacity);
     }
     updateOrder();
   }
@@ -456,6 +467,17 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     return entry;
   }
 
+  function bindColor(entry, name) {
+    const initial = initialLayerColor(entry);
+    if (!initial) return;
+    const input = entry.row.querySelector('.overlay-color');
+    input.value = initial;
+    input.setAttribute('aria-label', name + 'の色');
+    input.parentElement.hidden = false;
+    input.addEventListener('input', repaint);
+    entry.color = input;
+  }
+
   function createEntry(domainName, choice, levelValue) {
     const id = idPrefix + 'weather-overlay-' + ++sequence;
     const row = rowTemplate.content.firstElementChild.cloneNode(true);
@@ -464,15 +486,14 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const enabled = find('.overlay-enabled');
     const opacity = find('.overlay-opacity');
     const opacityValue = find('output');
-    const color = find('.overlay-wind-color');
     const up = find('.overlay-up');
     const down = find('.overlay-down');
     const remove = find('.overlay-remove');
     const status = find('.overlay-status');
     const nameLabel = find('strong');
-    const scope = find('small');
+    const scope = find('.overlay-scope');
     const entry = {
-      ...choice, domain: domainName, level: levelValue, id, row, enabled, opacity, color, status, scope, up, down,
+      ...choice, domain: domainName, level: levelValue, id, row, enabled, opacity, status, scope, up, down,
     };
     row.dataset.domain = domainName;
     nameLabel.textContent = choice.name;
@@ -480,7 +501,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     find('summary').setAttribute('aria-label', choice.name + 'の設定');
     enabled.checked = true;
     opacity.value = initialOpacity(choice);
-    opacityValue.value = opacity.value + '%';
+    updateOpacityReadout(row, opacity);
     opacity.id = id + '-opacity';
     opacityValue.setAttribute('for', opacity.id);
     find('.overlay-opacity-label').htmlFor = opacity.id;
@@ -514,16 +535,9 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
         });
       }
     }
-    if (choice.kind === 'animation') {
-      entry.windColors = new Map();
-      color.parentElement.hidden = false;
-      color.addEventListener('input', () => {
-        entry.windColors.set(entry.colorLevel, color.value);
-        repaint();
-      });
-    }
+    bindColor(entry, layerName(entry, levelValue));
     opacity.addEventListener('input', () => {
-      opacityValue.value = opacity.value + '%';
+      updateOpacityReadout(row, opacity);
       repaint();
     });
     enabled.addEventListener('change', () => {
@@ -616,11 +630,6 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (entry.scope.textContent !== scope) {
       entry.scope.textContent = scope;
       entry.scope.title = scope;
-      if (entry.windColors) {
-        entry.colorLevel = level;
-        entry.color.value = entry.windColors.get(level) ?? entry.initialWindColor ?? WIND_PARTICLE_COLOR;
-        entry.color.setAttribute('aria-label', name + 'の色');
-      }
       for (const [control, action] of [
         [entry.enabled, '表示'], [entry.opacity, '濃さ'], [entry.up, '前面に移動'], [entry.down, '背面に移動'],
         [entry.row.querySelector('.overlay-remove'), '削除'],
@@ -702,14 +711,16 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   }
 
   function layerAppearance(entry) {
+    const color = entry.color?.value;
     return {
       opacity: entry.opacity.valueAsNumber / 100, contours: entry.contours, filled: entry.fillToggle?.checked ?? true,
-      windColor: entry.windColors ? entry.color.value : undefined, barbDensity: entry.density?.valueAsNumber,
+      color: color === EDITABLE_LAYER_COLORS[entry.kind] ? undefined : color, barbDensity: entry.density?.valueAsNumber,
     };
   }
 
   function coastView() {
-    return { kind: coast.kind, automatic, opacity: coast.enabled.checked ? coast.opacity.valueAsNumber / 100 : 0 };
+    return { kind: coast.kind, automatic, color: coast.color.value,
+      opacity: coast.enabled.checked ? coast.opacity.valueAsNumber / 100 : 0 };
   }
 
   function mapLayerView(entry, appearance, state, target, data, range) {

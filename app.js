@@ -1,5 +1,5 @@
-import { WeatherMap } from './map.js?v=forecast-navigation';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=forecast-navigation';
+import { WeatherMap } from './map.js?v=layer-adjustment';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=layer-adjustment';
 import { createPointProfile } from './point-profile.js?v=sounding-map-time';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 

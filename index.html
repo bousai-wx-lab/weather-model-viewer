@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=forecast-navigation">
-  <script src="app.js?v=forecast-navigation" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=layer-adjustment">
+  <script src="app.js?v=layer-adjustment" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -129,14 +129,14 @@
             <p class="hint archive-notice" id="overlay-archive-notice" role="status" hidden></p>
           </div>
           <section class="overlay-settings" id="overlay-settings" aria-labelledby="overlay-settings-heading">
-            <h4 id="overlay-settings-heading">描画順</h4>
+            <h4 id="overlay-settings-heading">レイヤー調整</h4>
             <p class="hint" id="overlay-order-hint">上ほど手前。左端のつまみをドラッグ。</p>
             <ol id="weather-layers" class="overlay-list" aria-label="気象レイヤー" aria-describedby="overlay-order-hint">
               <li class="overlay-row coast-weather-layer" id="coast-weather-layer">
                 <div class="overlay-row-heading">
                   <span class="overlay-drag" aria-hidden="true" title="ドラッグして並べ替え"></span>
                   <input class="overlay-enabled" type="checkbox" aria-label="海岸線を表示" checked>
-                  <div class="overlay-name"><strong>海岸線</strong></div>
+                  <div class="overlay-name"><strong>海岸線</strong><small>濃さ <span class="overlay-strength">100%</span></small></div>
                   <button class="overlay-up" type="button" aria-label="海岸線を前面に移動">↑</button>
                   <button class="overlay-down" type="button" aria-label="海岸線を背面に移動">↓</button>
                 </div>
@@ -144,6 +144,7 @@
                   <summary aria-label="海岸線の設定" title="海岸線の設定">⚙</summary>
                   <label for="coast-opacity">濃さ <output for="coast-opacity">100%</output></label>
                   <input class="overlay-opacity" id="coast-opacity" type="range" min="0" max="100" step="1" value="100">
+                  <label class="overlay-color-control" hidden>色 <input type="color" class="overlay-color"></label>
                   <button class="coast-order-reset" type="button">初期の描画順に戻す</button>
                 </details>
               </li>
@@ -358,7 +359,7 @@
       <div class="overlay-row-heading">
         <span class="overlay-drag" aria-hidden="true" title="ドラッグして並べ替え"></span>
         <input class="overlay-enabled" type="checkbox">
-        <div class="overlay-name"><strong></strong><small></small></div>
+        <div class="overlay-name"><strong></strong><small><span class="overlay-scope"></span><span>濃さ <span class="overlay-strength"></span></span></small></div>
         <button class="overlay-up" type="button">↑</button>
         <button class="overlay-down" type="button">↓</button>
         <button class="overlay-remove" type="button">×</button>
@@ -373,7 +374,7 @@
           <label>矢羽の密度 <output>0.8%</output></label>
           <input class="overlay-barb-density" type="range" min="0.1" max="100" step="0.1" value="0.8" aria-valuetext="0.8%">
         </div>
-        <label class="wind-color-control" hidden>風の色 <input type="color" class="overlay-wind-color"></label>
+        <label class="overlay-color-control" hidden>色 <input type="color" class="overlay-color"></label>
         <fieldset class="element-group rain-period overlay-rain-period" hidden>
           <legend>積算期間（日本時間）</legend>
           <label>開始 <select class="overlay-rain-start" disabled></select></label>
@@ -417,7 +418,7 @@
     <p>Upperの「気温」は色分けと3℃間隔の等温線、「相対湿度」は色分けと10%刻みの等値線を重ねます。「風速」の等風速線は5 m/s間隔で、300・250 hPaでは20 kt間隔です。地点表示には最寄りのモデル格子の値を使います。</p>
     <p>Upperの「等高度線」は高度の色分けと線を重ねます。間隔は500 hPaとそれより上空では30 m、500 hPaより下層では10 mです。500 hPaでは5400 m線と5700 m線を太く表示します。高度の色分けは歯車から切り替えられます。</p>
     <p>「矢羽」と「流線」は、Surfaceでは地上10 m、Upperでは選んだ気圧面の風を重ねます。矢羽根の軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。「矢羽の密度」は元の格子のうち描く割合で、初期値は0.8%です。100%では元の全格子に描きます。MSMの地上風の格子間隔は約5 kmです。</p>
-    <p>「流線」は粒子の動きで風を示し、歯車から色を設定できます。</p>
+    <p>「流線」は粒子の動きで風を示します。流線・矢羽・等圧線・海岸線・ジェット目安は、レイヤー調整の歯車から色を選べます。</p>
     <p>重ね合わせでは、Surface・Upper・指数からレイヤーを選び、表示のオン・オフと濃さを個別に設定できます。各レイヤーの濃さは0〜100%で調整でき、0%で透明になります。一覧で上にある気象レイヤーほど手前に描きます。海岸線は初期状態で着色の手前、等圧線などの線や数値・スタンプの奥に描きます。左端のつまみや↑・↓で順番を変え、歯車から濃さを調整できます。同じモデル・初期値・対象時刻の予報を使います。</p>
     <p>地上の降水量、等圧線、L・Hスタンプ、全・上層・中層・下層の雲量は、Surface・Upperのレイヤーと同時に表示できます。降水量はMSMが直前1時間、GSMが直前6時間です。</p>
     <p>「クイック」では、地上の降水量・全雲量・等圧線・L/Hスタンプ、850・925・950 hPaの相当温位、500 hPaの相対渦度・等高度線・寒気の等温線、700 hPaの鉛直流、850 hPaの寒気の等温線を各ボタンでオン・オフできます。寒気の等温線は、500 hPaでは−27〜−45 ℃、850 hPaでは0〜−9 ℃を3 ℃刻みの太点線で重ねます。GSMの相当温位は配信のある850・925 hPaをクイックで選べます。</p>
