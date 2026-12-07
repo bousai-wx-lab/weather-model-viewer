@@ -7,17 +7,44 @@ export const HUMIDITY_INTERVAL = 10;
 export const WIND_SPEED_INTERVAL = 5;
 export const WIND_PARTICLE_COLOR = '#e2fff2';
 export const JET_AXIS_MIN_KNOTS = 60;
-const COLD_ISOTHERM_COLORS = {
-  500: {
-    '-27': '#c3e5ff', '-30': '#a9d3ff', '-33': '#8cbaff', '-36': '#729fff',
-    '-39': '#5983ef', '-42': '#4b63df', '-45': '#3947c4',
+const highlightedContours = {
+  'cold-isotherms': {
+    interval: TEMPERATURE_INTERVAL, unit: '℃', colors: {
+      500: {
+        '-27': '#c3e5ff', '-30': '#a9d3ff', '-33': '#8cbaff', '-36': '#729fff',
+        '-39': '#5983ef', '-42': '#4b63df', '-45': '#3947c4',
+      },
+      700: { '-24': '#c3e5ff', '-27': '#8cbef4', '-30': '#5f87de', '-33': '#3f52c5' },
+      850: { 0: '#ffbbcf', '-3': '#fb94b1', '-6': '#fa6180', '-9': '#f13a4f' },
+    },
   },
-  850: { 0: '#ffbbcf', '-3': '#fb94b1', '-6': '#fa6180', '-9': '#f13a4f' },
+  'warm-isotherms': {
+    interval: TEMPERATURE_INTERVAL, unit: '℃', colors: {
+      850: { 15: '#ffe0a3', 18: '#ffb457', 21: '#fa793c', 24: '#ed442f' },
+    },
+  },
+  'rain-theta-e': {
+    interval: 6, unit: 'K', colors: {
+      850: { 330: '#ffe9b0', 336: '#ffd477', 342: '#ffaf54', 348: '#ff8738', 354: '#f86031', 360: '#ed352c' },
+    },
+  },
+  'pacific-high': {
+    interval: 60, unit: 'm', colors: {
+      500: { 5820: '#ffd077', 5880: '#ff9e45', 5940: '#f04c32' },
+    },
+  },
+  'jet-guide': {
+    interval: 300, unit: 'm', colors: {
+      500: { 5400: '#ffd05a', 5700: '#ffd05a' },
+    },
+  },
 };
-export const COLD_ISOTHERM_LEVELS = Object.keys(COLD_ISOTHERM_COLORS).map(Number);
+export const isHighlightedContour = (kind) => Object.hasOwn(highlightedContours, kind);
+export const hasHighlightedContours = (kind, pressure) => Boolean(highlightedContours[kind]?.colors[pressure]);
 
-export function coldIsothermLegend(pressure) {
-  return Object.keys(COLD_ISOTHERM_COLORS[pressure]).map((value) => value.replace('-', '−')).join('・') + ' ℃';
+export function highlightedContourLegend(kind, pressure) {
+  const { colors, unit } = highlightedContours[kind];
+  return Object.keys(colors[pressure]).map((value) => value.replace('-', '−')).join('・') + ' ' + unit;
 }
 
 export const heightContourInterval = (level) => level <= 500 ? 30 : 10;
@@ -176,15 +203,16 @@ export function windSpeedContourFeatures(grid, u, v) {
   return fieldContourFeatures(grid, smoothThermalGrid(grid, speed, 1), 'wind');
 }
 
-export function coldIsothermFeatures(grid, values, pressure) {
-  const colors = COLD_ISOTHERM_COLORS[pressure];
-  const temperatures = Object.keys(colors).map(Number);
-  const bands = gridContours(grid, values, TEMPERATURE_INTERVAL, Math.min(...temperatures), Math.max(...temperatures));
+export function highlightedContourFeatures(grid, values, kind, pressure) {
+  const { colors: colorsByPressure, interval } = highlightedContours[kind];
+  const colors = colorsByPressure[pressure];
+  const thresholds = Object.keys(colors).map(Number);
+  const bands = gridContours(grid, values, interval, Math.min(...thresholds), Math.max(...thresholds));
   const style = {
     levelColor: (value) => colors[value],
     outline: 4.5, width: 2.5, dash: [5, 5],
   };
-  return upperContourFeatures(bands, () => false, TEMPERATURE_INTERVAL, style);
+  return upperContourFeatures(bands, () => false, interval, style);
 }
 
 export function isotachFeatures(grid, u, v) {
@@ -585,7 +613,7 @@ export function paintUpperContours(context, { bands, isMajor, labelledBands, sty
   context.restore();
 }
 
-export function paintColdIsothermLabels(context, features, map, landMask, placed, centers, blocked, opacity, reserved = []) {
+export function paintHighlightedContourLabels(context, features, map, landMask, placed, centers, blocked, opacity, reserved = []) {
   if (!landMask) return;
   context.save();
   context.globalAlpha = opacity;

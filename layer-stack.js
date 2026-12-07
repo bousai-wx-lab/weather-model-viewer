@@ -1,8 +1,8 @@
 import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall } from './layers.js?v=snow-hue-one';
 import {
-  COLD_ISOTHERM_LEVELS, coldIsothermLegend, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
-  HUMIDITY_INTERVAL, WIND_PARTICLE_COLOR, WIND_SPEED_INTERVAL,
-} from './overlays.js?v=upper-contours';
+  heightContourInterval, hasHighlightedContours, highlightedContourLegend, HUMIDITY_INTERVAL, ISOBAR_INTERVAL,
+  isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR, WIND_SPEED_INTERVAL,
+} from './overlays.js?v=summer-contours';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
@@ -33,6 +33,10 @@ const options = {
     withContours('upper_temperature'), withContours('upper_humidity'),
     ...['wet_area', 'omega', 'vorticity'].map(filled),
     { field: 'upper_temperature', name: '寒気の等温線', kind: 'cold-isotherms' },
+    { field: 'upper_temperature', name: '暖気の等温線', kind: 'warm-isotherms' },
+    { field: 'theta_e', name: '大雨監視用の相当温位', kind: 'rain-theta-e' },
+    { field: 'height', name: '太平洋高気圧', kind: 'pacific-high' },
+    { field: 'height', name: 'ジェット目安', kind: 'jet-guide' },
     ...windOptions.map((choice) => choice.kind === 'raster' ? { ...choice, contours: true } : choice),
   ],
 };
@@ -84,7 +88,7 @@ export const WEATHER_PRESETS = {
 };
 
 function available({ field, kind }, level, modelKey, forecast) {
-  if (kind === 'cold-isotherms') return COLD_ISOTHERM_LEVELS.includes(level);
+  if (isHighlightedContour(kind)) return hasHighlightedContours(kind, level);
   if (['theta_e', 'upper_humidity', 'wet_area'].includes(field) && level < 300) return false;
   if (field.endsWith('vorticity') && level !== 500) return false;
   if (field === 'shortwave' && modelKey !== 'msm') return false;
@@ -452,7 +456,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     opacity.id = id + '-opacity';
     opacityValue.setAttribute('for', opacity.id);
     find('.overlay-opacity-label').htmlFor = opacity.id;
-    if (choice.field === 'height') {
+    if (choice.field === 'height' && choice.kind === 'raster') {
       const control = find('.overlay-height-fill');
       entry.fillToggle = control.querySelector('input');
       entry.fillToggle.checked = choice.initialFill ?? true;
@@ -767,9 +771,9 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (entry.field === 'pw') return '地表〜300 hPa · 推定（mm）';
     if (entry.kind === 'pressure') return ISOBAR_INTERVAL + ' hPa間隔';
     if (entry.kind === 'pressure-stamps') return '高・低気圧の中心';
+    if (isHighlightedContour(entry.kind)) return highlightedContourLegend(entry.kind, view.level) + '（太点線）';
     if (entry.field === 'height') return heightContourInterval(view.level) + ' m間隔';
     if (entry.kind === 'barbs') return '短5・長10・旗50 kt';
-    if (entry.kind === 'cold-isotherms') return coldIsothermLegend(view.level) + '（太点線）';
     if (entry.field === 'wet_area') return 'T−Td < 3 ℃ · 露点に近いほど白';
     if (entry.field === 'omega') return 'Pa/s · 負が上昇、正が下降';
     if (entry.contours) {

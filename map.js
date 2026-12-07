@@ -1,10 +1,11 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=marine-sounding';
 import { elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=snow-hue-one';
 import {
-  coldIsothermFeatures, fieldContourFeatures, heightFeatures, isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintColdIsothermLabels, paintIsobars, paintJetAxes, paintPressureStamps,
-  paintUpperContours, paintWindBarbs,
+  fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
+  isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
+  paintIsobars, paintJetAxes, paintPressureStamps, paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, visiblePressureCenters, WindAnimation, windSampler, windSpeedContourFeatures,
-} from './overlays.js?v=upper-contours';
+} from './overlays.js?v=summer-contours';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -447,8 +448,8 @@ export class WeatherMap {
     const stamps = stack.find((layer) => layer.kind === 'pressure-stamps' && layer.opacity > 0);
     const centers = stamps ? visiblePressureCenters(this.contourFeatures(stamps).centers, this) : [];
     const isobars = stack.some((layer) => layer.kind === 'pressure' && layer.opacity > 0);
-    const cold = stack.some((layer) => layer.kind === 'cold-isotherms')
-      ? this.coldLabelPlacement(stack, tiles, centers) : null;
+    const highlightedLabels = stack.some((layer) => isHighlightedContour(layer.kind))
+      ? this.highlightedLabelPlacement(stack, tiles, centers) : null;
     const canvases = [];
     const activeAnimations = new Set();
     let staticCount = 0;
@@ -504,7 +505,7 @@ export class WeatherMap {
           if (layer.kind === 'pressure') paintIsobars(c, this.contourFeatures(layer), this, placed, centers);
           c.restore();
         } else {
-          this.paintContours(layer, tiles, placed, layer.opacity, undefined, cold);
+          this.paintContours(layer, tiles, placed, layer.opacity, undefined, highlightedLabels);
         }
       }
     } finally {
@@ -542,7 +543,7 @@ export class WeatherMap {
     return context;
   }
 
-  coldLabelPlacement(stack, tiles, centers) {
+  highlightedLabelPlacement(stack, tiles, centers) {
     const mapBox = this.canvas.getBoundingClientRect();
     const blocked = [...this.canvas.parentElement.querySelectorAll('.map-caption, .map-buttons, .map-bottom, #map-message')]
       .filter((control) => !control.hidden).map((control) => {
@@ -827,28 +828,28 @@ export class WeatherMap {
   }
 
   contourFeatures({ element: type, grid, fields, frame, level, kind }, thermal) {
-    const cold = kind === 'cold-isotherms';
+    const highlighted = isHighlightedContour(kind);
     const fieldKey = type + '/' + frame;
-    const key = cold ? kind + '/' + fieldKey : fieldKey;
+    const key = highlighted ? kind + '/' + fieldKey : fieldKey;
     return recentDrawing(this.contours, key, 40, () => {
       if (type === 'pressure') return pressureFeatures(grid, fields.pressure);
-      if (type === 'height') return heightFeatures(grid, fields.height, level);
+      if (type === 'height' && !highlighted) return heightFeatures(grid, fields.height, level);
       if (type === 'wind') return windSpeedContourFeatures(grid, fields.u, fields.v);
       const display = thermal ?? this.images.get(fieldKey)?.thermal ??
         smoothThermalGrid(grid, fields[type], elementScale(type, level).scale);
-      return cold ? coldIsothermFeatures(grid, display, level) : fieldContourFeatures(grid, display, type);
+      return highlighted ? highlightedContourFeatures(grid, display, kind, level) : fieldContourFeatures(grid, display, type);
     });
   }
 
-  paintContours(layer, tiles, placed, opacity, thermal, coldPlacement) {
+  paintContours(layer, tiles, placed, opacity, thermal, highlightedLabels) {
     const features = this.contourFeatures(layer, thermal);
     const c = this.context;
     c.save();
     c.globalAlpha = opacity + (features.style.opacityBoost ?? 0) * opacity * (1 - opacity);
-    if (layer.kind === 'cold-isotherms') {
-      const { mask, centers: pressureMarks, blocked, reserved } = coldPlacement;
+    if (isHighlightedContour(layer.kind)) {
+      const { mask, centers: pressureMarks, blocked, reserved } = highlightedLabels;
       paintUpperContours(c, features, this, null, placed);
-      paintColdIsothermLabels(c, features, this, mask, placed, pressureMarks, blocked, opacity, reserved);
+      paintHighlightedContourLabels(c, features, this, mask, placed, pressureMarks, blocked, opacity, reserved);
     } else {
       paintUpperContours(c, features, this, this.contourLandMask(tiles), placed);
     }
