@@ -1,6 +1,6 @@
 import { WeatherMap } from './map.js?v=barb-density';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=barb-density';
-import { createPointProfile } from './point-profile.js?v=virtual-temperature';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=sounding-map-time';
+import { createPointProfile } from './point-profile.js?v=sounding-map-time';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
 const byId = (id) => document.getElementById(id);
@@ -39,6 +39,7 @@ let forecasts;
 let selectedPoint;
 let pointPane;
 let profilePane;
+let profileMapSession;
 let mapGeometry;
 const runCatalogs = new Map();
 let runListKey;
@@ -77,9 +78,11 @@ const profileMap = new WeatherMap(byId('profile-map'), byId('profile-map-annotat
     reset: () => { if (profileMap.pin) profileMap.centerOn(profileMap.pin); },
   });
 const profile = createPointProfile(byId('profile-dialog'), archiveModule, jstProfile, () => {
+  profileMapSession?.controller?.abort();
+  profileMapSession = undefined;
   profilePane?.map.setPin(null);
   if (profilePane?.profileMode.getAttribute('aria-pressed') === 'true') profilePane.canvas.focus({ preventScroll: true });
-}, (point) => profilePane.map.seaAt(point));
+}, (point) => profilePane.map.seaAt(point), updateProfileMapTime);
 byId('profile-map-zoom-in').addEventListener('click', () => profileMap.zoom(1.45));
 byId('profile-map-zoom-out').addEventListener('click', () => profileMap.zoom(1 / 1.45));
 
@@ -761,7 +764,7 @@ function showHover(pane, point, pixels) {
 }
 
 function selectPoint(pane, point) {
-  const { profileMode, map, get, model, modelKey, timeFrames, index } = pane;
+  const { profileMode, map, model, modelKey, timeFrames, index } = pane;
   if (!model || !timeFrames[index]) return;
   if (profileMode.getAttribute('aria-pressed') === 'true') {
     clearPoint(false);
@@ -771,7 +774,8 @@ function selectPoint(pane, point) {
     profileMap.copyDisplayFrom(map);
     profileMap.centerOn(point, map.view.scale);
     profileMap.setPin(point);
-    byId('profile-map-context').textContent = get('caption-model').textContent + ' · ' + get('period').textContent;
+    profileMapSession?.controller?.abort();
+    profileMapSession = { label: MODEL[modelKey].label, frame: pane.stack.captureMap(layerState(pane)) };
     profile.open({ point, key: modelKey, run: model.run, interval: overlayForecast(pane, 'surface')?.interval ?? model.interval,
       label: MODEL[modelKey].label, coordinates: coords(point), hour: ft(timeFrames[index], model) });
     return;
@@ -782,6 +786,22 @@ function selectPoint(pane, point) {
   selectedPoint = point;
   renderPoint();
   map.setPin(point, true);
+}
+
+function updateProfileMapTime(end, hour) {
+  const session = profileMapSession;
+  if (!session || session.end === end) return;
+  session.end = end;
+  session.controller?.abort();
+  session.controller = new AbortController();
+  session.frame(end, session.controller.signal, (layers, loading, failed) => {
+    profileMap.setLayers(layers);
+    const context = session.label + ' · FT' + hour + (layers.some((layer) => layer.interpolated) ? ' · 上層内挿' : '') +
+      ' · ' + jst(end) + ' JST';
+    const status = loading ? ' · 読み込み中' : failed ? ' · 一部の地図データを取得できません' : '';
+    byId('profile-map-context').textContent = context + status;
+    byId('profile-map').setAttribute('aria-label', '地点地図 ' + context);
+  });
 }
 
 function selectProfileLocation(point) {

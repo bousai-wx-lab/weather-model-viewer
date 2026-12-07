@@ -210,7 +210,7 @@ function valuesFor(element, { level, fields }, hours) {
   });
 }
 
-export function createPointProfile(dialog, archiveModule, formatTime, onClose, seaAt = async () => false) {
+export function createPointProfile(dialog, archiveModule, formatTime, onClose, seaAt, onTimeChange) {
   const get = (id) => document.getElementById(id);
   const levelLimit = get('profile-level-limit');
   const moistureRows = get('profile-moisture-rows');
@@ -552,6 +552,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     previous.disabled = next.disabled = true;
     get('profile-ft').textContent = '';
     if (!dialog.open) dialog.showModal();
+    notifyTime();
     load();
   }
 
@@ -698,6 +699,12 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     table.tHead.replaceChildren(heading);
   }
 
+  function notifyTime() {
+    const hour = session.hours[session.position];
+    const end = new Date(session.run + hour * HOUR).toISOString().slice(0, 16) + 'Z';
+    onTimeChange(end, hour);
+  }
+
   function timeLabel(hour, { compact = false, zone = '' } = {}) {
     const timestamp = new Date(session.run + hour * HOUR);
     const time = document.createElement('time');
@@ -834,8 +841,11 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       buttons.get(marked)?.setAttribute('aria-current', 'time');
       active = marked;
     }
-    if (session.position !== position) cancelParcelEdit();
-    session.position = position;
+    if (session.position !== position) {
+      cancelParcelEdit();
+      session.position = position;
+      notifyTime();
+    }
     const hour = session.hours[position];
     get('profile-ft').replaceChildren(...timeLabel(hour, { zone: ' JST' }));
     previous.disabled = !clock.some((i) => i < position);

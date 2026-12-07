@@ -511,8 +511,12 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       ' JST · ' + hours + '時間積算' + (snowfall ? '（cm、推定）' : '（mm）');
   }
 
+  function layerShown(entry) {
+    return entry.enabled.checked && entry.opacity.valueAsNumber > 0;
+  }
+
   function layerTarget(entry, state) {
-    if (!entry.enabled.checked || !state || entry.opacity.valueAsNumber === 0) return { reason: '' };
+    if (!state) return { reason: '' };
     if (state.end === state.run && needsElapsedTime(entry.field)) return { reason: '' };
     const level = Number(entry.level) || undefined;
     const forecast = state[entry.domain];
@@ -531,7 +535,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   function prefetchRequests(state) {
     const requests = [];
     for (const entry of layers) {
-      if (entry === coast || entry.domain === 'indices') continue;
+      if (entry === coast || entry.domain === 'indices' || !layerShown(entry)) continue;
       const { request, isPeriod } = layerTarget(entry, state);
       if (!request || isPeriod || readFields(request)) continue;
       if (requests.some(({ model, element, level }) =>
@@ -544,7 +548,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
 
   function isWaiting(state) {
     return layers.some((entry) => {
-      if (entry === coast) return false;
+      if (entry === coast || !layerShown(entry)) return false;
       const { request, isPeriod } = layerTarget(entry, state);
       return request && !isPeriod && !entry.load?.failed && !readFields(request);
     });
@@ -579,7 +583,8 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     }
     entry.displayName = name;
     entry.interval = undefined;
-    const { forecast, isPeriod, isIndex, position, request, reason } = layerTarget(entry, state);
+    const target = layerShown(entry) ? layerTarget(entry, state) : { reason: '' };
+    const { forecast, isPeriod, isIndex, request, reason } = target;
     if (!forecast) {
       if (entry.load?.controller && !entry.load.fields) {
         entry.load.controller.abort();
@@ -589,8 +594,6 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       return null;
     }
     entry.interval = forecast.interval;
-    const source = isPeriod ? forecast.rain_series :
-      level ? forecast.levels[level] : forecast.layers;
     const archiveEnd = request.end;
     if (entry.load?.forecast !== forecast || entry.load?.level !== level || entry.load?.archiveEnd !== archiveEnd) {
       entry.load?.controller?.abort();
@@ -625,33 +628,111 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       setStatus(entry, entry.load.failed || '読み込み中');
       return null;
     }
-    const fields = isPeriod || archiveEnd ? entry.load.fields :
-      elementFrame(forecast, position, entry.field, entry.load.fields);
-    const hasData = entry.field === 'wind' ? fields.u && fields.v
-      : entry.field === 'rain_snow' ? fields.rain && fields.snow : fields[entry.field];
-    if (!hasData) {
+    const view = mapLayerView(entry, layerAppearance(entry), state, target, entry.load.fields, entry.load.range);
+    if (!view) {
       setStatus(entry, 'この予報時刻のデータなし');
       return null;
     }
     setStatus(entry, '');
-    const interpolated = state.key === 'msm' && entry.domain !== 'surface' &&
-      (Date.parse(state.end) - Date.parse(state.run)) % 10_800_000 !== 0;
-    const time = isPeriod ? entry.load.range.join('-') : state.end;
     return {
-      id: entry.id, name, kind: entry.kind, element: entry.field, opacity: entry.opacity.valueAsNumber / 100,
-      contours: entry.contours, periodLabel: entry.load.periodLabel,
-      windColor: entry.windColors ? entry.color.value : undefined,
-      barbDensity: entry.density?.valueAsNumber, level, grid: fields.grid ?? forecast.grid,
-      frame: ['overlay', state.key, forecast.run, time, level, source?.sha256].join('/'),
-      fields, hideMissing: true, interpolated,
+      ...view, name, periodLabel: entry.load.periodLabel,
       fieldsAt(end) {
-        if (end === state.end) return fields;
+        if (end === state.end) return view.fields;
         if (isPeriod || (end === state.run && needsElapsedTime(entry.field))) return null;
         const at = forecast.frames.findIndex((frame) => frame.end === end);
         if (isIndex || forecast.archive || at < 0) return readFields({ ...request, end });
         const series = readFields({ ...request, end: undefined });
         return series ? elementFrame(forecast, at, entry.field, series) : null;
       },
+    };
+  }
+
+  function layerAppearance(entry) {
+    return {
+      opacity: entry.opacity.valueAsNumber / 100, contours: entry.contours,
+      windColor: entry.windColors ? entry.color.value : undefined, barbDensity: entry.density?.valueAsNumber,
+    };
+  }
+
+  function coastView() {
+    return { kind: coast.kind, automatic, opacity: coast.enabled.checked ? coast.opacity.valueAsNumber / 100 : 0 };
+  }
+
+  function mapLayerView(entry, appearance, state, target, data, range) {
+    const { forecast, position, isPeriod, request } = target;
+    const level = request.level;
+    const fields = isPeriod || request.end ? data : elementFrame(forecast, position, entry.field, data);
+    const hasData = entry.field === 'wind' ? fields.u && fields.v
+      : entry.field === 'rain_snow' ? fields.rain && fields.snow : fields[entry.field];
+    if (!hasData) return null;
+    const source = isPeriod ? forecast.rain_series : level ? forecast.levels[level] : forecast.layers;
+    const time = isPeriod ? range.join('-') : state.end;
+    const interpolated = state.key === 'msm' && !isPeriod && entry.domain !== 'surface' &&
+      (Date.parse(state.end) - Date.parse(state.run)) % 10_800_000 !== 0;
+    return {
+      ...appearance, id: entry.id, kind: entry.kind, element: entry.field, level, grid: fields.grid ?? forecast.grid,
+      frame: ['overlay', state.key, forecast.run, time, level, source?.sha256].join('/'),
+      fields, hideMissing: true, interpolated,
+    };
+  }
+
+  function captureMap(state) {
+    const resolvers = layers.slice().reverse().flatMap((entry) => {
+      if (entry === coast) {
+        const view = coastView();
+        return [() => view];
+      }
+      if (!layerShown(entry)) return [];
+      const { id, kind, field, domain, level } = entry;
+      const layer = { id, kind, field, domain, level };
+      const appearance = layerAppearance(entry);
+      if (field === 'rain_total' || field === 'snow_total') {
+        const startEnd = state.end === state.run
+          ? state[domain]?.frames.find(({ end }) => end !== state.run)?.end : state.end;
+        const target = startEnd ? layerTarget(layer, { ...state, end: startEnd }) : null;
+        if (!target?.isPeriod) return [];
+        const { forecast } = target;
+        const loaded = entry.load?.forecast === forecast ? entry.load : null;
+        const range = loaded?.range?.slice();
+        let fixed = range && loaded.fields ? mapLayerView(layer, appearance, state, target, loaded.fields, range) : undefined;
+        return [(at) => {
+          if (at.end === at.run) return null;
+          fixed ??= loadPeriod(forecast, state.key, field).then((series) => {
+            const { start, end } = defaultRainPeriod(series.times, forecast.interval, state.end);
+            const selected = range ?? [start, end];
+            const total = field === 'snow_total' ? totalSnowfall : totalPrecipitation;
+            return mapLayerView(layer, appearance, state, target, { [field]: total(series, ...selected) }, selected);
+          }).catch((error) => {
+            fixed = undefined;
+            throw error;
+          });
+          return fixed;
+        }];
+      }
+      return [(at, signal) => {
+        const frame = layerTarget(layer, at);
+        if (!frame.request) return null;
+        const makeView = (data) => mapLayerView(layer, appearance, at, frame, data);
+        const ready = readFields(frame.request);
+        return ready ? makeView(ready) :
+          loadFields(frame.request, at.key, frame.isIndex ? signal : undefined).then(makeView);
+      }];
+    });
+    return (end, signal, render) => {
+      const at = { ...state, end };
+      const views = [];
+      const pending = [];
+      for (const [index, resolver] of resolvers.entries()) {
+        const result = resolver(at, signal);
+        if (result instanceof Promise) pending.push(result.then((view) => { views[index] = view; }));
+        else views[index] = result;
+      }
+      render(views.filter(Boolean), pending.length > 0, false);
+      if (pending.length) {
+        Promise.allSettled(pending).then((results) => {
+          if (!signal.aborted) render(views.filter(Boolean), false, results.some(({ status }) => status === 'rejected'));
+        });
+      }
     };
   }
 
@@ -683,7 +764,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (arrangeCoastline()) updateOrder();
     else updateSelector();
     const views = layers.map((entry) => {
-      if (entry === coast) return { kind: coast.kind, automatic, opacity: coast.enabled.checked ? coast.opacity.valueAsNumber / 100 : 0 };
+      if (entry === coast) return coastView();
       return resolve(entry, state);
     });
     const visible = layers.flatMap((entry, i) => {
@@ -734,5 +815,5 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   }
 
   updateOrder();
-  return { prepare, prefetchRequests, isWaiting, clearLayers, replaceOverlays, matchesPreset, hasWeatherLayers: () => layers.length > 1 };
+  return { prepare, captureMap, prefetchRequests, isWaiting, clearLayers, replaceOverlays, matchesPreset, hasWeatherLayers: () => layers.length > 1 };
 }

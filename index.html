@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=map-playback">
-  <script src="app.js?v=map-playback" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=sounding-map-time">
+  <script src="app.js?v=sounding-map-time" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -265,9 +265,9 @@
       <section class="profile-figure" id="profile-graphs" aria-label="グラフ">
         <div class="profile-graph-toolbar">
           <div class="profile-time" role="group" aria-label="グラフの予報時刻">
-            <button id="profile-prev" type="button">前のFT</button>
+            <button id="profile-prev" class="forecast-step forecast-step-back" type="button" aria-label="前のFT" title="前のFT" disabled></button>
+            <button id="profile-next" class="forecast-step" type="button" aria-label="次のFT" title="次のFT" disabled></button>
             <output id="profile-ft" aria-live="polite"></output>
-            <button id="profile-next" type="button">次のFT</button>
           </div>
           <div class="profile-graph-actions">
             <button id="profile-context-toggle" type="button" aria-controls="profile-context" aria-expanded="true" hidden>解析・地図を折りたたむ</button>
@@ -311,7 +311,7 @@
         <label class="profile-sounding-format" hidden>形式
           <select>
             <option value="emagram">エマグラム</option>
-            <option value="skew-t">Skew‑T log‑P</option>
+            <option value="skew-t" selected>Skew‑T log‑P</option>
             <option value="stuve">Stüve</option>
           </select>
         </label>
@@ -374,7 +374,7 @@
     <p>初期値はモデル計算の開始時刻です。右の「最新」で、選択中のモデルと地上・上層の最新の初期値に戻れます。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
     <p>「期間総降雪量」は、指定した期間の各時刻の降水量と地上気温から推定した降雪量を積算します。単位はcmです。途中に降雪量を推定できない時間帯がある格子は灰色で表示します。</p>
-    <p>「Sounding」を選んで地図をクリックすると、同じモデル・初期値のFT0〜39を右から左へ並べた表が開きます。表のみ・Soundingのみ・両方を選べます。Soundingのみの初期表示は100 hPaまでです。解析結果と地点地図を折りたたむと、グラフに画面幅を使えます。「グラフを追加」で別の要素を並べられます。地点地図にはSoundingを開いたときの気象レイヤーを表示し、クリック・タップで解析地点を変更できます。「形式」でエマグラム・Skew‑T log‑P・Stüveを切り替えられます。グラフはホイールで拡大・縮小し、拡大後はドラッグで移動できます。カーソルを置くと値と軸への補助線が出ます。降水・降雪・地上気圧は表で確認できます。地上気圧は海面更正気圧・気温・モデル格子の標高から推定します。「表に地点標高相当の気圧」を選ぶと、クリック地点の国土地理院の標高を挟む気圧面の高度から、同じ標高での気圧を内挿して表示します。グラフでは選んだ時刻のモデル高度を赤い km 目盛りで気圧軸に併記します。表のみ・両方の初期表示は500 hPaまでです。高層の表示範囲は500・300・100 hPaから選べます。MSMの高層は前後の3時間値がそろう区間を1時間刻みに内挿し、風は東西・南北成分から風向・風速を求めます。GSMは6時間刻みです。</p>
+    <p>「Sounding」を選んで地図をクリックすると、同じモデル・初期値のFT0〜39を右から左へ並べた表が開きます。表のみ・Soundingのみ・両方を選べます。Soundingのみの初期表示は100 hPaまでです。解析結果と地点地図を折りたたむと、グラフに画面幅を使えます。「グラフを追加」で別の要素を並べられます。地点地図にはSoundingを開いたときの気象レイヤーを選択中のFTで表示し、クリック・タップで解析地点を変更できます。「形式」の初期設定はSkew‑T log‑Pで、エマグラム・Stüveにも切り替えられます。グラフはホイールで拡大・縮小し、拡大後はドラッグで移動できます。カーソルを置くと値と軸への補助線が出ます。降水・降雪・地上気圧は表で確認できます。地上気圧は海面更正気圧・気温・モデル格子の標高から推定します。「表に地点標高相当の気圧」を選ぶと、クリック地点の国土地理院の標高を挟む気圧面の高度から、同じ標高での気圧を内挿して表示します。グラフでは選んだ時刻のモデル高度を赤い km 目盛りで気圧軸に併記します。表のみ・両方の初期表示は500 hPaまでです。高層の表示範囲は500・300・100 hPaから選べます。MSMの高層は前後の3時間値がそろう区間を1時間刻みに内挿し、風は東西・南北成分から風向・風速を求めます。GSMは6時間刻みです。</p>
     <p>白い破線は選んだ出発点から持ち上げるパーセルです。陸上のSFCでは国土地理院の標高を高層のジオポテンシャル高度に対応させ、1000 hPa面より低い地点では気温を使って地表気圧を推定します。海上のSFCは標高0 mとし、選択地点に近い海上のモデル格子から、同じ時刻の海面更正気圧と2 m気温・湿度を使います。沿岸の判定は国土地理院最適化ベクトルタイル、沖合の判定は<a href="https://www.naturalearthdata.com/downloads/10m-physical-vectors/">Natural Earthの海域データ</a>を使います。</p>
     <ul>
       <li>SFCは地表の気温と露点を使います。</li>

@@ -406,7 +406,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .profile-table-options { display: flex; flex-wrap: wrap; gap: 2px 8px; }
 .profile-table-options input { width: 13px; height: 13px; }
 .profile-display { display: flex; gap: 3px; margin-left: auto; }
-.profile-display button, .profile-levels select, .profile-graph-toolbar button, .profile-chart-controls :is(button, select), #profile-retry {
+.profile-display button, .profile-levels select, .profile-graph-actions button, .profile-chart-controls :is(button, select), #profile-retry {
   min-height: 28px; padding: 0 6px; font-size: 11px; }
 .profile-display button[aria-pressed="true"] { color: var(--accent); background: #223735; border-color: #618d87; }
 #profile-close { width: 30px; height: 30px; flex: none; font-size: 19px; line-height: 1; }
@@ -431,9 +431,8 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .profile-graph-toolbar { display: flex; gap: 5px; justify-content: space-between; align-items: center; }
 .profile-graph-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
 .profile-graph-actions button { white-space: nowrap; }
-.profile-time { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 5px; flex: 1; }
-.profile-data[data-view="graphs"] .profile-time { max-width: 320px; }
-#profile-ft { min-width: 0; text-align: center; color: var(--accent); font: 650 12px/1.2 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.profile-time { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; }
+#profile-ft { margin-inline-start: 4px; text-align: left; white-space: nowrap; color: var(--accent); font: 650 12px/1.2 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 #profile-ft time, #profile-ft small { display: block; }
 #profile-ft small { color: var(--muted); font-size: 10px; font-weight: 500; }
 #profile-charts { display: grid; grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; gap: 6px; }
@@ -528,8 +527,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 }
 @media (max-height: 500px) and (max-width: 760px) {
   .profile-data[data-view="both"] { grid-template-columns: minmax(140px, 30%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-  .profile-time { grid-template-columns: 1fr 1fr; }
-  #profile-ft { grid-row: 2; grid-column: 1 / -1; }
+  .profile-graph-toolbar { flex-wrap: wrap; }
 }
 
 @media (max-width: 1080px) {
