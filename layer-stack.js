@@ -2,7 +2,7 @@ import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LE
 import {
   COLD_ISOTHERM_LEVELS, coldIsothermLegend, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
   JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR,
-} from './overlays.js?v=point-profile';
+} from './overlays.js?v=barb-density';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
@@ -12,19 +12,19 @@ const upperFields = [
   'theta_e', 'height', 'upper_temperature', 'upper_humidity', 'wet_area', 'omega', ...vorticityFields,
 ];
 const filled = (field) => ({ field, name: ELEMENTS[field].name, kind: 'raster' });
-const pressure = { field: 'pressure', name: '等圧線＋L・Hスタンプ', kind: 'pressure', label: '等圧線' };
+const pressure = { field: 'pressure', name: '等圧線', kind: 'pressure' };
+const pressureStamps = { field: 'pressure', name: 'L・Hスタンプ', kind: 'pressure-stamps' };
 const windOptions = [
   { field: 'wind', name: '風速', kind: 'raster' },
-  { field: 'wind', name: '風の矢羽根', kind: 'barbs' },
-  { field: 'wind', name: '風のアニメーション', kind: 'animation' },
-  { field: 'wind', name: '流線', kind: 'streamlines' },
+  { field: 'wind', name: '矢羽', kind: 'barbs' },
+  { field: 'wind', name: '流線', kind: 'animation' },
 ];
 const options = {
   surface: [
     filled('rain'), { ...filled('snow'), label: '降雪量（簡易版）' },
-    ...['rain_snow', 'temperature', 'humidity'].map(filled),
+    filled('rain_snow'), { ...filled('temperature'), name: '気温' }, filled('humidity'),
     pressure, ...['cloud_total', ...cloudLevelFields, 'shortwave', 'rain_total', 'snow_total'].map(filled),
-    { field: 'pressure', name: 'L・Hスタンプのみ', kind: 'pressure-stamps' },
+    pressureStamps,
     ...windOptions,
   ],
   indices: [
@@ -59,6 +59,7 @@ export const WEATHER_PRESETS = {
         choice: { ...layerChoice('surface', 'wind', 'animation'), initialOpacity: 100, initialWindColor: '#fdff2e' },
       },
       cold850,
+      { domain: 'surface', choice: pressureStamps },
       { domain: 'surface', choice: pressure },
       { domain: 'surface', choice: { ...filled('rain_snow'), initialOpacity: 70 } },
       { domain: 'surface', choice: { ...filled('cloud_total'), initialOpacity: 20 } },
@@ -68,7 +69,7 @@ export const WEATHER_PRESETS = {
     domain: 'upper',
     description: '850 hPaの相当温位・風・寒気の等温線と、地上の高・低気圧を表示します。',
     layers: [
-      { domain: 'surface', choice: layerChoice('surface', 'pressure', 'pressure-stamps') },
+      { domain: 'surface', choice: pressureStamps },
       cold850,
       { domain: 'upper', level: 850, choice: layerChoice('upper', 'wind', 'animation') },
       { domain: 'upper', level: 850, choice: { ...layerChoice('upper', 'theta_e'), initialOpacity: 90 } },
@@ -416,7 +417,6 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const enabled = find('.overlay-enabled');
     const opacity = find('.overlay-opacity');
     const opacityValue = find('output');
-    const spacing = find('select');
     const color = find('.overlay-wind-color');
     const up = find('.overlay-up');
     const down = find('.overlay-down');
@@ -425,10 +425,10 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const nameLabel = find('strong');
     const scope = find('small');
     const entry = {
-      ...choice, domain: domainName, level: levelValue, id, row, enabled, opacity, spacing, color, status, scope, up, down,
+      ...choice, domain: domainName, level: levelValue, id, row, enabled, opacity, color, status, scope, up, down,
     };
     row.dataset.domain = domainName;
-    nameLabel.textContent = choice.kind === 'pressure' ? '等圧線＋L/H' : choice.name;
+    nameLabel.textContent = choice.name;
     nameLabel.title = choice.name;
     find('summary').setAttribute('aria-label', choice.name + 'の設定');
     enabled.checked = true;
@@ -437,7 +437,17 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     opacity.id = id + '-opacity';
     opacityValue.setAttribute('for', opacity.id);
     find('.overlay-opacity-label').htmlFor = opacity.id;
-    spacing.parentElement.hidden = choice.kind !== 'barbs';
+    if (choice.kind === 'barbs') {
+      const controls = find('.overlay-density');
+      const density = controls.querySelector('input');
+      entry.density = density;
+      entry.densityValue = controls.querySelector('output');
+      density.id = id + '-barb-density';
+      controls.querySelector('label').htmlFor = density.id;
+      entry.densityValue.setAttribute('for', density.id);
+      controls.hidden = false;
+      density.addEventListener('input', repaint);
+    }
     if (choice.field === 'rain_total' || choice.field === 'snow_total') {
       entry.rainStart = find('.overlay-rain-start');
       entry.rainEnd = find('.overlay-rain-end');
@@ -467,7 +477,6 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       changed();
       repaint();
     });
-    spacing.addEventListener('change', repaint);
     bindOrder(entry);
     remove.addEventListener('click', () => {
       entry.load?.controller?.abort();
@@ -559,6 +568,15 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
         [entry.row.querySelector('.overlay-remove'), '削除'],
       ]) control.setAttribute('aria-label', name + ' ' + action);
     }
+    if (entry.density) {
+      const isMsmSurface = state?.key === 'msm' && entry.domain === 'surface';
+      const densityLabel = entry.density.valueAsNumber === 100
+        ? (isMsmSurface ? '全格子（約5 km）' : '全格子') : entry.density.value + '%';
+      if (entry.densityValue.value !== densityLabel) {
+        entry.densityValue.value = densityLabel;
+        entry.density.setAttribute('aria-valuetext', densityLabel);
+      }
+    }
     entry.displayName = name;
     entry.interval = undefined;
     const { forecast, isPeriod, isIndex, position, request, reason } = layerTarget(entry, state);
@@ -623,7 +641,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       id: entry.id, name, kind: entry.kind, element: entry.field, opacity: entry.opacity.valueAsNumber / 100,
       contours: entry.contours, periodLabel: entry.load.periodLabel,
       windColor: entry.windColors ? entry.color.value : undefined,
-      spacing: Number(entry.spacing.value), level, grid: fields.grid ?? forecast.grid,
+      barbDensity: entry.density?.valueAsNumber, level, grid: fields.grid ?? forecast.grid,
       frame: ['overlay', state.key, forecast.run, time, level, source?.sha256].join('/'),
       fields, hideMissing: true, interpolated,
       fieldsAt(end) {
@@ -676,7 +694,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       return [{ entry, view, detail: describe(entry, view, scale), scale }];
     });
     const key = JSON.stringify(visible.map(({ entry, view, detail }) => [entry.id, entry.displayName, view?.level, detail]));
-    legend.hidden = !visible.length || !state?.visible;
+    legend.hidden = !visible.length;
     legend.classList.toggle('dense-legend', visible.some(({ entry, scale }) => entry.field === 'wind' &&
       scale?.unit === 'm/s'));
     if (legendKey !== key) {

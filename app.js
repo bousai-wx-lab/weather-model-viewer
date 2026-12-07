@@ -1,5 +1,5 @@
-import { WeatherMap } from './map.js?v=map-comparison';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=snow-button-label';
+import { WeatherMap } from './map.js?v=barb-density';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=barb-density';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
@@ -140,7 +140,7 @@ function createMapPane(number) {
   const canvas = get('map');
   const pane = {
     number, get, canvas, area: get('map-area'), panel: get('map-panel'), profileMode: get('profile-mode'),
-    visibility: get('layer-visible'), hover: get('hover'), views: [],
+    hover: get('hover'), views: [],
     modelKey: panes[0]?.modelKey ?? DEFAULT_MODEL, selectedRuns: {}, archives: {}, timeFrames: [], index: 0,
     drawVersion: 0, runProblem: '', statusMessage: 'データを読み込み中', statusWarning: false,
   };
@@ -177,12 +177,6 @@ function createMapPane(number) {
     const enabled = pane.profileMode.getAttribute('aria-pressed') !== 'true';
     for (const other of shownPanes()) setProfileMode(other, enabled && other === pane);
     if (enabled) canvas.focus({ preventScroll: true });
-  });
-  pane.visibility.addEventListener('change', () => {
-    pane.map.setAppearance(pane.visibility.checked);
-    showHover(pane, null);
-    paintSelectedFrame(pane);
-    queueAdjacentFrames(pane);
   });
   for (const id of ['detail', 'terrain', 'aerial']) {
     get(id + '-visible').addEventListener('change', () => updateBasemapLayers(pane));
@@ -279,12 +273,12 @@ mapScroll.addEventListener('input', () => { mapViewport.scrollLeft = mapScroll.v
 new ResizeObserver(updateMapScroll).observe(mapViewport);
 
 function layerState(pane) {
-  const { model, modelKey, timeFrames, index, visibility } = pane;
+  const { model, modelKey, timeFrames, index } = pane;
   if (!model) return null;
   const upper = overlayForecast(pane, 'upper');
   const levels = Object.keys(upper?.levels ?? {}).map(Number).sort((a, b) => b - a);
   return {
-    key: modelKey, run: model.run, end: timeFrames[index]?.end, visible: visibility.checked,
+    key: modelKey, run: model.run, end: timeFrames[index]?.end,
     levels, upper, indices: overlayForecast(pane, 'indices'), missingLevels: upper?.archive?.missing ?? [],
     surface: overlayForecast(pane, 'surface'),
   };
@@ -463,10 +457,10 @@ function renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar
 
 function paintSelectedFrame(pane) {
   if (pane.number >= mapCount) return;
-  const { get, map, stack, visibility, canvas, model, modelKey, timeFrames, index } = pane;
+  const { get, map, stack, canvas, model, modelKey, timeFrames, index } = pane;
   const frame = model && timeFrames[index];
   const overlays = stack.prepare(frame ? layerState(pane) : null);
-  pane.views = visibility.checked ? overlays.filter((layer) => layer.kind !== 'coastline') : [];
+  pane.views = overlays.filter((layer) => layer.kind !== 'coastline');
   map.setLayers(overlays);
   get('weather-clear').disabled = !stack.hasWeatherLayers();
   syncPresetButtons(pane);
@@ -530,19 +524,19 @@ function loadWeatherFields(request, key, signal) {
 
 function isWeatherWaiting(pane, end) {
   const state = layerState(pane);
-  return state?.visible && pane.stack.isWaiting(end ? { ...state, end } : state);
+  return state && pane.stack.isWaiting(end ? { ...state, end } : state);
 }
 
 function queueAdjacentFrames(pane) {
   clearTimeout(pane.prefetchTimeout);
   const state = layerState(pane);
-  if (!state?.visible || pane.number >= mapCount) return;
+  if (!state || pane.number >= mapCount) return;
   const token = pane.drawVersion;
   const { timeFrames, index } = pane;
   const neighbors = [timeFrames[index + 1], timeFrames[index - 1]].filter(Boolean);
   pane.prefetchTimeout = setTimeout(async () => {
     for (const { end } of neighbors) {
-      if (token !== pane.drawVersion || pane.number >= mapCount || document.hidden || !pane.visibility.checked) return;
+      if (token !== pane.drawVersion || pane.number >= mapCount || document.hidden) return;
       const requests = pane.stack.prefetchRequests({ ...state, end });
       await Promise.allSettled(requests.map((request) => loadWeatherFields(request, state.key)));
     }
@@ -603,8 +597,6 @@ function clearWeatherLayers(pane) {
   if (pointPane === pane) clearPoint(false);
   showHover(pane, null);
   showPresetStatus(pane, '');
-  pane.visibility.checked = true;
-  pane.map.setAppearance(true);
   pane.stack.clearLayers();
   paintSelectedFrame(pane);
   queueAdjacentFrames(pane);
@@ -1013,7 +1005,7 @@ async function selectRun(pane, run) {
 function syncPresetButtons(pane) {
   let hasActivePreset = false;
   for (const button of pane.presetButtons) {
-    const active = pane.visibility.checked && pane.stack.matchesPreset(WEATHER_PRESETS[button.dataset.weatherPreset]);
+    const active = pane.stack.matchesPreset(WEATHER_PRESETS[button.dataset.weatherPreset]);
     if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
     hasActivePreset ||= active;
   }
@@ -1029,8 +1021,6 @@ function showPresetStatus(pane, message) {
 function applyWeatherPreset(pane, preset) {
   if (!pane.model) return;
   if (pane === activePane()) stopPlayback();
-  pane.visibility.checked = true;
-  pane.map.setAppearance(true);
   pane.stack.replaceOverlays(preset.layers, preset.domain);
   paintSelectedFrame(pane);
   queueAdjacentFrames(pane);

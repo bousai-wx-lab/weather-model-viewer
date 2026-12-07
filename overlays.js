@@ -392,7 +392,7 @@ export function nearPressureCenter(marker, x, y) {
   return Math.abs(marker.x - x) < 37 && Math.abs(marker.y - y) < 32;
 }
 
-function visibleCenters(centers, map) {
+export function visiblePressureCenters(centers, map) {
   const markers = [];
   for (const center of centers) {
     const [x, y] = map.pixel(center.point);
@@ -403,7 +403,8 @@ function visibleCenters(centers, map) {
   return markers;
 }
 
-function paintPressureCenters(context, markers, showPressure) {
+export function paintPressureStamps(context, markers, showPressure) {
+  context.save();
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   for (const { x, y, type, pressure } of markers) {
@@ -419,14 +420,7 @@ function paintPressureCenters(context, markers, showPressure) {
       context.fillText(pressure, x, y + 19);
     }
   }
-}
-
-export function paintPressureStamps(context, { centers }, map) {
-  const markers = visibleCenters(centers, map);
-  context.save();
-  paintPressureCenters(context, markers, false);
   context.restore();
-  return markers;
 }
 
 function paintContourLines(context, bands, map, isMajor, {
@@ -465,8 +459,7 @@ function prepareContourLabels(context) {
   context.fillStyle = '#fff1d1';
 }
 
-export function paintIsobars(context, { bands, centers, labels }, map, placed) {
-  const markers = visibleCenters(centers, map);
+export function paintIsobars(context, { bands, labels }, map, placed, markers) {
   context.save();
   paintContourLines(context, bands, map, majorIsobar, { outline: 2, width: .85 });
   prepareContourLabels(context);
@@ -478,9 +471,7 @@ export function paintIsobars(context, { bands, centers, labels }, map, placed) {
     context.fillText(level, x, y);
     placed.push([x, y]);
   }
-  paintPressureCenters(context, markers, true);
   context.restore();
-  return markers;
 }
 
 function visibleContourAnchors({ points, closed }, map, halfWidth, halfHeight) {
@@ -598,18 +589,19 @@ export function paintColdIsothermLabels(context, features, map, landMask, placed
   context.restore();
 }
 
-export function addWindBarb(stems, flags, x, y, east, north, unitsPerMps = KNOTS_PER_MPS) {
+export function addWindBarb(stems, flags, x, y, east, north, unitsPerMps = KNOTS_PER_MPS, size = 1) {
   const speed = Math.hypot(east, north);
   const barbUnits = Math.round(speed * unitsPerMps / 5) * 5;
   if (barbUnits === 0) {
-    stems.moveTo(x + 2.4, y);
-    stems.arc(x, y, 2.4, 0, 2 * Math.PI);
+    const radius = 2.4 * size;
+    stems.moveTo(x + radius, y);
+    stems.arc(x, y, radius, 0, 2 * Math.PI);
     return;
   }
 
   // The shaft points into the wind. North is up on the map.
-  const dx = -east / speed;
-  const dy = north / speed;
+  const dx = -east / speed * size;
+  const dy = north / speed * size;
   const point = (along, right = 0) => [x + along * dx - right * dy, y + along * dy + right * dx];
   const pennants = Math.floor(barbUnits / 50);
   const longFeathers = Math.floor((barbUnits % 50) / 10);
@@ -636,39 +628,59 @@ export function addWindBarb(stems, flags, x, y, east, north, unitsPerMps = KNOTS
   }
 }
 
-export function paintWindBarbs(context, map, grid, u, v, spacingFactor = 1) {
+// Lower density selects an evenly spaced subset of the same grid points.
+const BARB_TILE_SIZE = 32;
+const BARB_RANK = new Uint16Array(BARB_TILE_SIZE ** 2);
+for (let row = 0; row < BARB_TILE_SIZE; row += 1) {
+  for (let col = 0; col < BARB_TILE_SIZE; col += 1) {
+    let rank = 0;
+    for (let bit = 1; bit < BARB_TILE_SIZE; bit <<= 1) {
+      const y = Number(Boolean(row & bit));
+      const x = Number(Boolean(col & bit));
+      rank = 4 * rank + 2 * (x ^ y) + y;
+    }
+    BARB_RANK[row * BARB_TILE_SIZE + col] = rank;
+  }
+}
+
+export function paintWindBarbs(context, map, grid, u, v, density = 100) {
   const [west, south, dx, dy, width, height] = grid;
   const [originX, originY] = map.pixel([west, south]);
   const [nextX, nextY] = map.pixel([west + dx, south + dy]);
-  const spacing = (map.width < 560 ? 48 : 60) * spacingFactor;
-  const strideX = Math.max(1, Math.round(spacing / Math.abs(nextX - originX)));
-  const strideY = Math.max(1, Math.round(spacing / Math.abs(nextY - originY)));
-  const [left, top] = map.coordinates([-25, -25]);
-  const [right, bottom] = map.coordinates([map.width + 25, map.height + 25]);
-  const firstX = strideX * Math.ceil(Math.max(0, (left - west) / dx) / strideX);
-  const firstY = strideY * Math.ceil(Math.max(0, (bottom - south) / dy) / strideY);
+  const stepX = nextX - originX;
+  const stepY = nextY - originY;
+  const population = Math.max(1, Math.min(BARB_RANK.length, Math.round(density * BARB_RANK.length / 100)));
+  const spacing = Math.min(Math.abs(stepX), Math.abs(stepY)) / Math.sqrt(population / BARB_RANK.length);
+  const size = Math.min(1, spacing / 26);
+  const margin = Math.max(2, 32 * size);
+  const [left, top] = map.coordinates([-margin, -margin]);
+  const [right, bottom] = map.coordinates([map.width + margin, map.height + margin]);
+  const firstX = Math.max(0, Math.ceil((left - west) / dx));
+  const firstY = Math.max(0, Math.ceil((bottom - south) / dy));
   const lastX = Math.min(width - 1, Math.floor((right - west) / dx));
   const lastY = Math.min(height - 1, Math.floor((top - south) / dy));
   const stems = new Path2D();
   const flags = new Path2D();
-  for (let row = firstY; row <= lastY; row += strideY) {
-    for (let col = firstX; col <= lastX; col += strideX) {
+  for (let row = firstY; row <= lastY; row += 1) {
+    const y = originY + row * stepY;
+    const rankRow = (row % BARB_TILE_SIZE) * BARB_TILE_SIZE;
+    for (let col = firstX; col <= lastX; col += 1) {
+      if (BARB_RANK[rankRow + col % BARB_TILE_SIZE] >= population) continue;
       const index = row * width + col;
       const east = fieldAt(u, index);
       const north = fieldAt(v, index);
       if (!Number.isFinite(east) || !Number.isFinite(north)) continue;
-      const [x, y] = map.pixel([west + col * dx, south + row * dy]);
-      addWindBarb(stems, flags, x, y, east, north);
+      addWindBarb(stems, flags, originX + col * stepX, y, east, north, KNOTS_PER_MPS, size);
     }
   }
   context.save();
   context.lineJoin = 'round';
   context.lineCap = 'round';
-  context.lineWidth = 3.2;
+  context.lineWidth = Math.max(.55, 3.2 * size);
   context.strokeStyle = '#f0f4f8';
   context.stroke(stems);
   context.stroke(flags);
-  context.lineWidth = 1.4;
+  context.lineWidth = Math.max(.2, 1.4 * size);
   context.strokeStyle = context.fillStyle = '#111922';
   context.stroke(stems);
   context.fill(flags);
@@ -1141,50 +1153,6 @@ function screenWind(map, sample, point) {
 
 function visible(map, [x, y]) {
   return x >= 0 && x < map.width && y >= 0 && y < map.height;
-}
-
-export function paintStreamlines(context, map, sample) {
-  if (!sample) return;
-  const spacing = map.width < 560 ? 39 : 47;
-  const [west, north] = map.coordinates([-spacing, -spacing]);
-  const [east, south] = map.coordinates([map.width + spacing, map.height + spacing]);
-  // A nested geographic lattice keeps the same streamlines in place as the view pans.
-  const longitudeStep = 2 ** Math.round(Math.log2((east - west) * spacing / (map.width + 2 * spacing)));
-  const latitudeStep = 2 ** Math.round(Math.log2((north - south) * spacing / (map.height + 2 * spacing)));
-  context.save();
-  context.strokeStyle = '#e8fbf0c9';
-  context.lineWidth = 1;
-  context.beginPath();
-  for (let lat = Math.ceil(south / latitudeStep) * latitudeStep; lat <= north; lat += latitudeStep) {
-    for (let lon = Math.ceil(west / longitudeStep) * longitudeStep; lon <= east; lon += longitudeStep) {
-      let point = map.pixel([lon, lat]);
-      let ux = 0;
-      let uy = 0;
-      let moves = 0;
-      for (let step = 0; step < 8; step += 1) {
-        const vector = screenWind(map, sample, point);
-        if (!vector) break;
-        const speed = Math.hypot(...vector);
-        if (speed < .8) break;
-        ux = vector[0] / speed;
-        uy = vector[1] / speed;
-        const length = Math.min(4.6, 2.3 + speed / 6);
-        const next = [point[0] + ux * length, point[1] + uy * length];
-        if (moves === 0) context.moveTo(...point);
-        context.lineTo(...next);
-        point = next;
-        moves += 1;
-      }
-      if (moves >= 3) {
-        const [a, b] = point;
-        context.moveTo(a - ux * 5 - uy * 2.5, b - uy * 5 + ux * 2.5);
-        context.lineTo(a, b);
-        context.lineTo(a - ux * 5 + uy * 2.5, b - uy * 5 - ux * 2.5);
-      }
-    }
-  }
-  context.stroke();
-  context.restore();
 }
 
 export class WindAnimation {
