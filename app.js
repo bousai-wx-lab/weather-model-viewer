@@ -736,18 +736,17 @@ function seek(position) {
 const narrowLayout = window.matchMedia('(max-width: 700px)');
 
 function toggleControls(open, moveFocus = true) {
-  const toggle = byId('controls-toggle');
+  const reopen = byId('controls-open');
   controls.classList.toggle('open', open);
   controls.parentElement.classList.toggle('controls-collapsed', !open);
-  toggle.setAttribute('aria-expanded', String(open));
-  toggle.setAttribute('aria-label', open ? '操作パネルを左に折りたたむ' : '操作パネルを開く');
+  reopen.hidden = open;
   if (!open && runMenu.matches(':popover-open')) runMenu.hidePopover();
-  if (moveFocus) (open ? byId(modelKey) : toggle).focus({ preventScroll: true });
+  if (moveFocus) (open ? byId(modelKey) : reopen).focus({ preventScroll: true });
 }
 
 toggleControls(!narrowLayout.matches, false);
 narrowLayout.addEventListener('change', (event) => toggleControls(!event.matches, false));
-byId('controls-toggle').addEventListener('click', (event) => toggleControls(event.currentTarget.getAttribute('aria-expanded') !== 'true'));
+byId('controls-open').addEventListener('click', () => toggleControls(true));
 byId('controls-close').addEventListener('click', () => toggleControls(false));
 document.addEventListener('keydown', (event) => {
   if (help.open || runMenu.matches(':popover-open')) return;

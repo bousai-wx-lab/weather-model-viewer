@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=map-comparison">
-  <script src="app.js?v=map-comparison" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=panel-edge">
+  <script src="app.js?v=panel-edge" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -41,7 +41,6 @@
       </div>
     </div>
     <div class="header-actions">
-      <button id="controls-toggle" type="button" aria-controls="controls" aria-expanded="false">操作</button>
       <select id="map-count" aria-label="地図の画面数" aria-controls="map-viewport">
         <option value="1" selected>1画面</option>
         <option value="2">2画面</option>
@@ -51,6 +50,7 @@
     </div>
   </header>
   <main class="workspace">
+    <button id="controls-open" type="button" aria-controls="controls" aria-label="操作パネルを開く" title="操作パネルを開く" hidden>›</button>
     <aside class="controls" id="controls" aria-label="地図の操作">
       <section class="control-group">
         <div class="model-heading">
@@ -355,7 +355,7 @@
   <dialog id="help" aria-labelledby="help-title">
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。予報時刻はヘッダーのスライダーや左右キーで切り替えられます。地図をクリックまたはタップすると、表示中の気象レイヤーを、最も近い格子の時系列で表示します。</p>
-    <p>画面数を切り替えると最大3枚の地図を並べられます。モデル・初期値・予報時刻と地図の位置は共通です。「レイヤー設定」で地図ごとに表示する要素を選べます。画面幅に収まらないときは、左の操作パネルを折りたたむか、地図の下のバーを横に動かしてください。</p>
+    <p>画面数を切り替えると最大3枚の地図を並べられます。モデル・初期値・予報時刻と地図の位置は共通です。「レイヤー設定」で地図ごとに表示する要素を選べます。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
     <p>FT0はモデルの計算開始時刻です。直前の時間幅が必要な降水量・降雪量・短波日射量などはFT0で着色しません。MSMの地図は1時間ごとに選べます。高層データの間は前後3時間値から時間内挿し、片側が欠ける格子は欠測とします。</p>
     <p>初期値はモデル計算の開始時刻です。右の「最新」で、選択中のモデルと地上・上層の最新の初期値に戻れます。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
