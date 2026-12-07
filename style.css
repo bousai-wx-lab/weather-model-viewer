@@ -420,8 +420,6 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 }
 
 .layer-picker { margin-top: 8px; min-width: 0; }
-.layer-picker summary { cursor: pointer; padding: 7px 9px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--panel); }
-.layer-picker[open] summary { margin-bottom: 7px; }
 .layer-picker select { width: 100%; }
 #layer-domains button { display: flex; justify-content: center; align-items: center; gap: 4px; }
 #layer-domains button span { font-size: 10px; color: var(--accent); }

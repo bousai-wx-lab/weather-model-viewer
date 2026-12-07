@@ -91,7 +91,6 @@ function layerName(entry, level) {
 }
 
 export function createLayerStack({ repaint, current, formatTime, renderScale, readFields, loadFields, loadPeriod, changed }) {
-  const picker = byId('layer-picker');
   const container = byId('layer-choices');
   const domainButtons = [...byId('layer-domains').querySelectorAll('[data-layer-domain]')];
   const levelSelect = byId('overlay-level');
@@ -459,8 +458,9 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, re
       layers.splice(layers.indexOf(entry), 1);
       row.remove();
       updateOrder();
-      const nextButton = picker.open ? container.querySelector('button:not(:disabled)') : null;
-      (nextButton ?? picker.querySelector('summary')).focus();
+      const nextButton = container.querySelector('button:not(:disabled)');
+      const categoryButton = domainButtons.find((button) => button.dataset.layerDomain === domainName);
+      (nextButton ?? categoryButton).focus({ preventScroll: true });
       changed();
       repaint();
     });

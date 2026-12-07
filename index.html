@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=unified-layers">
-  <script src="app.js?v=unified-layers" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=layer-tabs">
+  <script src="app.js?v=layer-tabs" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -80,8 +80,7 @@
       </section>
       <section class="control-group overlay-controls" aria-labelledby="overlay-label">
         <h3 id="overlay-label">重ね合わせ</h3>
-        <details id="layer-picker" class="layer-picker">
-          <summary>＋ すべてから選ぶ</summary>
+        <div class="layer-picker">
           <div class="segmented element-mode" id="layer-domains" role="group" aria-label="気象レイヤーの種類">
             <button id="surface" data-layer-domain="surface" type="button" aria-pressed="true">Surface <span hidden></span></button>
             <button id="upper" data-layer-domain="upper" type="button" aria-pressed="false">Upper <span hidden></span></button>
@@ -97,7 +96,7 @@
           </div>
           <div class="layer-choices" id="layer-choices" role="group" aria-label="表示するレイヤー"></div>
           <p class="hint archive-notice" id="overlay-archive-notice" role="status" hidden></p>
-        </details>
+        </div>
         <section class="overlay-settings" id="overlay-settings" aria-labelledby="overlay-settings-heading">
           <h4 id="overlay-settings-heading">描画順</h4>
           <p class="hint" id="overlay-order-hint">上ほど手前。左端のつまみをドラッグ。</p>
@@ -352,7 +351,7 @@
     <p>「指数」ではCAPE（J/kg）、LCL・LFC・EL（hPa）、SSI（℃）、可降水量（mm）を高層格子に表示します。CAPE・LCL・LFC・ELは、SFC、ML、FCST、MU、または配信されている1000・975・950 hPaを出発点に選べます。地表気圧はモデル格子の標高で補正します。詳細なSoundingでは地点の標高や海上格子も使うため、地図と値が異なることがあります。</p>
     <p>SSIは850 hPaから持ち上げた空気と500 hPaの環境の気温差です。CAPEが0の格子と、正の浮力がなくLFC・ELが存在しない格子は着色しません。地下にあたる出発面や、入力不足などで計算できない格子は灰色です。</p>
     <p>「指数」の「可降水量」は、気温と相対湿度から求めた比湿を、モデル地形で補正した地表気圧から300 hPaまで積分した水蒸気量（mm）です。地上と高層の予報が同じ初期値・時刻にそろう場合に高層の格子で計算します。</p>
-    <p>「すべてから選ぶ」のSurfaceから期間総降水量を、「指数」から可降水量を重ねられます。期間総降水量の開始と終了は、追加したレイヤーの設定で指定します。</p>
+    <p>「重ね合わせ」のSurfaceから期間総降水量を、「指数」から可降水量を重ねられます。期間総降水量の開始と終了は、追加したレイヤーの設定で指定します。</p>
     <p>Surfaceの等圧線は海面更正気圧を平滑化して2 hPa間隔で描き、高気圧は青のH、低気圧は赤橙のLで中心気圧（hPa）を示します。地点の気圧は最寄り格子の値です。気温と相対湿度は地上2 m、風は地上10 mです。風速は1 m/s刻みで、30 m/s以上は同じ色です。</p>
     <p>Surfaceの雲量は、各時刻の全雲量と上層・中層・下層の雲量を％で表示します。MSMの短波日射量は、表示時刻までの1時間の平均（W/m²）です。</p>
     <p>Upperでは、選んだ気圧面の高度、気温、風、鉛直速度、相対湿度を表示します。高度はジオポテンシャル高度（m）、鉛直速度は気圧座標での値（Pa/s）で、負が上昇、正が下降です。相対湿度は1000〜300 hPaの配信面で選べます。上層の風速は2 m/s刻みで、60 m/s以上は同じ色です。風の粒子は、選んだ時刻の風の流れを表します。</p>
@@ -360,7 +359,7 @@
     <p>相当温位（K）は選んだ気圧面の気温と相対湿度から、水面の飽和水蒸気圧を使うBolton（1980）の式で計算し、水色の等値線で3 K間隔に描きます。</p>
     <p>湿域は、モデルの気温と相対湿度から求めた露点差（T−Td）が3℃未満の領域です。白の点描で表示し、露点に近いほど白くなります。地図上の地点値は露点差です。相対湿度の配信がある1000〜300 hPaの気圧面で表示できます。</p>
     <p>Upperの気温は3℃間隔の等温線で描きます。気温と相当温位の地図は周囲の格子を使って滑らかに描き、地点表示には最寄りのモデル格子の値を使います。</p>
-    <p>「すべてから選ぶ」で選べる等高度線は、500 hPaとそれより上空では30 m間隔、500 hPaより下層では10 m間隔です。線は周囲の格子を使って滑らかに描きます。500 hPaでは5400 m線と5700 m線を太く表示します。</p>
+    <p>Upperの等高度線は、500 hPaとそれより上空では30 m間隔、500 hPaより下層では10 m間隔です。線は周囲の格子を使って滑らかに描きます。500 hPaでは5400 m線と5700 m線を太く表示します。</p>
     <p>風の矢羽根とアニメーションは、Surfaceでは地上10 m、Upperでは選んだ気圧面の風を重ねます。矢羽根の軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。矢羽根の間隔は地図の拡大率と密度設定に応じて変わります。</p>
     <p>風のアニメーションの色は各レイヤーの歯車から設定できます。</p>
     <p>重ね合わせでは、Surface・Upper・指数からレイヤーを選び、表示のオン・オフと濃さを個別に設定できます。各レイヤーの濃さは0〜100%で調整でき、0%で透明になります。一覧で上にある気象レイヤーほど手前に描きます。海岸線は初期状態で着色の手前、等圧線などの線や数値・スタンプの奥に描きます。左端のつまみや↑・↓で順番を変え、歯車から濃さを調整できます。同じモデル・初期値・対象時刻の予報を使います。</p>

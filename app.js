@@ -1,5 +1,5 @@
 import { WeatherMap } from './map.js?v=unified-layers';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=unified-layers';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=layer-tabs';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
@@ -212,7 +212,6 @@ function chooseTimes(preferred) {
   byId('first-ft').textContent = 'FT' + ft(frames[0]);
   byId('last-ft').textContent = 'FT' + ft(frames[frames.length - 1]);
   changeTime(timeIndex);
-  updateLegend();
 }
 
 function changeTime(position) {
