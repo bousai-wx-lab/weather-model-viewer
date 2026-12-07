@@ -198,7 +198,7 @@ h1, h2, h3, p { margin: 0; }
 .masthead-forecast {
   grid-area: forecast;
   display: grid;
-  grid-template-columns: max-content minmax(110px, 1fr) minmax(140px, 162px);
+  grid-template-columns: minmax(200px, max-content) minmax(110px, 1fr) minmax(140px, 162px);
   grid-template-areas: "time slider play";
   align-items: center;
   gap: 11px;
@@ -208,6 +208,8 @@ h1, h2, h3, p { margin: 0; }
 .forecast-time { grid-area: time; min-width: 0; }
 #ft { min-width: 5ch; padding-left: 4px; color: var(--accent); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .time-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.forecast-navigation { display: flex; gap: 4px; }
+.forecast-time-value { display: flex; align-items: center; gap: 4px; }
 .time-picker { display: grid; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .time-picker::after { content: "12/31 23:59 JST"; grid-area: 1 / 1; padding-inline: 7px 25px; border: 1px solid transparent; visibility: hidden; }
 .time-picker select { grid-area: 1 / 1; contain: inline-size; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -227,6 +229,8 @@ h1, h2, h3, p { margin: 0; }
   transform: translateX(-1px) rotate(45deg);
 }
 .forecast-step-back::before { transform: translateX(1px) rotate(-135deg); }
+.forecast-step-text { font-size: 11px; font-weight: 700; white-space: nowrap; }
+.forecast-step-text::before { content: none; }
 .forecast-step:hover:enabled {
   color: #efffff; border-color: #83bab9;
   background: linear-gradient(155deg, #3a6069, #243b43 62%, #192b34);
@@ -531,7 +535,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
   .profile-graph-toolbar { flex-wrap: wrap; }
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1320px) {
   .masthead {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "identity actions" "forecast forecast";
@@ -551,6 +555,8 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
     padding: 3px 0 4px;
   }
   .play-row { align-self: end; }
+  .forecast-navigation { gap: 3px; }
+  .forecast-navigation .forecast-step { width: 28px; }
   .forecast-slider {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;

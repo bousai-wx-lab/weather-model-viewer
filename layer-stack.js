@@ -2,7 +2,7 @@ import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LE
 import {
   heightContourInterval, hasHighlightedContours, highlightedContourLegend, HUMIDITY_INTERVAL, ISOBAR_INTERVAL,
   isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_PARTICLE_COLOR, WIND_SPEED_INTERVAL,
-} from './overlays.js?v=summer-contours';
+} from './overlays.js?v=forecast-navigation';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
@@ -59,6 +59,19 @@ export const WEATHER_PRESETS = {
       { domain: 'surface', choice: pressure },
       { domain: 'surface', choice: { ...filled('rain_snow'), initialOpacity: 70 } },
       { domain: 'surface', choice: { ...filled('cloud_total'), initialOpacity: 20 } },
+    ],
+  },
+  'cold-air-three-levels': {
+    domain: 'upper', level: 700,
+    description: '500・700・850 hPaの寒気の等温線と、850 hPaの流線・矢羽・気温を重ねます。',
+    coastlineIndex: 5,
+    layers: [
+      { ...cold850, level: 500 },
+      { ...cold850, level: 700 },
+      cold850,
+      { domain: 'upper', level: 850, choice: layerChoice('upper', 'wind', 'animation') },
+      { domain: 'upper', level: 850, choice: layerChoice('upper', 'wind', 'barbs') },
+      { domain: 'upper', level: 850, choice: layerChoice('upper', 'upper_temperature') },
     ],
   },
   'surface-rain-theta-e': {
@@ -291,11 +304,11 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     updateSelector();
   }
 
-  function replaceOverlays(overlays, category = domainName, coastlineIndex) {
+  function replaceOverlays(overlays, { domain = domainName, coastlineIndex, level } = {}) {
     automatic = coastlineIndex === undefined;
     const previous = layers.splice(0, layers.length, coast);
-    domainName = category;
-    levelValue = String(overlays.find((layer) => layer.domain === 'upper')?.level ?? levelValue);
+    domainName = domain;
+    levelValue = String(level ?? overlays.find((layer) => layer.domain === 'upper')?.level ?? levelValue);
     for (const layer of previous) {
       if (layer === coast) continue;
       layer.load?.controller?.abort();

@@ -14,7 +14,7 @@ const highlightedContours = {
         '-27': '#c3e5ff', '-30': '#a9d3ff', '-33': '#8cbaff', '-36': '#729fff',
         '-39': '#5983ef', '-42': '#4b63df', '-45': '#3947c4',
       },
-      700: { '-24': '#c3e5ff', '-27': '#8cbef4', '-30': '#5f87de', '-33': '#3f52c5' },
+      700: { '-24': '#d0f8ac', '-27': '#a9e779', '-30': '#67d449', '-33': '#24b443' },
       850: { 0: '#ffbbcf', '-3': '#fb94b1', '-6': '#fa6180', '-9': '#f13a4f' },
     },
   },
@@ -204,13 +204,14 @@ export function windSpeedContourFeatures(grid, u, v) {
 }
 
 export function highlightedContourFeatures(grid, values, kind, pressure) {
-  const { colors: colorsByPressure, interval } = highlightedContours[kind];
+  const { colors: colorsByPressure, interval, unit } = highlightedContours[kind];
   const colors = colorsByPressure[pressure];
   const thresholds = Object.keys(colors).map(Number);
   const bands = gridContours(grid, values, interval, Math.min(...thresholds), Math.max(...thresholds));
   const style = {
     levelColor: (value) => colors[value],
     outline: 4.5, width: 2.5, dash: [5, 5],
+    labelPressure: unit === '℃' ? String(pressure) : '',
   };
   return upperContourFeatures(bands, () => false, interval, style);
 }
@@ -620,10 +621,17 @@ export function paintHighlightedContourLabels(context, features, map, landMask, 
   prepareContourLabels(context);
   context.setLineDash([]);
   context.lineWidth = 1.25;
-  context.font = '700 12px system-ui';
+  const labelFont = '700 12px system-ui';
+  const pressureFont = '650 9px system-ui';
+  const pressure = features.style.labelPressure;
+  const pressureGap = 3;
+  context.font = pressureFont;
+  const suffixWidth = pressure ? context.measureText(pressure).width + pressureGap : 0;
   for (const [level, contours] of features.labelledBands) {
     const label = String(level).replace('-', '−');
-    const radiusX = Math.max(12, Math.ceil(context.measureText(label).width / 2) + 6);
+    context.font = labelFont;
+    const labelWidth = context.measureText(label).width;
+    const radiusX = Math.max(12, Math.ceil((labelWidth + suffixWidth) / 2) + 6);
     const candidates = contours.flatMap((contour) => visibleContourAnchors(contour, map, radiusX + 15, 19))
       .sort((a, b) => a.distance - b.distance);
     const occupied = [...placed, ...reserved];
@@ -648,7 +656,12 @@ export function paintHighlightedContourLabels(context, features, map, landMask, 
     context.strokeStyle = color;
     context.stroke();
     context.fillStyle = '#fff0f3';
-    context.fillText(label, x, y);
+    context.fillText(label, x - suffixWidth / 2, y);
+    if (pressure) {
+      context.font = pressureFont;
+      context.fillStyle = '#bfd3de';
+      context.fillText(pressure, x + (labelWidth + pressureGap) / 2, y - 1);
+    }
     placed.push([x, y]);
   }
   context.restore();

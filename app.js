@@ -1,5 +1,5 @@
-import { WeatherMap } from './map.js?v=summer-contours';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=summer-rain-preset';
+import { WeatherMap } from './map.js?v=forecast-navigation';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=forecast-navigation';
 import { createPointProfile } from './point-profile.js?v=sounding-map-time';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
@@ -15,6 +15,7 @@ const timeMode = byId('time-mode');
 const timeSync = byId('time-sync');
 const timeMatch = byId('time-match');
 const timeline = byId('timeline');
+const forecastMoveButtons = [...byId('forecast-navigation').querySelectorAll('[data-forecast-move]')];
 const play = byId('play');
 const playSpeed = byId('speed');
 const sharedSounding = byId('shared-sounding');
@@ -468,9 +469,8 @@ function linkedForecastStep(direction) {
 function renderForecastSteps() {
   const linked = timeSyncEnabled();
   play.disabled = !shownPanes().some((pane) => pane.timeFrames.length > 1);
-  for (const [id, direction] of [['previous', -1], ['next', 1]]) {
-    byId(id).disabled = linked ? !linkedForecastStep(direction)
-      : !shownPanes().some((pane) => pane.timeFrames[pane.index + direction]);
+  for (const button of forecastMoveButtons) {
+    button.disabled = !forecastMoveTargets(button.dataset.forecastMove).length;
   }
   for (const pane of panes) {
     const { get, timeFrames, index } = pane;
@@ -481,18 +481,47 @@ function renderForecastSteps() {
   }
 }
 
-function stepVisibleForecasts(direction) {
+function forecastMoveTarget(pane, move, from = pane.timeFrames[pane.index]?.end) {
+  const { timeFrames, index } = pane;
+  let position;
+  if (move === 'start') position = 0;
+  else if (move === 'end') position = timeFrames.length - 1;
+  else if (Math.abs(Number(move)) === 3) {
+    const time = Date.parse(from) + Number(move) * HOUR;
+    position = timeFrames.findIndex(({ end }) => Date.parse(end) === time);
+  } else position = index + Number(move);
+  const frame = timeFrames[position];
+  return frame && frame.end !== from ? { pane, position } : undefined;
+}
+
+function forecastMoveTargets(move) {
+  const visible = shownPanes();
+  if (!timeSyncEnabled()) return visible.map((pane) => forecastMoveTarget(pane, move)).filter(Boolean);
+
+  const delta = Number(move);
+  if (Math.abs(delta) === 1) {
+    const target = linkedForecastStep(delta);
+    return target ? [target] : [];
+  }
+  const active = activePane();
+  const primary = active.timeFrames.length ? active : visible.find((pane) => pane.timeFrames.length);
+  if (!primary) return [];
+  const from = sharedForecastEnd ?? primary.timeFrames[primary.index]?.end;
+  const target = forecastMoveTarget(primary, move, from);
+  if (target) return [target];
+  if (Math.abs(delta) === 3) {
+    for (const pane of visible) {
+      const match = forecastMoveTarget(pane, move, from);
+      if (match) return [match];
+    }
+  }
+  return [];
+}
+
+function moveVisibleForecasts(move) {
   clearTimeout(seekTimeout);
   stopPlayback();
-  if (timeSyncEnabled()) {
-    const step = linkedForecastStep(direction);
-    if (step) setForecastTime(step.pane, step.position);
-    return;
-  }
-  for (const pane of shownPanes()) {
-    const position = pane.index + direction;
-    if (pane.timeFrames[position]) setForecastTime(pane, position);
-  }
+  for (const { pane, position } of forecastMoveTargets(move)) setForecastTime(pane, position);
 }
 
 function changeTime(pane, position) {
@@ -1297,7 +1326,7 @@ function syncPresetButtons(pane) {
 function applyWeatherPreset(pane, preset) {
   if (!pane.model) return;
   stopPlayback(pane);
-  pane.stack.replaceOverlays(preset.layers, preset.domain, preset.coastlineIndex);
+  pane.stack.replaceOverlays(preset.layers, preset);
   paintSelectedFrame(pane);
   queueAdjacentFrames(pane);
 }
@@ -1355,8 +1384,9 @@ timeline.addEventListener('change', () => {
   const pane = activePane();
   if (pane.model && pane.index !== Number(timeline.value)) seek(pane, Number(timeline.value));
 });
-byId('previous').addEventListener('click', () => stepVisibleForecasts(-1));
-byId('next').addEventListener('click', () => stepVisibleForecasts(1));
+for (const button of forecastMoveButtons) {
+  button.addEventListener('click', () => moveVisibleForecasts(button.dataset.forecastMove));
+}
 play.addEventListener('click', () => playback ? stopPlayback() : startPlayback());
 playSpeed.addEventListener('change', () => {
   if (!playback) return;
@@ -1397,7 +1427,7 @@ Promise.all([loadJson('boundaries.json'), loadJson('data/forecast.json')]).then(
   mapGeometry = geometry;
   for (const pane of panes) pane.map.setGeometry(geometry);
   forecasts = data;
-  panes[0].stack.replaceOverlays(DEFAULT_PRESET.layers, DEFAULT_PRESET.domain);
+  panes[0].stack.replaceOverlays(DEFAULT_PRESET.layers, DEFAULT_PRESET);
   for (const pane of panes) reconcileModel(pane);
   if (timeSyncEnabled() && !sharedForecastEnd) setForecastTime(activePane(), activePane().index);
   setInterval(updateForecast, 5 * 60 * 1000);
