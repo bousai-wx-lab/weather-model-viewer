@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=barb-density">
-  <script src="app.js?v=barb-density" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=forecast-sync">
+  <script src="app.js?v=forecast-sync" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -25,6 +25,10 @@
           <button id="next" type="button" aria-label="次の予報時刻" disabled>›</button>
           <div class="time-picker"><select id="time" disabled><option>読み込み中</option></select></div>
           <span id="ft">FT —</span>
+          <div id="time-mode" class="time-mode" hidden>
+            <button id="time-sync" type="button" aria-pressed="true" title="予報時刻を全画面で同期">Sync</button>
+            <button id="time-match" type="button" title="1枚目の初期値とFTに揃える" disabled>Match 1</button>
+          </div>
         </div>
       </div>
       <div class="forecast-slider">
@@ -166,7 +170,7 @@
           <canvas id="map-annotations" class="map-annotations" aria-hidden="true"></canvas>
           <p id="map-usage" class="sr-only">ドラッグで移動し、ホイールまたはピンチで拡大縮小できます。左右キーで予報時刻を切り替え、プラスとマイナスで拡大縮小、ホームで全国表示、Enterで地図中央の地点を選択できます。</p>
           <div class="map-caption">
-            <div id="map-side" class="map-side" hidden></div>
+            <div id="map-side" class="map-side" hidden><span id="map-side-name"></span><span id="map-init"></span></div>
             <div id="caption-model" class="caption-model">MSM</div>
             <strong id="period" class="map-period">気象予報地図</strong>
             <span id="window" class="map-window">予報データを読み込み中</span>
@@ -340,8 +344,8 @@
         <label class="overlay-opacity-label">濃さ <output></output></label>
         <input class="overlay-opacity" type="range" min="0" max="100" step="1">
         <div class="overlay-density" hidden>
-          <label>矢羽の密度 <output>全格子</output></label>
-          <input class="overlay-barb-density" type="range" min="0.1" max="100" step="0.1" value="100" aria-valuetext="全格子">
+          <label>矢羽の密度 <output>0.8%</output></label>
+          <input class="overlay-barb-density" type="range" min="0.1" max="100" step="0.1" value="0.8" aria-valuetext="0.8%">
         </div>
         <label class="wind-color-control" hidden>風の色 <input type="color" class="overlay-wind-color"></label>
         <fieldset class="element-group rain-period overlay-rain-period" hidden>
@@ -355,7 +359,7 @@
   <dialog id="help" aria-labelledby="help-title">
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。予報時刻はヘッダーのスライダーや左右キーで切り替えられます。地図をクリックまたはタップすると、表示中の気象レイヤーを、最も近い格子の時系列で表示します。</p>
-    <p>画面数を切り替えると最大3枚の地図を並べられます。左の操作パネル上部の細い線で対象を選ぶと、その地図のモデルと初期値を設定できます。上部の予報時刻は選んだ地図に適用されます。地図の位置と拡大率は連動します。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
+    <p>画面数を切り替えると最大3枚の地図を並べられます。左の操作パネル上部の細い線で対象を選ぶと、その地図のモデルと初期値を設定できます。「Sync」がオンの間は、全画面の予報対象時刻が連動します。同じ時刻の配信がない地図には、最も近い予報と同期先の時刻を表示します。「Sync」をオフにすると、選んだ地図の時刻だけが変わります。「Match 1」は、同じ初期値とFTの予報がある地図を1枚目に揃えます。地図の位置と拡大率は連動します。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
     <p>FT0はモデルの計算開始時刻です。直前の時間幅が必要な降水量・降雪量・短波日射量などはFT0で着色しません。MSMの地図は1時間ごとに選べます。高層データの間は前後3時間値から時間内挿し、片側が欠ける格子は欠測とします。</p>
     <p>初期値はモデル計算の開始時刻です。右の「最新」で、選択中のモデルと地上・上層の最新の初期値に戻れます。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
@@ -382,7 +386,7 @@
     <p>湿域は、モデルの気温と相対湿度から求めた露点差（T−Td）が3℃未満の領域です。白の点描で表示し、露点に近いほど白くなります。地図上の地点値は露点差です。相対湿度の配信がある1000〜300 hPaの気圧面で表示できます。</p>
     <p>Upperの気温は3℃間隔の等温線で描きます。気温と相当温位の地図は周囲の格子を使って滑らかに描き、地点表示には最寄りのモデル格子の値を使います。</p>
     <p>Upperの等高度線は、500 hPaとそれより上空では30 m間隔、500 hPaより下層では10 m間隔です。線は周囲の格子を使って滑らかに描きます。500 hPaでは5400 m線と5700 m線を太く表示します。</p>
-    <p>「矢羽」と「流線」は、Surfaceでは地上10 m、Upperでは選んだ気圧面の風を重ねます。矢羽根の軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。矢羽根は初期状態で元の格子すべてに描きます。MSMの地上風は約5 km間隔です。「矢羽の密度」のスライダーで、描く格子を間引けます。</p>
+    <p>「矢羽」と「流線」は、Surfaceでは地上10 m、Upperでは選んだ気圧面の風を重ねます。矢羽根の軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。「矢羽の密度」は元の格子のうち描く割合で、初期値は0.8%です。100%では元の全格子に描きます。MSMの地上風の格子間隔は約5 kmです。</p>
     <p>「流線」は粒子の動きで風を示し、歯車から色を設定できます。</p>
     <p>重ね合わせでは、Surface・Upper・指数からレイヤーを選び、表示のオン・オフと濃さを個別に設定できます。各レイヤーの濃さは0〜100%で調整でき、0%で透明になります。一覧で上にある気象レイヤーほど手前に描きます。海岸線は初期状態で着色の手前、等圧線などの線や数値・スタンプの奥に描きます。左端のつまみや↑・↓で順番を変え、歯車から濃さを調整できます。同じモデル・初期値・対象時刻の予報を使います。</p>
     <p>地上の降水量、等圧線、L・Hスタンプ、全・上層・中層・下層の雲量は、Surface・Upperのレイヤーと同時に表示できます。降水量はMSMが直前1時間、GSMが直前6時間です。</p>

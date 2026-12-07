@@ -11,6 +11,9 @@ const runMenu = byId('run-menu');
 const runValue = byId('run-value');
 const runCatalogStatus = byId('run-catalog-status');
 const timeControl = byId('time');
+const timeMode = byId('time-mode');
+const timeSync = byId('time-sync');
+const timeMatch = byId('time-match');
 const timeline = byId('timeline');
 const play = byId('play');
 const pointPanel = byId('point');
@@ -42,6 +45,8 @@ let activeRunItem;
 let selectedRunItem;
 let playback = 0;
 let seekTimeout;
+let sharedForecastEnd;
+let matchingTime = false;
 const readyWeatherFields = new WeakMap();
 const pendingWeatherFields = new WeakMap();
 const emptyFields = Object.freeze({});
@@ -60,6 +65,8 @@ let mapCount = 1;
 let panelIndex = 0;
 const shownPanes = () => panes.slice(0, mapCount);
 const activePane = () => panes[panelIndex];
+const timeSyncEnabled = () => mapCount > 1 && timeSync.getAttribute('aria-pressed') === 'true';
+const timeSyncTarget = (pane) => timeSyncEnabled() && pane.number < mapCount ? sharedForecastEnd : undefined;
 const profileMap = new WeatherMap(byId('profile-map'), byId('profile-map-annotations'),
   byId('profile-map-scale'), {
     hover: () => {},
@@ -227,6 +234,8 @@ function selectMapPanel(number, reveal = true) {
 function setMapCount(count) {
   const previousCount = mapCount;
   mapCount = count;
+  if (count === 1) sharedForecastEnd = undefined;
+  else if (previousCount === 1 && timeSyncEnabled()) sharedForecastEnd = activePane().requestedEnd;
   while (panes.length < count) {
     const pane = createMapPane(panes.length);
     panes.push(pane);
@@ -243,7 +252,7 @@ function setMapCount(count) {
     const side = labels[pane.number] ?? '';
     pane.area.setAttribute('aria-label', side && count > 1 ? side + 'の地図' : '気象予報地図');
     const sideLabel = pane.get('map-side');
-    sideLabel.textContent = side;
+    pane.get('map-side-name').textContent = side;
     sideLabel.hidden = count === 1 || !visible;
     pane.get('map-layer-settings').hidden = count === 1;
   }
@@ -257,6 +266,7 @@ function setMapCount(count) {
   if (pointPane && pointPane.number >= count) clearPoint(false);
   selectMapPanel(Math.min(panelIndex, count - 1));
   for (const pane of shownPanes()) {
+    if (followForecastTime(pane)) continue;
     paintSelectedFrame(pane);
     queueAdjacentFrames(pane);
   }
@@ -302,6 +312,11 @@ function renderStatus(pane) {
   status.classList.toggle('warn', pane.statusWarning);
 }
 
+function forecastFrames(domains, modelKey) {
+  return [...new Map(domains.flatMap((forecast) => mapFrames(forecast, modelKey))
+    .map((frame) => [frame.end, frame])).values()].sort((first, second) => first.end.localeCompare(second.end));
+}
+
 function reconcileModel(pane, preferred = pane.requestedEnd) {
   if (pane === activePane()) clearTimeout(seekTimeout);
   clearTimeout(pane.prefetchTimeout);
@@ -311,14 +326,14 @@ function reconcileModel(pane, preferred = pane.requestedEnd) {
   const remembered = selectedRuns[modelKey];
   pane.model = remembered ? available.find((run) => run.run === remembered) : available[0];
   const domains = pane.model ? ['surface', 'upper'].map((domain) => overlayForecast(pane, domain)).filter(Boolean) : [];
-  pane.timeFrames = [...new Map(domains.flatMap((forecast) => mapFrames(forecast, modelKey))
-    .map((frame) => [frame.end, frame])).values()].sort((first, second) => first.end.localeCompare(second.end));
+  pane.timeFrames = forecastFrames(domains, modelKey);
+  pane.timeMatchNotice = '';
   const ready = pane.timeFrames.length > 0;
   pane.get('weather-presets').disabled = !ready;
   pane.profileMode.disabled = !ready;
   if (ready) {
     showStatus(pane);
-    changeTime(pane, preferredTimeIndex(pane.timeFrames, preferred));
+    changeTime(pane, preferredTimeIndex(pane.timeFrames, timeSyncTarget(pane) ?? preferred));
   } else {
     pane.index = 0;
     setProfileMode(pane, false);
@@ -361,8 +376,7 @@ function renderForecastControls() {
     renderRunControl();
     loadRunCatalog(modelKey);
   }
-  const side = pane.get('map-side').textContent;
-  byId('forecast-controls').setAttribute('aria-label', mapCount > 1 ? side + 'の地図の予報時刻の操作' : '予報時刻の操作');
+  renderForecastTimeMode();
   const ready = frames.length > 0;
   if (ready) {
     timeControl.replaceChildren(...frames.map((frame) => new Option(jst(frame.end) + ' JST', frame.end)));
@@ -374,6 +388,15 @@ function renderForecastControls() {
   byId('first-ft').textContent = ready ? 'FT' + ft(frames[0], model) : '—';
   byId('last-ft').textContent = ready ? 'FT' + ft(frames.at(-1), model) : '—';
   renderTimeSelection(pane);
+}
+
+function renderForecastTimeMode() {
+  timeMode.hidden = mapCount === 1;
+  timeMatch.disabled = matchingTime || !panes[0]?.timeFrames.length;
+  timeMatch.textContent = matchingTime ? 'Matching…' : 'Match 1';
+  const side = activePane().get('map-side-name').textContent;
+  const scope = mapCount === 1 ? '' : timeSyncEnabled() ? '全画面の' : side + 'の地図の';
+  byId('forecast-controls').setAttribute('aria-label', scope + '予報時刻の操作');
 }
 
 function renderTimeSelection(pane) {
@@ -398,6 +421,49 @@ function changeTime(pane, position) {
   showHover(pane, null);
   paintSelectedFrame(pane);
   queueAdjacentFrames(pane);
+}
+
+function renderPaneTimeNote(pane) {
+  const frame = pane.timeFrames[pane.index];
+  if (!frame) return;
+  const target = timeSyncTarget(pane);
+  const note = pane.timeMatchNotice || (target && Date.parse(frame.end) !== Date.parse(target)
+    ? '同期時刻 ' + jst(target) + ' JSTの予報なし' : '');
+  const caption = pane.get('window');
+  caption.textContent = note;
+  caption.hidden = !note;
+}
+
+function followForecastTime(pane) {
+  const target = timeSyncTarget(pane);
+  if (target && pane.timeFrames.length) {
+    const position = preferredTimeIndex(pane.timeFrames, target);
+    if (position !== pane.index) {
+      changeTime(pane, position);
+      return true;
+    }
+  }
+  renderPaneTimeNote(pane);
+  return false;
+}
+
+function setForecastTime(pane, position) {
+  const frame = pane.timeFrames[position];
+  if (!frame) {
+    if (pane === activePane()) renderTimeSelection(pane);
+    return;
+  }
+  if (!timeSyncEnabled()) {
+    pane.timeMatchNotice = '';
+    changeTime(pane, position);
+    return;
+  }
+  sharedForecastEnd = frame.end;
+  for (const other of shownPanes()) other.timeMatchNotice = '';
+  changeTime(pane, position);
+  for (const other of shownPanes()) {
+    if (other !== pane) followForecastTime(other);
+  }
 }
 
 function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnly, legendBreak, snowPattern }, bar, ticks, signed) {
@@ -462,6 +528,7 @@ function paintSelectedFrame(pane) {
   const overlays = stack.prepare(frame ? layerState(pane) : null);
   pane.views = overlays.filter((layer) => layer.kind !== 'coastline');
   map.setLayers(overlays);
+  get('map-init').textContent = frame && mapCount > 1 ? ' · 初期値 ' + jst(model.run) + ' JST' : '';
   get('weather-clear').disabled = !stack.hasWeatherLayers();
   syncPresetButtons(pane);
   if (frame) {
@@ -470,7 +537,7 @@ function paintSelectedFrame(pane) {
       (pane.views.some((layer) => layer.interpolated) ? ' · 上層内挿' : '');
     get('period').textContent = label;
     canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の気象予報地図 ' + label);
-    get('window').hidden = true;
+    renderPaneTimeNote(pane);
   } else {
     get('caption-model').textContent = MODEL[modelKey].label;
     get('period').textContent = '気象予報地図';
@@ -677,7 +744,7 @@ function renderPoint() {
     return;
   }
   byId('point-coords').textContent = coords(selectedPoint);
-  byId('point-title').textContent = mapCount > 1 ? get('map-side').textContent + 'の地図の地点予報' : '地点予報';
+  byId('point-title').textContent = mapCount > 1 ? get('map-side-name').textContent + 'の地図の地点予報' : '地点予報';
   byId('point-note').textContent = MODEL[modelKey].label + ' · 初期値 ' + jst(model.run) + ' · 各レイヤーの最寄り格子';
   const heading = document.createElement('tr');
   const timeHead = document.createElement('th');
@@ -747,12 +814,13 @@ function startPlayback() {
   const pane = activePane();
   const last = pane.timeFrames.length - 1;
   if (last < 1) return;
-  if (pane.index >= last) changeTime(pane, 0);
+  if (pane.index >= last) setForecastTime(pane, 0);
   play.textContent = 'Ⅱ 停止';
   play.setAttribute('aria-pressed', 'true');
   playback = setInterval(() => {
-    if (isWeatherWaiting(pane)) return;
-    changeTime(pane, pane.index + 1);
+    const playingPanes = timeSyncEnabled() ? shownPanes() : [pane];
+    if (playingPanes.some((other) => isWeatherWaiting(other))) return;
+    setForecastTime(pane, pane.index + 1);
     if (pane.index >= last) stopPlayback();
   }, Number(byId('speed').value));
 }
@@ -762,7 +830,7 @@ function seek(pane, position) {
     clearTimeout(seekTimeout);
     stopPlayback();
   }
-  changeTime(pane, position);
+  setForecastTime(pane, position);
 }
 
 const narrowLayout = window.matchMedia('(max-width: 700px)');
@@ -938,7 +1006,7 @@ for (const [target, event] of [[window, 'resize'], [byId('controls'), 'scroll']]
 
 function loadRunCatalog(key) {
   const entry = runCatalogs.get(key) ?? {};
-  if (entry.pending || (entry.expires ?? 0) > Date.now()) return;
+  if (entry.pending || (entry.expires ?? 0) > Date.now()) return entry.pending;
   runCatalogs.set(key, entry);
   const latest = { surface: surfaceRuns(key)[0]?.run, upper: forecasts.upper?.[key]?.[0]?.run };
   entry.pending = archiveModule().then(({ historyCatalog }) => historyCatalog(key, latest)).then((runs) => {
@@ -953,6 +1021,7 @@ function loadRunCatalog(key) {
     if (key === activePane().modelKey) renderRunControl();
   });
   if (key === activePane().modelKey) renderRunControl();
+  return entry.pending;
 }
 
 function cancelRunSelection(pane) {
@@ -1002,6 +1071,66 @@ async function selectRun(pane, run) {
   }
 }
 
+async function matchForecastRun(pane, first, run, end) {
+  const key = pane.modelKey;
+  const domains = ['surface', 'upper'];
+  const available = domains.map((domain) => runOptions(pane, domain).find((forecast) => forecast.run === run));
+  let archive = key === first.modelKey ? first.archives[key] : undefined;
+  const hasTime = (forecasts) => forecastFrames(forecasts.filter(Boolean), key)
+    .some((frame) => Date.parse(frame.end) === Date.parse(end));
+  if (hasTime(available)) return {};
+  if (!available.some(Boolean) && !Object.values(archive ?? {}).some((forecast) => forecast.run === run)) {
+    await loadRunCatalog(key);
+    const candidate = catalogRuns(key).get(run);
+    if (candidate) {
+      const { openHistory } = await archiveModule();
+      archive = await openHistory(key, candidate);
+    }
+  }
+  const combined = domains.map((domain, i) => {
+    const record = archive?.[domain];
+    return available[i] ?? (record?.run === run ? record : undefined);
+  });
+  return hasTime(combined) ? { archive } : null;
+}
+
+async function matchFirstForecast() {
+  const first = panes[0];
+  const run = first.model?.run;
+  const end = first.timeFrames[first.index]?.end;
+  if (matchingTime || mapCount < 2 || !run || !end) return;
+  clearTimeout(seekTimeout);
+  stopPlayback();
+  matchingTime = true;
+  renderForecastTimeMode();
+  const visible = shownPanes();
+  const snapshot = visible.map((pane) => [pane.drawVersion, pane.pendingRun]);
+  const linked = timeSyncEnabled();
+  try {
+    const matches = await Promise.allSettled(visible.slice(1).map((pane) => matchForecastRun(pane, first, run, end)));
+    if (mapCount !== visible.length || linked !== timeSyncEnabled() || visible.some((pane, i) =>
+      pane.drawVersion !== snapshot[i][0] || pane.pendingRun !== snapshot[i][1])) return;
+    sharedForecastEnd = linked ? end : undefined;
+    renderPaneTimeNote(first);
+    for (const [i, pane] of visible.slice(1).entries()) {
+      const match = matches[i];
+      if (match.status === 'fulfilled' && match.value) {
+        cancelRunSelection(pane);
+        if (match.value.archive) pane.archives[pane.modelKey] = match.value.archive;
+        pane.selectedRuns[pane.modelKey] = run;
+        reconcileModel(pane, end);
+      } else {
+        pane.timeMatchNotice = match.status === 'rejected' || runCatalogs.get(pane.modelKey)?.failed
+          ? '1枚目と同じ予報を確認できません' : '1枚目と同じ初期値・FTの予報なし';
+        renderPaneTimeNote(pane);
+      }
+    }
+  } finally {
+    matchingTime = false;
+    renderForecastTimeMode();
+  }
+}
+
 function syncPresetButtons(pane) {
   let hasActivePreset = false;
   for (const button of pane.presetButtons) {
@@ -1044,6 +1173,19 @@ runControl.addEventListener('keydown', (event) => {
 });
 runControl.addEventListener('focus', () => { if (forecasts) loadRunCatalog(activePane().modelKey); });
 latestRunButton.addEventListener('click', () => selectRun(activePane(), latestRunButton.value));
+timeSync.addEventListener('click', () => {
+  clearTimeout(seekTimeout);
+  stopPlayback();
+  const enabled = !timeSyncEnabled();
+  timeSync.setAttribute('aria-pressed', String(enabled));
+  sharedForecastEnd = enabled ? activePane().requestedEnd : undefined;
+  for (const pane of shownPanes()) {
+    pane.timeMatchNotice = '';
+    followForecastTime(pane);
+  }
+  renderForecastTimeMode();
+});
+timeMatch.addEventListener('click', matchFirstForecast);
 timeControl.addEventListener('change', () => seek(activePane(), timeControl.selectedIndex));
 timeline.addEventListener('input', () => {
   const pane = activePane();
@@ -1105,6 +1247,7 @@ Promise.all([loadJson('boundaries.json'), loadJson('data/forecast.json')]).then(
   forecasts = data;
   panes[0].stack.replaceOverlays(DEFAULT_PRESET.layers, DEFAULT_PRESET.domain);
   for (const pane of panes) reconcileModel(pane);
+  if (timeSyncEnabled() && !sharedForecastEnd) setForecastTime(activePane(), activePane().index);
   setInterval(updateForecast, 5 * 60 * 1000);
 }).catch(() => {
   for (const pane of panes) {

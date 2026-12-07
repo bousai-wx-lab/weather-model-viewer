@@ -206,11 +206,14 @@ h1, h2, h3, p { margin: 0; }
 .masthead-forecast select { width: 100%; min-width: 0; padding: 0 4px 0 7px; font-size: 12px; }
 .forecast-time { grid-area: time; min-width: 0; }
 #ft { min-width: 5ch; padding-left: 4px; color: var(--accent); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.time-row { display: grid; grid-template-columns: 25px 25px max-content max-content; align-items: center; gap: 4px; }
+.time-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .time-picker { display: grid; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .time-picker::after { content: "12/31 23:59 JST"; grid-area: 1 / 1; padding-inline: 7px 25px; border: 1px solid transparent; visibility: hidden; }
 .time-picker select { grid-area: 1 / 1; contain: inline-size; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.time-row button { padding: 0; font-size: 19px; line-height: 1; }
+.time-row > button { width: 25px; padding: 0; font-size: 19px; line-height: 1; }
+.time-mode { display: flex; gap: 4px; margin-inline-start: 2px; }
+.time-mode button { padding: 0 6px; font-size: 11px; white-space: nowrap; }
+.time-mode button[aria-pressed="true"] { color: var(--accent); background: #223735; border-color: #3f6460; }
 .time-row button, .masthead-forecast select, .play-row button { height: 26px; }
 .forecast-slider { grid-area: slider; min-width: 0; }
 .forecast-slider input { height: 19px; margin: 0; }
