@@ -74,18 +74,16 @@ export const WEATHER_PRESETS = {
       { domain: 'upper', level: 850, choice: layerChoice('upper', 'upper_temperature') },
     ],
   },
-  'surface-rain-theta-e': {
+  'surface-rain': {
     domain: 'surface',
-    description: '地上の高・低気圧、等圧線、風の流線、降水量、全雲量と、850 hPaの大雨監視用の相当温位、SBCAPEを表示します。',
-    coastlineIndex: 4,
+    description: '地上の高・低気圧、等圧線、風の流線、降水量、全雲量を表示します。',
+    coastlineIndex: 3,
     layers: [
       { domain: 'surface', choice: pressureStamps },
-      { domain: 'upper', level: 850, choice: layerChoice('upper', 'theta_e', 'rain-theta-e') },
       { domain: 'surface', choice: layerChoice('surface', 'wind', 'animation') },
       { domain: 'surface', choice: pressure },
       { domain: 'surface', choice: layerChoice('surface', 'rain') },
       { domain: 'surface', choice: layerChoice('surface', 'cloud_total') },
-      { domain: 'indices', choice: { ...filled('cape_sfc'), initialOpacity: 21 } },
     ],
   },
   'warm-moist-flow': {

@@ -1,5 +1,5 @@
 import { WeatherMap } from './map.js?v=vertical-section';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=vertical-section';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=warm-surface-rain';
 import { createPointProfile } from './point-profile.js?v=sounding-map-time';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=vertical-section';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
