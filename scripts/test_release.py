@@ -11,7 +11,15 @@ from forecast import (
     refresh_history, refresh_model, refresh_msm, refresh_upper, stamp, surface_fields,
     upper_fields, upper_hours, validate_bundle, validate_model, validate_payload, validate_upper,
 )
-from privacy_gate import scan_text
+from package_pages import STATIC
+from privacy_gate import ROOT, scan_text
+
+
+class PagesTests(unittest.TestCase):
+    def test_every_approved_browser_module_is_packaged(self):
+        rules = json.loads((ROOT / 'release-allowlist.json').read_text())
+        expected = {name for name in rules['allowed_files'] if name.endswith('.js')}
+        self.assertEqual({name for name in STATIC if name.endswith('.js')}, expected)
 
 
 class ForecastTests(unittest.TestCase):
