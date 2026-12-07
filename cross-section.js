@@ -1,11 +1,21 @@
-import { gridContours, paintUpperContours } from './overlays.js?v=vertical-section';
+import { gridContours, paintUpperContours } from './overlays.js?v=cross-section-trails';
 import { potentialTemperature, pressureAtElevation } from './profile-thermodynamics.js?v=cross-section-wind';
+import { sectionGeography } from './section-geography.js?v=cross-section-trails';
 
 const TOP = 300;
 const LOG_TOP = Math.log(TOP);
 const ROWS = 241;
 const PLACE_INTERVALS = 9;
 const PRESSURE_TICKS = [300, 400, 500, 600, 700, 800, 900, 1000];
+const WIND_BANDS = [10, 25, 40, Infinity];
+const WIND_COLORS = ['#a5b7c8', '#62c8ed', '#70eda9', '#e4f67e'];
+const TRAIL_SECONDS = 1.05;
+const TRAIL_SAMPLE_SECONDS = 1 / 25;
+const TRAIL_OPACITY = [.12, .26, .46, .7];
+const LAND_COLOR = '#684f3e';
+const SEA_COLOR = '#225876';
+const COAST_MARK_COLOR = '#edb485';
+const OFFSHORE_MARK_COLOR = '#91ccec';
 const HUMIDITY_STOPS = [[36, 51, 70], [42, 71, 94], [44, 100, 119], [61, 138, 155], [119, 185, 186]];
 const HUMIDITY_COLORS = Array.from({ length: 101 }, (_, humidity) => {
   const position = humidity * (HUMIDITY_STOPS.length - 1) / 100;
@@ -126,7 +136,7 @@ export function buildCrossSection(route, { surfaceGrid, upperGrid, levels, eleva
     if (centre[below].pressure === p) return centre[below].height;
     return below > 0 ? pressureBlend(centre[below - 1], centre[below], p)('height') : NaN;
   });
-  const bands = { theta: gridContours(grid, theta, 30), temperature: gridContours(grid, temperature, 5),
+  const bands = { theta: gridContours(grid, theta, 5), temperature: gridContours(grid, temperature, 5),
     right: gridContours(grid, across, 10, 10), left: gridContours(grid, across, 10, -Infinity, -10) };
   const humidityPixels = new Uint8ClampedArray(humidity.length * 4);
   humidity.forEach((value, i) => {
@@ -183,32 +193,51 @@ function drawCrossSection(canvas, data, { humidity, theta, across, temperature }
   const map = { width: plotWidth, height: plotHeight,
     pixel: ([km, logPressure]) => [km / data.distance * plotWidth, (logPressure - LOG_TOP) / data.logStep * stepY] };
   const placed = [];
-  function contours(bands, color, dash, isMajor, label = String) {
-    const labelledBands = [...bands].sort(([a], [b]) => Math.abs(b) - Math.abs(a))
+  function aboveTerrain(x, y) {
+    const start = Math.max(0, Math.floor((x - 15) / stepX));
+    const end = Math.min(data.width - 1, Math.ceil((x + 15) / stepX));
+    for (let col = start; col <= end; col += 1) {
+      if (Number.isFinite(terrain[col]) && y + 8 >= terrain[col]) return false;
+    }
+    return true;
+  }
+  function contours(bands, color, dash, isMajor, label = String, shouldLabel = () => true) {
+    const labelledBands = [...bands].filter(([level]) => shouldLabel(level))
+      .sort(([a], [b]) => Math.abs(b) - Math.abs(a))
       .map(([level, lines]) => [label(level), lines]);
     paintUpperContours(c, { bands, isMajor, labelledBands,
-      style: { labelOverLand: true, linearly: true, outline: 2.5, width: 1, majorWidth: 1.55,
+      style: { labelOverLand: true, allowLabel: aboveTerrain, linearly: true, outline: 2.5, width: 1, majorWidth: 1.55,
         lineColor: color, majorColor: color, labelColor: color, dash } }, map, null, placed);
   }
-  if (theta) contours(data.bands.theta, '#ffe3a6', [], () => true);
+  if (theta) {
+    const major = (value) => value % 10 === 0;
+    contours(data.bands.theta, '#ffe3a6', [], major, String, major);
+  }
   if (across) {
     const major = (value) => value % 20 === 0;
     contours(data.bands.right, '#8ff5f2', [7, 4], major, signed);
     contours(data.bands.left, '#e8b2ff', [2, 3], major, signed);
   }
   if (temperature) contours(data.bands.temperature, '#d1d9e4', [3, 3], (value) => value % 10 === 0);
-  c.fillStyle = '#463b35';
+  const surfaceColor = c.createLinearGradient(0, 0, plotWidth, 0);
+  for (const { start, end, land } of data.geography.surface) {
+    const color = land ? LAND_COLOR : SEA_COLOR;
+    surfaceColor.addColorStop(start, color);
+    surfaceColor.addColorStop(end, color);
+  }
+  c.fillStyle = surfaceColor;
+  c.beginPath();
   for (let col = 1; col < data.width; col += 1) {
     const first = terrain[col - 1];
     const last = terrain[col];
     if (!Number.isFinite(first) || !Number.isFinite(last)) continue;
-    c.beginPath();
     c.moveTo((col - 1) * stepX, first);
     c.lineTo(col * stepX, last);
     c.lineTo(col * stepX, plotHeight);
     c.lineTo((col - 1) * stepX, plotHeight);
-    c.fill();
+    c.closePath();
   }
+  c.fill();
   c.restore();
   c.strokeStyle = '#617484';
   c.strokeRect(0, 0, plotWidth, plotHeight);
@@ -230,6 +259,16 @@ function drawCrossSection(canvas, data, { humidity, theta, across, temperature }
     c.lineTo(x, plotHeight + 5);
   }
   c.stroke();
+  for (const marker of data.geography.markers) {
+    const x = marker.at * plotWidth;
+    c.fillStyle = marker.coast || marker.probes.length ? COAST_MARK_COLOR : OFFSHORE_MARK_COLOR;
+    if (marker.coast) c.fillRect(x - 1, plotHeight - 8, 2, 8);
+    else {
+      c.beginPath();
+      c.arc(x, plotHeight - 4, 2, 0, 2 * Math.PI);
+      c.fill();
+    }
+  }
   c.font = '700 12px system-ui';
   c.fillStyle = '#a1eee3';
   c.fillText('A 始点', 0, plotHeight + 15);
@@ -258,30 +297,39 @@ function windAt(data, plot, x, y) {
     fy * ((1 - fx) * field[j] + fx * field[j + 1]);
   const along = blend(data.along);
   if (!Number.isFinite(along)) return null;
-  const omega = blend(data.omega);
+  const vertical = blend(data.omega);
+  const omega = Number.isFinite(vertical) ? vertical : 0;
   const pressurePa = TOP * 100 * Math.exp(gy * data.logStep);
+  // Use geometric vertical speed for the m/s legend, and omega for the plotted motion.
+  const kelvin = blend(data.temperature) + 273.15;
+  const verticalSpeed = Number.isFinite(kelvin) ? -omega * 287.05 * kelvin / (9.80665 * pressurePa) : 0;
+  const speed = Math.hypot(along, verticalSpeed);
   // Plot coordinates are distance and log-pressure. Positive omega moves down the chart.
   return [along * plot.plotWidth / (data.distance * 1000),
-    Number.isFinite(omega) ? omega / pressurePa * plot.stepY / data.logStep : 0];
+    omega / pressurePa * plot.stepY / data.logStep, speed];
 }
 
 function createSectionWind(canvas) {
   const context = canvas.getContext('2d');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const colors = ['#e4f0ff8c', '#a9ffc7ad', '#ff9d82ad'];
   let data, plot, particles, request = 0, last = 0;
-  const seed = () => ({ x: Math.random() * plot.plotWidth, y: Math.random() * plot.plotHeight, age: Math.random() });
+  function seed() {
+    const head = { x: Math.random() * plot.plotWidth, y: Math.random() * plot.plotHeight, time: 0 };
+    return { head, trail: [head], age: 0, lifetime: 2.4 + Math.random() * 1.5 };
+  }
   function stop() {
     cancelAnimationFrame(request);
     request = last = 0;
   }
-  const paths = () => colors.map(() => new Path2D());
-  const pathFor = (strokes, dy) => strokes[dy < 0 ? 1 : dy > 0 ? 2 : 0];
-  function stroke(strokes) {
+  const paths = () => WIND_COLORS.map(() => new Path2D());
+  const band = (speed) => WIND_BANDS.findIndex((limit) => speed < limit);
+  function stroke(strokes, opacity) {
+    context.globalAlpha = opacity;
     strokes.forEach((path, i) => {
-      context.strokeStyle = colors[i];
+      context.strokeStyle = WIND_COLORS[i];
       context.stroke(path);
     });
+    context.globalAlpha = 1;
   }
   function refresh() {
     stop();
@@ -293,14 +341,15 @@ function createSectionWind(canvas) {
         for (let x = 16; x < plot.plotWidth; x += 30) {
           const vector = windAt(data, plot, x, y);
           if (!vector) continue;
-          const speed = Math.hypot(...vector);
-          if (speed < .0002) continue;
-          const dx = vector[0] / speed;
-          const dy = vector[1] / speed;
+          const [vx, vy, speed] = vector;
+          const length = Math.hypot(vx, vy);
+          if (length < .0002) continue;
+          const dx = vx / length;
+          const dy = vy / length;
           const endX = x + 7 * dx;
           const endY = y + 7 * dy;
           if (!windAt(data, plot, endX, endY)) continue;
-          const path = pathFor(strokes, dy);
+          const path = strokes[band(speed)];
           path.moveTo(plot.left + x, plot.top + y);
           path.lineTo(plot.left + endX, plot.top + endY);
           path.lineTo(plot.left + endX - 3 * (dx - dy), plot.top + endY - 3 * (dy + dx));
@@ -308,39 +357,61 @@ function createSectionWind(canvas) {
           path.lineTo(plot.left + endX - 3 * (dx + dy), plot.top + endY - 3 * (dy - dx));
         }
       }
-      stroke(strokes);
+      stroke(strokes, .7);
     } else request = requestAnimationFrame(animate);
+  }
+  function advance(particle, seconds) {
+    const { x, y } = particle.head;
+    const vector = windAt(data, plot, x, y);
+    if (!vector) return false;
+    const [vx, vy, speed] = vector;
+    const nextX = x + vx * seconds;
+    const nextY = y + vy * seconds;
+    if (!windAt(data, plot, (x + nextX) / 2, (y + nextY) / 2) || !windAt(data, plot, nextX, nextY)) return false;
+    const point = { x: nextX, y: nextY, time: particle.age, band: band(speed) };
+    particle.head = point;
+    if (point.time - particle.trail.at(-1).time >= TRAIL_SAMPLE_SECONDS) particle.trail.push(point);
+    return true;
+  }
+  function trace(particle, strokes) {
+    const { head, age, trail } = particle;
+    const { left, top } = plot;
+    const cutoff = age - TRAIL_SECONDS;
+    while (trail.length > 1 && trail[1].time <= cutoff) trail.shift();
+    let previous = trail[0];
+    let drawn;
+    for (let i = 1; i <= trail.length; i += 1) {
+      const next = trail[i] ?? head;
+      if (next === previous || next.time <= cutoff) continue;
+      const strength = Math.min(strokes.length - 1, Math.floor(strokes.length * (next.time - cutoff) / TRAIL_SECONDS));
+      const path = strokes[strength][next.band];
+      if (path !== drawn) {
+        const f = Math.max(0, (cutoff - previous.time) / (next.time - previous.time));
+        path.moveTo(left + previous.x + f * (next.x - previous.x), top + previous.y + f * (next.y - previous.y));
+      }
+      path.lineTo(left + next.x, top + next.y);
+      previous = next;
+      drawn = path;
+    }
   }
   function animate(time) {
     const elapsed = last ? Math.min((time - last) / 1000, .05) : 1 / 60;
     last = time;
-    const { left, top, plotWidth, plotHeight } = plot;
-    context.globalCompositeOperation = 'destination-in';
-    context.fillStyle = 'rgba(0,0,0,' + Math.exp(-elapsed * 6) + ')';
-    context.fillRect(0, 0, plot.width, plot.height);
-    context.globalCompositeOperation = 'source-over';
-    const strokes = paths();
+    const { plotWidth, plotHeight } = plot;
+    context.clearRect(0, 0, plot.width, plot.height);
+    const strokes = TRAIL_OPACITY.map(paths);
     // Use a common time scale for both components and slow down short transects.
     const seconds = elapsed * Math.min(3500, 2.4 * data.distance * 1000 / Math.max(plotWidth, plotHeight));
     particles.forEach((particle, i) => {
-      const { x, y, age } = particle;
-      const vector = windAt(data, plot, x, y);
-      if (!vector || age > 1.7) {
+      particle.age += elapsed;
+      if (!particle.stopped) particle.stopped = particle.age > particle.lifetime || !advance(particle, seconds);
+      if (particle.age - particle.head.time >= TRAIL_SECONDS || (particle.stopped && particle.head === particle.trail[0])) {
         particles[i] = seed();
         return;
       }
-      const nextX = x + vector[0] * seconds;
-      const nextY = y + vector[1] * seconds;
-      if (!windAt(data, plot, (x + nextX) / 2, (y + nextY) / 2) || !windAt(data, plot, nextX, nextY)) {
-        particles[i] = seed();
-        return;
-      }
-      const path = pathFor(strokes, vector[1]);
-      path.moveTo(left + x, top + y);
-      path.lineTo(left + nextX, top + nextY);
-      Object.assign(particle, { x: nextX, y: nextY, age: age + elapsed });
+      trace(particle, strokes);
     });
-    stroke(strokes);
+    strokes.forEach((paths, i) => stroke(paths, TRAIL_OPACITY[i]));
     request = requestAnimationFrame(animate);
   }
   reduced.addEventListener('change', refresh);
@@ -365,11 +436,12 @@ function createSectionWind(canvas) {
   };
 }
 
-export function createCrossSection(dialog, load, municipalityAt) {
+export function createCrossSection(dialog, load, municipalityAt, loadNames) {
   const get = (id) => dialog.querySelector('#' + id);
   const chart = get('section-chart');
   const figure = get('section-figure');
   const places = get('section-places');
+  const landmarks = get('section-landmarks');
   const wind = createSectionWind(get('section-particles'));
   const status = get('section-status');
   const controls = get('section-options');
@@ -379,46 +451,73 @@ export function createCrossSection(dialog, load, municipalityAt) {
   let request;
   let data;
   let plot;
+  let displayedContext;
+  function positionLandmarks() {
+    const anchored = Boolean(plot && plot.width >= 600 && !landmarks.hidden);
+    landmarks.classList.toggle('section-landmarks-anchored', anchored);
+    if (!anchored) {
+      landmarks.style.height = '';
+      return;
+    }
+    const occupied = [];
+    const available = landmarks.clientWidth;
+    [...landmarks.children].forEach((node, i) => {
+      const marker = data.geography.markers[i];
+      const width = node.offsetWidth;
+      const x = Math.max(3, Math.min(available - width - 3, plot.left + plot.plotWidth * marker.at - width / 2));
+      let row = occupied.findIndex((edge) => edge + 10 < x);
+      if (row === -1) row = occupied.length;
+      occupied[row] = x + width;
+      node.style.left = x + 'px';
+      node.style.top = row * 17 + 'px';
+    });
+    landmarks.style.height = occupied.length * 17 + 'px';
+  }
   function paint() {
     if (!data || !dialog.open) return;
     const shown = Object.fromEntries(Object.entries(layers).map(([name, box]) => [name, box.checked && !box.disabled]));
     plot = drawCrossSection(chart, data, shown);
+    positionLandmarks();
     wind.show(shown.along ? data : null, plot);
     get('section-humidity-key').hidden = !shown.humidity;
     get('section-across-key').hidden = !shown.across;
-    get('section-flow-key').hidden = !shown.along || !data.hasOmega;
+    get('section-flow-key').hidden = !shown.along;
   }
-  async function labelPlaces(route, signal) {
-    const stride = (route.points.length - 1) / PLACE_INTERVALS;
-    const points = Array.from({ length: PLACE_INTERVALS + 1 }, (_, i) => route.points[i * stride]);
-    const names = points.map((_, i) => {
+  async function labelPlaces(route, markers, signal) {
+    const distance = (at) => (route.distance * at).toFixed(route.distance < 18 ? 1 : 0);
+    places.replaceChildren(...Array.from({ length: PLACE_INTERVALS + 1 }, (_, i) => {
       const tick = document.createElement('li');
-      const distance = document.createElement('span');
-      distance.className = 'section-distance';
-      distance.textContent = (route.distance * i / PLACE_INTERVALS).toFixed(route.distance < 18 ? 1 : 0);
-      const name = document.createElement('span');
-      name.className = 'section-place-name';
-      name.textContent = '…';
-      tick.append(distance, name);
+      tick.textContent = distance(i / PLACE_INTERVALS);
       return tick;
-    });
-    places.replaceChildren(...names);
-    const results = await Promise.allSettled(points.map((point) => municipalityAt(point, signal)));
-    if (signal.aborted) return;
-    results.forEach((result, i) => {
-      const label = names[i].lastElementChild;
-      const name = result.status === 'fulfilled' ? result.value : null;
-      if (!name) {
-        label.textContent = '—';
-        label.title = result.status === 'fulfilled' ? '市区町村データなし' : '地名を取得できません';
-        return;
-      }
-      const prefecture = document.createElement('span');
-      prefecture.textContent = name.prefecture;
-      const municipality = document.createElement('span');
-      municipality.textContent = name.municipality;
-      label.replaceChildren(prefecture, municipality);
-    });
+    }));
+    const names = [];
+    landmarks.replaceChildren(...markers.map((marker) => {
+      const tick = document.createElement('li');
+      tick.dataset.kind = marker.coast ? 'coast' : marker.probes.length ? 'land' : 'offshore';
+      const km = document.createElement('span');
+      km.textContent = distance(marker.at) + ' km';
+      const name = document.createElement('span');
+      name.textContent = marker.label;
+      tick.append(km, name);
+      names.push(name);
+      return tick;
+    }));
+    landmarks.hidden = !markers.length;
+    positionLandmarks();
+    const pending = markers.map(({ probes }, i) => [probes, names[i]]).filter(([probes]) => probes.length);
+    for (let i = 0; i < pending.length && !signal.aborted; i += 4) {
+      await Promise.all(pending.slice(i, i + 4).map(async ([probes, label]) => {
+        for (const point of probes) {
+          if (signal.aborted) return;
+          const name = await municipalityAt(point, signal).catch(() => null);
+          if (!signal.aborted && name) {
+            label.textContent = name.prefecture + ' ' + name.municipality;
+            positionLandmarks();
+            return;
+          }
+        }
+      }));
+    }
   }
   new ResizeObserver(paint).observe(chart);
   controls.addEventListener('change', paint);
@@ -452,39 +551,52 @@ export function createCrossSection(dialog, load, municipalityAt) {
   chart.addEventListener('pointerleave', () => { values.textContent = ''; });
   get('section-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
-    request?.abort();
+    if (dialog.open) return;
+    if (!data) request?.abort();
     wind.show(null, null);
-    data = plot = null;
+    plot = null;
   });
   async function open(route, context) {
+    if (data && displayedContext === context) {
+      if (!dialog.open) dialog.showModal();
+      paint();
+      return;
+    }
     request?.abort();
     const { signal } = request = new AbortController();
     data = plot = null;
     wind.show(null, null);
     figure.hidden = controls.hidden = true;
-    places.replaceChildren();
+    landmarks.hidden = true;
     values.textContent = '';
     get('section-context').textContent = context.label;
     get('section-route').textContent = context.routeLabel + ' · ' + Math.round(route.distance) + ' km';
     status.textContent = '断面データを読み込み中…';
     if (!dialog.open) dialog.showModal();
     try {
-      const fields = await load(context, signal);
+      const [fields, geography] = await Promise.all([load(context, signal), loadNames()]);
       signal.throwIfAborted();
       data = buildCrossSection(route, fields);
       if (!data) throw new Error('この区間に描画できる予報データがありません。');
+      data.geography = sectionGeography(route, context.coast, geography);
+      displayedContext = context;
       figure.hidden = controls.hidden = false;
       layers.along.disabled = !data.hasAlong;
       layers.across.disabled = !data.hasAcross;
-      status.textContent = '茶色はモデルの地表より下。' +
-        (data.hasAlong && !data.hasOmega ? ' 鉛直流は欠測。' : '') +
-        (fields.interpolated ? ' 上層は時間内挿。' : '');
-      void labelPlaces(route, signal);
+      status.textContent = [data.hasAlong && !data.hasOmega ? '鉛直流は欠測。' : '',
+        fields.interpolated ? '上層は時間内挿。' : '', geography ? '' : '地名データを取得できません。'].filter(Boolean).join(' ');
+      void labelPlaces(route, data.geography.markers, signal);
       paint();
     } catch (error) {
       if (!signal.aborted) status.textContent = /[ぁ-ん一-龯]/.test(error.message)
         ? error.message : '断面データを取得できませんでした。時間をおいて選び直してください。';
     }
   }
-  return { open };
+  function clear() {
+    request?.abort();
+    data = plot = displayedContext = null;
+    wind.show(null, null);
+    if (dialog.open) dialog.close();
+  }
+  return { open, clear };
 }

@@ -32,6 +32,8 @@
     "scripts/privacy_gate.py",
     "scripts/requirements.txt",
     "scripts/test_release.py",
+    "section-geography.js",
+    "section-geography.json",
     "sounding-cursor.png",
     "style.css"
   ],

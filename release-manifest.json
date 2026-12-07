@@ -27,8 +27,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 64381,
-      "sha256": "7ad199f317aea795aa5c2d243c849fe1d9ec49685a3fd94401c13af75dbdb815",
+      "bytes": 65715,
+      "sha256": "a7b87ec715b41c56cd2f0a9d03d821bbe436f6c91539a0bfbf6e111a23ebd1df",
       "mime_type": "text/javascript"
     },
     {
@@ -57,8 +57,8 @@
     },
     {
       "path": "cross-section.js",
-      "bytes": 22933,
-      "sha256": "5edc3aa368cbf8ec0852d05f9031a2d87743211655f3e469e4c50a9d1d3766ea",
+      "bytes": 27626,
+      "sha256": "ce64e5f0fedecb44ac2694ec8511f19c38c3cf967066b96c520433415621f36f",
       "mime_type": "text/javascript"
     },
     {
@@ -69,8 +69,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 46197,
-      "sha256": "0cd0d748c9fe43c10a53d6a222f8ab6ca810dd61cf756d3129ee8bf7a9b3912c",
+      "bytes": 47284,
+      "sha256": "39ab61c96f314bf257d264751547871904ed0c0e88a7c26258f5e2ed30a214a2",
       "mime_type": "text/html"
     },
     {
@@ -123,8 +123,8 @@
     },
     {
       "path": "overlays.js",
-      "bytes": 54623,
-      "sha256": "773bf8458fc4b9f74fe165977b60fad98e4a60f3a3b74d4893e5c6d7b9505965",
+      "bytes": 54682,
+      "sha256": "6ab807dfe87604f5504a0c0d6b2cf801c510e9eb48ebb16db4c714edbb0de2df",
       "mime_type": "text/javascript"
     },
     {
@@ -141,8 +141,8 @@
     },
     {
       "path": "release-allowlist.json",
-      "bytes": 2669,
-      "sha256": "9c0315a71e64eede71d58f992eac0b031016c7bea47028f25d462f4eeb3a2e02",
+      "bytes": 2727,
+      "sha256": "3bf2ae08aa99dd3f606e6d35f2fd16cd0e63b442825ecc599c681be29e31cdcf",
       "mime_type": "application/json"
     },
     {
@@ -153,8 +153,8 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 5207,
-      "sha256": "e281d920d494c2be5affb3e0b91a847e642986183cf6dec5e38cabc25063f651",
+      "bytes": 5257,
+      "sha256": "db59bae166eaa929fe1286f2c3f9bf3650cb18ab0cb536e8cb577da9336fdf86",
       "mime_type": "text/x-python"
     },
     {
@@ -176,6 +176,18 @@
       "mime_type": "text/x-python"
     },
     {
+      "path": "section-geography.js",
+      "bytes": 5624,
+      "sha256": "1198bfabb75025c9f6bfea20e117548b8755786bf92bb88ee46322968373e133",
+      "mime_type": "text/javascript"
+    },
+    {
+      "path": "section-geography.json",
+      "bytes": 387271,
+      "sha256": "9e3d74c1a94cc2cdc5b0c5364d74f2a5a255dadd14a9aab872b3bca5d513b282",
+      "mime_type": "application/json"
+    },
+    {
       "path": "sounding-cursor.png",
       "bytes": 127,
       "sha256": "8f031fcf1e7b9424956780275ddec8216b7ba5cf4638221827346f09ef2f16d6",
@@ -183,8 +195,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 46725,
-      "sha256": "d05e01ddcbf5e41a8c5e1d1d2aa7d1b933d689603b21ce261001f052ea30ccb8",
+      "bytes": 48122,
+      "sha256": "5f84ed37c63586cc1198b1dbc4471134d0cde952daaf7abd253cbc8790bf6ed2",
       "mime_type": "text/css"
     }
   ]

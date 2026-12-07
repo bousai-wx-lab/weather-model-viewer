@@ -1,7 +1,7 @@
 import { WeatherMap } from './map.js?v=vertical-section';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=index-parcel-labels';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=cross-section-wind';
-import { createCrossSection, sectionRoute } from './cross-section.js?v=cross-section-wind';
+import { createCrossSection, sectionRoute } from './cross-section.js?v=cross-section-trails';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
 const byId = (id) => document.getElementById(id);
@@ -25,6 +25,9 @@ const soundingButton = byId('sounding-mode');
 const sectionButton = byId('section-mode');
 const sectionHint = byId('section-instruction');
 const sectionDialog = byId('section-dialog');
+const sectionToolbar = byId('section-toolbar');
+const sectionReopen = byId('section-reopen');
+const sectionReset = byId('section-reset');
 const pointPanel = byId('point');
 const pointTable = byId('point-table');
 const pointScroll = byId('point-scroll');
@@ -48,6 +51,7 @@ let pointPane;
 let profilePane;
 let profileMapSession;
 let sectionSelection;
+let sectionNames;
 let mapGeometry;
 const runCatalogs = new Map();
 let runListKey;
@@ -95,11 +99,12 @@ const profile = createPointProfile(byId('profile-dialog'), archiveModule, jstPro
 const crossSection = createCrossSection(sectionDialog, async ({ key, run, end }, signal) => {
   const { crossSectionFields } = await archiveModule();
   return crossSectionFields(key, run, end, signal);
-}, municipalityAt);
+}, municipalityAt, () => sectionNames ??= loadJson('section-geography.json?v=cross-section-trails').catch(() => {
+  sectionNames = undefined;
+  return null;
+}));
 sectionDialog.addEventListener('close', () => {
-  if (sectionSelection && selectingSection(sectionSelection.pane)) {
-    sectionSelection.pane.canvas.focus({ preventScroll: true });
-  }
+  if (sectionSelection?.route) sectionReopen.focus({ preventScroll: true });
 });
 byId('profile-map-zoom-in').addEventListener('click', () => profileMap.zoom(1.45));
 byId('profile-map-zoom-out').addEventListener('click', () => profileMap.zoom(1 / 1.45));
@@ -282,7 +287,7 @@ function setMapCount(count) {
     stopPlayback();
   }
   mapCount = count;
-  if (sectionSelection?.pane.number >= count) resetSectionSelection();
+  if (!sectionSelection?.route && sectionSelection?.pane.number >= count) resetSectionSelection();
   if (count === 1) sharedForecastEnd = undefined;
   else if (previousCount === 1 && timeSyncEnabled()) sharedForecastEnd = activePane().requestedEnd;
   while (panes.length < count) {
@@ -881,7 +886,16 @@ function selectingSounding(pane) {
 }
 
 function selectingSection(pane) {
-  return sectionButton.getAttribute('aria-pressed') === 'true' && pane.number < mapCount && pane.timeFrames.length > 0;
+  return sectionButton.getAttribute('aria-pressed') === 'true' && !sectionSelection?.route &&
+    pane.number < mapCount && pane.timeFrames.length > 0;
+}
+
+function renderSectionControls() {
+  const complete = Boolean(sectionSelection?.route);
+  sectionToolbar.hidden = !complete && sectionButton.getAttribute('aria-pressed') !== 'true';
+  sectionReopen.hidden = !complete;
+  sectionReset.hidden = !sectionSelection;
+  sectionHint.hidden = complete;
 }
 
 function renderAnalysisModes() {
@@ -890,8 +904,8 @@ function renderAnalysisModes() {
     button.disabled = unavailable;
     if (unavailable) button.setAttribute('aria-pressed', 'false');
   }
-  if (unavailable && sectionSelection) resetSectionSelection();
-  sectionHint.hidden = sectionButton.getAttribute('aria-pressed') !== 'true';
+  if (unavailable && sectionSelection && !sectionSelection.route) resetSectionSelection();
+  renderSectionControls();
   toolsButton.classList.toggle('tool-selected', [soundingButton, sectionButton].some((button) =>
     button.getAttribute('aria-pressed') === 'true'));
   for (const pane of panes) {
@@ -904,15 +918,31 @@ function renderAnalysisModes() {
 function resetSectionSelection() {
   sectionSelection?.pane.map.setSectionRoute(null);
   sectionSelection = undefined;
+  crossSection.clear();
   sectionHint.textContent = '地図で始点 A を選択';
+  renderSectionControls();
+}
+
+function reopenSection() {
+  if (!sectionSelection?.route) return;
+  stopPlayback();
+  crossSection.open(sectionSelection.route, sectionSelection.context);
+}
+
+function redrawSection() {
+  sectionButton.setAttribute('aria-pressed', String(!sectionButton.disabled));
+  if (!sectionButton.disabled) soundingButton.setAttribute('aria-pressed', 'false');
+  resetSectionSelection();
+  renderAnalysisModes();
+  shownPanes().find(selectingSection)?.canvas.focus({ preventScroll: true });
 }
 
 function selectSectionPoint(pane, point) {
-  if (!sectionSelection || sectionSelection.finished) {
-    resetSectionSelection();
+  if (!sectionSelection) {
     sectionSelection = { pane, start: point };
     pane.map.setSectionRoute([point]);
     sectionHint.textContent = '同じ地図で終点 B を選択';
+    renderSectionControls();
     return;
   }
   if (pane !== sectionSelection.pane) {
@@ -925,15 +955,15 @@ function selectSectionPoint(pane, point) {
     return;
   }
   pane.map.setSectionRoute(route.points);
-  sectionSelection.finished = true;
-  sectionHint.textContent = '新しい断面の始点 A を選択';
-  syncMapCursor();
-  stopPlayback();
+  sectionSelection.route = route;
   const { model, modelKey, timeFrames, index } = pane;
   const frame = timeFrames[index];
-  crossSection.open(route, { key: modelKey, run: model.run, end: frame.end,
+  sectionSelection.context = { key: modelKey, run: model.run, end: frame.end, coast: mapGeometry.coast,
     label: MODEL[modelKey].label + ' · FT' + ft(frame, model) + ' · ' + jst(frame.end) + ' JST',
-    routeLabel: 'A 始点 ' + coords(sectionSelection.start) + ' → B 終点 ' + coords(point) });
+    routeLabel: 'A 始点 ' + coords(sectionSelection.start) + ' → B 終点 ' + coords(point) };
+  syncMapCursor();
+  renderAnalysisModes();
+  reopenSection();
 }
 
 function clearPoint(returnFocus) {
@@ -1476,7 +1506,7 @@ soundingButton.addEventListener('click', (event) => {
   soundingButton.setAttribute('aria-pressed', String(enabled));
   if (enabled) {
     sectionButton.setAttribute('aria-pressed', 'false');
-    resetSectionSelection();
+    if (!sectionSelection?.route) resetSectionSelection();
   }
   renderAnalysisModes();
   if (enabled && event.detail === 0) {
@@ -1489,9 +1519,13 @@ sectionButton.addEventListener('click', () => {
   const enabled = sectionButton.getAttribute('aria-pressed') !== 'true';
   sectionButton.setAttribute('aria-pressed', String(enabled));
   if (enabled) soundingButton.setAttribute('aria-pressed', 'false');
-  resetSectionSelection();
+  if (!sectionSelection?.route) resetSectionSelection();
   renderAnalysisModes();
+  if (enabled) reopenSection();
 });
+sectionReopen.addEventListener('click', reopenSection);
+sectionReset.addEventListener('click', redrawSection);
+byId('section-dialog-reset').addEventListener('click', redrawSection);
 timeControl.addEventListener('change', () => seek(activePane(), timeControl.selectedIndex));
 timeline.addEventListener('input', () => {
   const pane = activePane();

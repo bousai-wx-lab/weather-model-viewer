@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=cross-section-wind">
-  <script src="app.js?v=cross-section-wind" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=cross-section-trails">
+  <script src="app.js?v=cross-section-trails" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -188,7 +188,11 @@
       </div>
     </aside>
     <section class="stage" aria-label="気象予報地図と地点予報">
-      <p class="section-instruction" id="section-instruction" role="status" hidden>地図で始点 A を選択</p>
+      <div class="section-toolbar" id="section-toolbar" role="group" aria-label="断面図の操作" hidden>
+        <span id="section-instruction" role="status">地図で始点 A を選択</span>
+        <button type="button" id="section-reopen" aria-controls="section-dialog" aria-haspopup="dialog" hidden>断面を表示</button>
+        <button type="button" id="section-reset" hidden>地点リセット</button>
+      </div>
       <div id="map-viewport" class="map-viewport">
         <div class="map-area" id="map-area" role="region" aria-label="気象予報地図">
           <canvas id="map" class="forecast-map" tabindex="0" aria-label="気象予報地図" aria-describedby="map-usage"></canvas>
@@ -391,11 +395,17 @@
     </li>
   </template>
   <dialog id="section-dialog" aria-labelledby="section-title">
-    <div class="dialog-heading"><h2 id="section-title">鉛直断面</h2><button type="button" id="section-close" aria-label="鉛直断面を閉じる" autofocus>×</button></div>
+    <div class="dialog-heading">
+      <h2 id="section-title">鉛直断面</h2>
+      <div class="section-dialog-actions">
+        <button type="button" id="section-dialog-reset">地点リセット</button>
+        <button type="button" id="section-close" aria-label="地図に戻る" title="地図に戻る" autofocus>×</button>
+      </div>
+    </div>
     <p id="section-context"></p>
     <p id="section-route"></p>
     <div id="section-options" class="section-options" role="group" aria-label="断面に表示する要素" hidden>
-      <label class="section-theta-key"><input type="checkbox" id="section-theta" checked> 温位（30 K間隔）</label>
+      <label class="section-theta-key"><input type="checkbox" id="section-theta" checked> 温位（5 K間隔）</label>
       <label><input type="checkbox" id="section-along" checked> 断面内の風</label>
       <label><input type="checkbox" id="section-across" checked> 直交風（10 m/s間隔）</label>
       <label><input type="checkbox" id="section-humidity"> 相対湿度</label>
@@ -405,14 +415,16 @@
     <p id="section-status" role="status"></p>
     <figure id="section-figure" hidden>
       <div class="section-keys">
-        <span id="section-across-key">直交風（A→Bを見て <b>＋右</b>／<b>−左</b>）</span>
-        <span id="section-flow-key">断面内の風（<b>上昇</b>／<b>下降</b>）</span>
+        <span id="section-across-key">直交風（<b>＋ 画面の奥から手前へ</b>／<b>− 画面の手前から奥へ</b>）</span>
+        <span id="section-flow-key">断面内の風速（m/s） <b>10未満</b> <b>10〜</b> <b>25〜</b> <b>40〜</b></span>
+        <span class="section-surface-key">地表より下 <b>陸</b> <b>海</b></span>
       </div>
       <div class="section-plot">
         <canvas id="section-chart" role="img" aria-label="始点Aから終点Bまでの温位と風の鉛直断面"></canvas>
         <canvas id="section-particles" aria-hidden="true" hidden></canvas>
       </div>
-      <ol id="section-places" aria-label="断面に沿った距離と市区町村"></ol>
+      <ol id="section-places" aria-label="断面に沿った距離（km）"></ol>
+      <ol id="section-landmarks" aria-label="断面が通る海岸と近海の地名" hidden></ol>
     </figure>
     <output id="section-values" aria-live="off"></output>
   </dialog>
@@ -421,7 +433,8 @@
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。ヘッダーの |&lt; と &gt;| は最初・最後の予報時刻、3h&lt; と &gt;3h は予報がある場合に3時間前・後へ移動します。スライダーや左右キーでも時刻を切り替えられます。地図をクリックまたはタップすると、表示中の気象レイヤーを、最も近い格子の時系列で表示します。</p>
     <p>「Tools」のマルチビューで最大3枚の地図を並べられます。左の操作パネル上部の細い線で対象を選ぶと、その地図のモデルと初期値を設定できます。「Sync」がオンの間は、全画面の予報対象時刻が連動します。同じ時刻の配信がない地図には、最も近い予報と同期先の時刻を表示します。ヘッダーの前・次、再生・停止は常に全画面に適用されます。「Sync」をオフにすると、各地図がそれぞれの時刻から進みます。地図内の矢印と再生・停止は、その地図だけを操作します。「Match」は、同じ初期値とFTの予報がある地図を1枚目に揃えます。地図の位置と拡大率は連動します。マウスを地図に置くと、ほかの地図の同じ地点に青灰色の目印が出ます。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
     <p>FT0はモデルの計算開始時刻です。直前の時間幅が必要な降水量・降雪量・短波日射量などはFT0で着色しません。MSMの地図は1時間ごとに選べます。高層データの間は前後3時間値から時間内挿し、片側が欠ける格子は欠測とします。</p>
-    <p>「Tools」の「Cross section」で同じ地図上の始点 A と終点 B を選ぶと、モデルの地表から300 hPaまでの鉛直断面が開きます。初期表示は30 K間隔の温位線、断面内の風、10 m/s間隔の直交風です。断面内の風は沿断面の水平風と鉛直流を合成し、上昇は緑、下降は橙の動きで示します。直交風の正は A から B を見て右向き、負は左向きです。右の高度は断面中央のモデル値です。下には A からの距離と、国土地理院のデータで取得できる市区町村名を表示します。</p>
+    <p>「Tools」の「Cross section」で同じ地図上の始点 A と終点 B を選ぶと、モデルの地表から300 hPaまでの鉛直断面が開きます。「×」で地図へ戻り、「断面を表示」で同じ断面を開けます。「地点リセット」で A と B を選び直せます。</p>
+    <p>温位線は5 K間隔で、10 Kごとに少し太くして数値を表示します。断面内の風は沿断面の水平風と鉛直流を合成し、粒子の動きと風速別の色で示します。直交風は10 m/s間隔で、プラスは画面の奥から手前への風、マイナスは手前から奥への風です。右の高度は断面中央のモデル値です。下端は茶色が陸、青が海です。下の地名は海岸線を横切る地点と、断面から50 km以内にある海上区間の目印です。市区町村名は国土地理院、海外の地域名や近海の地名は主にNatural Earthを使います。</p>
     <p>初期値はモデル計算の開始時刻です。右の「最新」で、選択中のモデルと地上・上層の最新の初期値に戻れます。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
     <p>「期間総降雪量」は、指定した期間の各時刻の降水量と地上気温から推定した降雪量を積算します。単位はcmです。途中に降雪量を推定できない時間帯がある格子は灰色で表示します。</p>

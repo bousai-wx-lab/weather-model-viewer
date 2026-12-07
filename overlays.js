@@ -605,6 +605,7 @@ export function paintUpperContours(context, { bands, isMajor, labelledBands, sty
         const candidates = visibleContourAnchors(contour, map, halfWidth, halfHeight);
         const anchor = candidates.find(({ x, y }) =>
           !placed.some(([px, py]) => Math.abs(px - x) < 43 && Math.abs(py - y) < 17) &&
+          (!style.allowLabel || style.allowLabel(x, y)) &&
           (style.labelOverLand || clearOfLand(landMask, map.width, x, y, halfWidth, halfHeight)));
         if (!anchor) continue;
         const { x, y } = anchor;
