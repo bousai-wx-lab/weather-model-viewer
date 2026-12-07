@@ -174,10 +174,11 @@ h1, h2, h3, p { margin: 0; }
 .archive-notice { margin: 8px 0; color: #f0bc82; }
 .element-mode { margin: 7px 0 10px; }
 #upper-level-control { margin-bottom: 12px; }
+.weather-preset-seasons { margin-top: 6px; }
 .weather-presets { min-width: 0; margin: 0; padding: 0; border: 0; }
-.weather-preset-buttons { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.weather-preset-buttons { display: grid; gap: 5px; margin-top: 6px; }
 .weather-preset-buttons button {
-  flex: 1 0 auto; min-height: var(--control-height); padding: 2px 7px; border-color: #3f6460;
+  min-height: var(--control-height); padding: 2px 7px; border-color: #3f6460;
   color: var(--accent); font-size: 12px; font-weight: 650;
 }
 

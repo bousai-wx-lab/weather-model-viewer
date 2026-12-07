@@ -169,12 +169,23 @@ function createMapPane(number) {
     byId: get, idPrefix: prefix, panel: controls, rowTemplate: byId('overlay-row-template'),
     repaint: () => paintSelectedFrame(pane), current: () => layerState(pane), formatTime: jst, renderScale,
     readFields: readWeatherFields, loadFields: loadWeatherFields, loadPeriod,
-    changed: () => { showPresetStatus(pane, ''); queueAdjacentFrames(pane); },
+    changed: () => queueAdjacentFrames(pane),
   });
   const presets = get('weather-presets');
   pane.presetButtons = [...presets.querySelectorAll('[data-weather-preset]')];
   for (const button of pane.presetButtons) {
     button.addEventListener('click', () => applyWeatherPreset(pane, WEATHER_PRESETS[button.dataset.weatherPreset]));
+  }
+  const seasonButtons = [...get('weather-preset-seasons').querySelectorAll('button')];
+  for (const button of seasonButtons) {
+    button.addEventListener('click', () => {
+      for (const season of seasonButtons) season.setAttribute('aria-pressed', String(season === button));
+      for (const preset of pane.presetButtons) {
+        const season = preset.dataset.season;
+        preset.hidden = Boolean(season && season !== button.dataset.season);
+      }
+      syncPresetButtons(pane);
+    });
   }
   for (const [id, direction] of [['map-previous', -1], ['map-next', 1]]) {
     get(id).addEventListener('click', () => {
@@ -736,7 +747,6 @@ function clearWeatherLayers(pane) {
   ++pane.drawVersion;
   if (pointPane === pane) clearPoint(false);
   showHover(pane, null);
-  showPresetStatus(pane, '');
   pane.stack.clearLayers();
   paintSelectedFrame(pane);
   queueAdjacentFrames(pane);
@@ -1272,19 +1282,16 @@ async function matchFirstForecast() {
 }
 
 function syncPresetButtons(pane) {
-  let hasActivePreset = false;
+  let description = '';
   for (const button of pane.presetButtons) {
-    const active = pane.stack.matchesPreset(WEATHER_PRESETS[button.dataset.weatherPreset]);
+    const preset = WEATHER_PRESETS[button.dataset.weatherPreset];
+    const active = !button.hidden && pane.stack.matchesPreset(preset);
     if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
-    hasActivePreset ||= active;
+    if (active) description = preset.description;
   }
-  if (!hasActivePreset) showPresetStatus(pane, '');
-}
-
-function showPresetStatus(pane, message) {
   const status = pane.get('weather-preset-status');
-  if (status.textContent !== message) status.textContent = message;
-  status.hidden = !message;
+  if (status.textContent !== description) status.textContent = description;
+  status.hidden = !description;
 }
 
 function applyWeatherPreset(pane, preset) {
@@ -1293,7 +1300,6 @@ function applyWeatherPreset(pane, preset) {
   pane.stack.replaceOverlays(preset.layers, preset.domain, preset.coastlineIndex);
   paintSelectedFrame(pane);
   queueAdjacentFrames(pane);
-  showPresetStatus(pane, preset.description);
 }
 
 for (const key of Object.keys(MODEL)) {
