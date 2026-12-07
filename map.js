@@ -226,6 +226,14 @@ export class WeatherMap {
     this.setLayers(source.weatherOverlays);
   }
 
+  followView(source) {
+    this.fit = source.fit;
+    this.view = { ...source.view };
+    if (this.fit) this.fitJapan();
+    this.callbacks.hover(null);
+    this.draw();
+  }
+
   setLayers(overlays) {
     this.weatherOverlays = overlays;
     this.draw();
@@ -261,6 +269,7 @@ export class WeatherMap {
     this.fitJapan();
     this.callbacks.hover(null);
     this.draw();
+    this.callbacks.viewChange?.(this);
   }
 
   fitJapan() {
@@ -322,6 +331,7 @@ export class WeatherMap {
     };
     this.callbacks.hover(null);
     this.draw();
+    this.callbacks.viewChange?.(this);
   }
 
   zoomAt(anchor, factor, target = anchor) {

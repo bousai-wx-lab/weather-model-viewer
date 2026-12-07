@@ -4,7 +4,6 @@ import {
   JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR,
 } from './overlays.js?v=point-profile';
 
-const byId = (id) => document.getElementById(id);
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
 const quickThetaLevels = [850, 925, 950];
@@ -61,7 +60,7 @@ export const WEATHER_PRESETS = {
       cold850,
       { domain: 'surface', choice: pressure },
       { domain: 'surface', choice: { ...filled('rain_snow'), initialOpacity: 70 } },
-      { domain: 'surface', choice: { ...filled('cloud_total'), initialOpacity: 90 } },
+      { domain: 'surface', choice: { ...filled('cloud_total'), initialOpacity: 20 } },
     ],
   },
   'warm-moist-flow': {
@@ -90,7 +89,8 @@ function layerName(entry, level) {
   return entry.domain === 'surface' ? 'Surface · ' + entry.name : level + ' hPa · ' + entry.name;
 }
 
-export function createLayerStack({ repaint, current, formatTime, renderScale, readFields, loadFields, loadPeriod, changed }) {
+export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, current, formatTime, renderScale,
+  readFields, loadFields, loadPeriod, changed }) {
   const container = byId('layer-choices');
   const domainButtons = [...byId('layer-domains').querySelectorAll('[data-layer-domain]')];
   const levelSelect = byId('overlay-level');
@@ -98,7 +98,6 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, re
   const notice = byId('overlay-archive-notice');
   const legend = byId('legend');
   const list = byId('weather-layers');
-  const panel = byId('controls');
   const coastRow = byId('coast-weather-layer');
   const coast = { row: coastRow, kind: 'coastline', enabled: coastRow.querySelector('.overlay-enabled'),
     opacity: byId('coast-opacity'), up: coastRow.querySelector('.overlay-up'), down: coastRow.querySelector('.overlay-down') };
@@ -394,8 +393,9 @@ export function createLayerStack({ repaint, current, formatTime, renderScale, re
   }
 
   function createEntry(domainName, choice, levelValue) {
-    const id = 'weather-overlay-' + ++sequence;
-    const row = byId('overlay-row-template').content.firstElementChild.cloneNode(true);
+    const id = idPrefix + 'weather-overlay-' + ++sequence;
+    const row = rowTemplate.content.firstElementChild.cloneNode(true);
+    row.querySelector('details').name = idPrefix + 'weather-layer-options';
     const find = (selector) => row.querySelector(selector);
     const enabled = find('.overlay-enabled');
     const opacity = find('.overlay-opacity');

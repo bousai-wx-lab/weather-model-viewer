@@ -1,28 +1,22 @@
-import { WeatherMap } from './map.js?v=unified-layers';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=layer-tabs';
+import { WeatherMap } from './map.js?v=map-comparison';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=map-comparison';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
 const byId = (id) => document.getElementById(id);
-const canvas = byId('map');
 const status = byId('status');
 const runControl = byId('run');
 const latestRunButton = byId('run-latest');
 const runMenu = byId('run-menu');
 const runValue = byId('run-value');
 const runCatalogStatus = byId('run-catalog-status');
-const presetControls = byId('weather-presets');
-const presetStatus = byId('weather-preset-status');
-const layerVisibility = byId('layer-visible');
 const timeControl = byId('time');
 const timeline = byId('timeline');
 const play = byId('play');
 const pointPanel = byId('point');
 const pointTable = byId('point-table');
 const pointScroll = byId('point-scroll');
-const hover = byId('hover');
 const help = byId('help');
-const profileMode = byId('profile-mode');
 const HOUR = 3600000;
 const MODEL = {
   msm: { label: 'MSM', age: 10 },
@@ -35,7 +29,6 @@ const archiveModule = () => import('./archive.js?v=hourly-map');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation'];
-const clearButton = byId('weather-clear');
 const pairedRuns = new WeakMap();
 let forecasts;
 let modelKey = DEFAULT_MODEL;
@@ -45,7 +38,9 @@ let timeFrames = [];
 let index = 0;
 let requestedEnd;
 let selectedPoint;
-let weatherViews = [];
+let pointPane;
+let profilePane;
+let mapGeometry;
 let archivePairByModel = {};
 const runCatalogs = new Map();
 let pendingRun;
@@ -63,11 +58,18 @@ const pendingWeatherFields = new WeakMap();
 const emptyFields = Object.freeze({});
 // Keep room for the hourly gaps across the Surface preset in one MSM run.
 const MAX_REMEMBERED_FIELDS = 120;
-const map = new WeatherMap(canvas, byId('map-annotations'), byId('scale'), {
-  hover: showHover,
-  select: selectPoint,
-  reset: resetMap,
-});
+const controls = byId('controls');
+const mapViewport = byId('map-viewport');
+const mapCountControl = byId('map-count');
+const mapScroll = byId('map-scroll');
+const mapPanelChoice = byId('map-panel-choice');
+const mapPanelButtons = [...mapPanelChoice.querySelectorAll('button')];
+const mapTemplate = byId('map-area').cloneNode(true);
+const panelTemplate = byId('map-panel').cloneNode(true);
+const panes = [];
+let mapCount = 1;
+let panelIndex = 0;
+const shownPanes = () => panes.slice(0, mapCount);
 const profileMap = new WeatherMap(byId('profile-map'), byId('profile-map-annotations'),
   byId('profile-map-scale'), {
     hover: () => {},
@@ -75,9 +77,9 @@ const profileMap = new WeatherMap(byId('profile-map'), byId('profile-map-annotat
     reset: () => { if (profileMap.pin) profileMap.centerOn(profileMap.pin); },
   });
 const profile = createPointProfile(byId('profile-dialog'), archiveModule, jstProfile, () => {
-  map.setPin(null);
-  if (profileMode.getAttribute('aria-pressed') === 'true') canvas.focus({ preventScroll: true });
-}, (point) => map.seaAt(point));
+  profilePane?.map.setPin(null);
+  if (profilePane?.profileMode.getAttribute('aria-pressed') === 'true') profilePane.canvas.focus({ preventScroll: true });
+}, (point) => profilePane.map.seaAt(point));
 byId('profile-map-zoom-in').addEventListener('click', () => profileMap.zoom(1.45));
 byId('profile-map-zoom-out').addEventListener('click', () => profileMap.zoom(1 / 1.45));
 
@@ -121,18 +123,152 @@ function runOptions(key, domain) {
   if (!archived || available.some((run) => run.run === archived.run)) return available;
   return [...available, archived];
 }
-const overlayStack = createLayerStack({
-  repaint: paintSelectedFrame, current: layerState, formatTime: jst, renderScale,
-  readFields: readWeatherFields, loadFields: loadWeatherFields, loadPeriod,
-  changed: () => { showPresetStatus(''); queueAdjacentFrames(); },
-});
+function clonePaneMarkup(template, prefix) {
+  const clone = template.cloneNode(true);
+  const elements = [clone, ...clone.querySelectorAll('[id]')];
+  const ids = new Set(elements.map((element) => element.id));
+  for (const element of elements) element.id = prefix + element.id;
+  for (const element of clone.querySelectorAll('[for], [aria-controls], [aria-labelledby], [aria-describedby], details[name]')) {
+    for (const attr of ['for', 'aria-controls', 'aria-labelledby', 'aria-describedby']) {
+      if (!element.hasAttribute(attr)) continue;
+      const targets = element.getAttribute(attr).split(/\s+/);
+      element.setAttribute(attr, targets.map((id) => ids.has(id) ? prefix + id : id).join(' '));
+    }
+    if (element.matches('details[name]')) element.name = prefix + element.name;
+  }
+  return clone;
+}
 
-function layerState() {
+function createMapPane(number) {
+  const prefix = number ? 'pane-' + (number + 1) + '-' : '';
+  if (prefix) {
+    mapViewport.append(clonePaneMarkup(mapTemplate, prefix));
+    controls.querySelector('.inspection-controls').before(clonePaneMarkup(panelTemplate, prefix));
+  }
+  const get = (id) => byId(prefix + id);
+  const canvas = get('map');
+  const pane = {
+    number, get, canvas, area: get('map-area'), panel: get('map-panel'), profileMode: get('profile-mode'),
+    visibility: get('layer-visible'), hover: get('hover'), views: [],
+  };
+  pane.map = new WeatherMap(canvas, get('map-annotations'), get('scale'), {
+    hover: (point, pixels) => showHover(pane, point, pixels),
+    select: (point) => selectPoint(pane, point),
+    reset: () => pane.map.resetView(),
+    viewChange: () => {
+      for (const other of shownPanes()) if (other !== pane) other.map.followView(pane.map);
+    },
+  });
+  pane.stack = createLayerStack({
+    byId: get, idPrefix: prefix, panel: controls, rowTemplate: byId('overlay-row-template'),
+    repaint: () => paintSelectedFrame(pane), current: () => layerState(pane), formatTime: jst, renderScale,
+    readFields: readWeatherFields, loadFields: loadWeatherFields, loadPeriod,
+    changed: () => { showPresetStatus(pane, ''); queueAdjacentFrames(); },
+  });
+  const presets = get('weather-presets');
+  presets.disabled = !timeFrames.length;
+  pane.profileMode.disabled = !timeFrames.length;
+  for (const button of presets.querySelectorAll('[data-weather-preset]')) {
+    button.addEventListener('click', () => applyWeatherPreset(pane, WEATHER_PRESETS[button.dataset.weatherPreset]));
+  }
+  get('zoom-in').addEventListener('click', () => pane.map.zoom(1.45));
+  get('zoom-out').addEventListener('click', () => pane.map.zoom(1 / 1.45));
+  get('reset').addEventListener('click', () => pane.map.resetView());
+  get('weather-clear').addEventListener('click', () => clearWeatherLayers(pane));
+  get('map-help').addEventListener('click', () => help.showModal());
+  get('map-layer-settings').addEventListener('click', () => {
+    selectMapPanel(number);
+    toggleControls(true, false);
+    mapPanelButtons[number].focus({ preventScroll: true });
+  });
+  pane.profileMode.addEventListener('click', () => {
+    const enabled = pane.profileMode.getAttribute('aria-pressed') !== 'true';
+    for (const other of shownPanes()) setProfileMode(other, enabled && other === pane);
+    if (enabled) canvas.focus({ preventScroll: true });
+  });
+  pane.visibility.addEventListener('change', () => {
+    pane.map.setAppearance(pane.visibility.checked);
+    showHover(pane, null);
+    paintSelectedFrame(pane);
+    queueAdjacentFrames();
+  });
+  if (mapGeometry) pane.map.setGeometry(mapGeometry);
+  if (number) {
+    const first = panes[0].map;
+    pane.map.followView(first);
+    pane.map.setRasterLayers(first.rasterLayers);
+    pane.map.setPlaceLabels(first.showPlaceLabels);
+  }
+  return pane;
+}
+
+function updateMapScroll() {
+  const max = Math.max(0, mapViewport.scrollWidth - mapViewport.clientWidth);
+  byId('map-scroll-strip').hidden = !max || mapCount === 1;
+  mapScroll.max = String(max);
+  mapScroll.value = String(Math.round(mapViewport.scrollLeft));
+}
+
+function selectMapPanel(number, reveal = true) {
+  panelIndex = number;
+  for (const pane of panes) pane.panel.hidden = pane.number !== number;
+  for (const [index, button] of mapPanelButtons.entries()) {
+    button.setAttribute('aria-pressed', String(index === number));
+  }
+  if (reveal) {
+    const area = panes[number].area;
+    const viewport = mapViewport.getBoundingClientRect();
+    const bounds = area.getBoundingClientRect();
+    if (bounds.left < viewport.left || bounds.right > viewport.right) mapViewport.scrollLeft = area.offsetLeft;
+  }
+}
+
+function setMapCount(count) {
+  const previousCount = mapCount;
+  mapCount = count;
+  ++activeDraw;
+  while (panes.length < count) panes.push(createMapPane(panes.length));
+  mapViewport.dataset.count = String(count);
+  mapPanelChoice.hidden = count === 1;
+  const labels = count === 3 ? ['左', '中央', '右'] : ['左', '右'];
+  for (const pane of panes) {
+    const visible = pane.number < count;
+    pane.area.hidden = !visible;
+    if (visible && pane.number >= previousCount) pane.map.followView(panes[0].map);
+    if (!visible) setProfileMode(pane, false);
+    const side = labels[pane.number] ?? '';
+    pane.area.setAttribute('aria-label', side && count > 1 ? side + 'の地図' : '気象予報地図');
+    const sideLabel = pane.get('map-side');
+    sideLabel.textContent = side;
+    sideLabel.hidden = count === 1 || !visible;
+    pane.get('map-layer-settings').hidden = count === 1;
+  }
+  for (const [index, button] of mapPanelButtons.entries()) {
+    button.hidden = index >= count;
+    if (labels[index]) button.textContent = labels[index];
+  }
+  if (pointPane && pointPane.number >= count) clearPoint(false);
+  selectMapPanel(Math.min(panelIndex, count - 1));
+  paintWeatherMaps();
+  queueAdjacentFrames();
+  updateMapScroll();
+}
+
+panes.push(createMapPane(0));
+mapCountControl.addEventListener('change', () => setMapCount(Number(mapCountControl.value)));
+for (const [number, button] of mapPanelButtons.entries()) {
+  button.addEventListener('click', () => selectMapPanel(number));
+}
+mapViewport.addEventListener('scroll', updateMapScroll, { passive: true });
+mapScroll.addEventListener('input', () => { mapViewport.scrollLeft = mapScroll.valueAsNumber; });
+new ResizeObserver(updateMapScroll).observe(mapViewport);
+
+function layerState(pane) {
   if (!model) return null;
   const upper = overlayForecast('upper', model.run);
   const levels = Object.keys(upper?.levels ?? {}).map(Number).sort((a, b) => b - a);
   return {
-    key: modelKey, run: model.run, end: timeFrames[index]?.end, visible: layerVisibility.checked,
+    key: modelKey, run: model.run, end: timeFrames[index]?.end, visible: pane.visibility.checked,
     levels, upper, indices: overlayForecast('indices', model.run), missingLevels: upper?.archive?.missing ?? [],
     surface: overlayForecast('surface', model.run),
   };
@@ -153,7 +289,7 @@ function setStatus(message, warning = false) {
 function reconcileModel(preferred) {
   clearTimeout(seekTimeout);
   clearTimeout(prefetchTimeout);
-  showPresetStatus('');
+  for (const pane of panes) showPresetStatus(pane, '');
   const available = runOptions(modelKey);
   const remembered = selectedRuns[modelKey];
   model = remembered ? available.find((run) => run.run === remembered) : available[0];
@@ -162,19 +298,19 @@ function reconcileModel(preferred) {
     .map((frame) => [frame.end, frame])).values()].sort((first, second) => first.end.localeCompare(second.end));
   for (const key of Object.keys(MODEL)) byId(key).setAttribute('aria-pressed', key === modelKey);
   const ready = timeFrames.length > 0;
-  presetControls.disabled = !ready;
+  for (const pane of panes) {
+    pane.get('weather-presets').disabled = !ready;
+    pane.profileMode.disabled = !ready;
+  }
   renderRunControl();
   loadRunCatalog(modelKey);
-  profileMode.disabled = !ready;
   if (!ready) {
     ++activeDraw;
-    setProfileMode(false);
+    for (const pane of panes) setProfileMode(pane, false);
     timeControl.replaceChildren();
     for (const control of [timeControl, timeline, play, byId('previous'), byId('next')]) control.disabled = true;
-    for (const id of ['ft', 'first-ft', 'last-ft', 'period']) byId(id).textContent = '—';
-    byId('caption-model').textContent = MODEL[modelKey].label;
-    byId('window').textContent = '配信データなし';
-    paintSelectedFrame();
+    for (const id of ['ft', 'first-ft', 'last-ft']) byId(id).textContent = '—';
+    paintWeatherMaps();
     setStatus('この初期値では配信データがありません。', true);
     return;
   }
@@ -228,10 +364,8 @@ function changeTime(position) {
   byId('ft').textContent = forecastHour;
   byId('previous').disabled = index === 0;
   byId('next').disabled = index >= timeFrames.length - 1;
-  byId('period').textContent = label;
-  canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の気象予報地図 ' + label);
-  showHover(null);
-  paintSelectedFrame();
+  for (const pane of shownPanes()) showHover(pane, null);
+  paintWeatherMaps();
   queueAdjacentFrames();
 }
 
@@ -290,23 +424,34 @@ function renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar
   }));
 }
 
-function paintSelectedFrame() {
+function paintWeatherMaps() {
+  for (const pane of shownPanes()) paintSelectedFrame(pane);
+}
+
+function paintSelectedFrame(pane) {
+  if (pane.number >= mapCount) return;
+  const { get, map, stack, visibility, canvas } = pane;
   const frame = model && timeFrames[index];
-  const overlays = overlayStack.prepare(frame ? layerState() : null);
-  weatherViews = layerVisibility.checked ? overlays.filter((layer) => layer.kind !== 'coastline') : [];
+  const overlays = stack.prepare(frame ? layerState(pane) : null);
+  pane.views = visibility.checked ? overlays.filter((layer) => layer.kind !== 'coastline') : [];
   map.setLayers(overlays);
-  clearButton.disabled = !overlayStack.hasWeatherLayers();
+  get('weather-clear').disabled = !stack.hasWeatherLayers();
   if (frame) {
-    byId('caption-model').textContent = MODEL[modelKey].label + ' · FT' + ft(frame) +
-      (weatherViews.some((layer) => layer.interpolated) ? ' · 上層内挿' : '');
-    byId('window').textContent = '';
-    byId('window').hidden = true;
+    const label = jst(frame.end) + ' JST';
+    get('caption-model').textContent = MODEL[modelKey].label + ' · FT' + ft(frame) +
+      (pane.views.some((layer) => layer.interpolated) ? ' · 上層内挿' : '');
+    get('period').textContent = label;
+    canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の気象予報地図 ' + label);
+    get('window').hidden = true;
   } else {
-    byId('window').hidden = false;
+    get('caption-model').textContent = MODEL[modelKey].label;
+    get('period').textContent = '気象予報地図';
+    get('window').hidden = false;
+    get('window').textContent = forecasts ? '配信データなし' : '予報データを読み込み中';
+    get('map-message').textContent = get('window').textContent;
   }
-  byId('map-message').hidden = Boolean(frame);
-  if (!frame) byId('map-message').textContent = '配信データなし';
-  if (selectedPoint) renderPoint();
+  get('map-message').hidden = Boolean(frame);
+  if (selectedPoint && pointPane === pane) renderPoint();
 }
 
 function weatherFieldKey({ level, element, end }) {
@@ -349,17 +494,24 @@ function loadWeatherFields(request, key, signal) {
   return result;
 }
 
+function isWeatherWaiting(end) {
+  return shownPanes().some((pane) => {
+    const state = layerState(pane);
+    return state?.visible && pane.stack.isWaiting(end ? { ...state, end } : state);
+  });
+}
+
 function queueAdjacentFrames() {
   clearTimeout(prefetchTimeout);
-  const state = layerState();
-  if (!state?.visible) return;
+  const ready = shownPanes().filter((pane) => pane.visibility.checked);
+  if (!model || !ready.length) return;
   const token = activeDraw;
   const neighbors = [timeFrames[index + 1], timeFrames[index - 1]].filter(Boolean);
   prefetchTimeout = setTimeout(async () => {
     for (const { end } of neighbors) {
-      if (token !== activeDraw || document.hidden || !layerVisibility.checked) return;
-      const requests = overlayStack.prefetchRequests({ ...state, end });
-      await Promise.allSettled(requests.map((request) => loadWeatherFields(request, state.key)));
+      if (token !== activeDraw || document.hidden) return;
+      const requests = ready.flatMap((pane) => pane.stack.prefetchRequests({ ...layerState(pane), end }));
+      await Promise.allSettled(requests.map((request) => loadWeatherFields(request, modelKey)));
     }
   }, 180);
 }
@@ -406,34 +558,32 @@ function updateBasemapLayers() {
     const source = id === 'terrain' ? byId('terrain-style').value : id;
     if (checked && opacity > 0) layers.push([source, opacity / 100]);
   }
-  map.setRasterLayers(layers);
+  for (const pane of panes) pane.map.setRasterLayers(layers);
 }
 
-function resetMap() {
-  map.resetView();
-}
-
-function clearWeatherLayers() {
+function clearWeatherLayers(pane) {
   stopPlayback();
   clearTimeout(seekTimeout);
   clearTimeout(prefetchTimeout);
   ++activeDraw;
-  clearPoint(false);
-  showHover(null);
-  showPresetStatus('');
-  layerVisibility.checked = true;
-  map.setAppearance(true);
-  overlayStack.clearLayers();
-  paintSelectedFrame();
-  canvas.focus({ preventScroll: true });
+  if (pointPane === pane) clearPoint(false);
+  showHover(pane, null);
+  showPresetStatus(pane, '');
+  pane.visibility.checked = true;
+  pane.map.setAppearance(true);
+  pane.stack.clearLayers();
+  paintSelectedFrame(pane);
+  queueAdjacentFrames();
+  pane.canvas.focus({ preventScroll: true });
 }
 
-function showHover(point, pixels) {
+function showHover(pane, point, pixels) {
+  const { hover, canvas, profileMode, views } = pane;
   if (!point || !byId('inspect').checked || profileMode.getAttribute('aria-pressed') === 'true') {
     hover.hidden = true;
     return;
   }
-  const values = weatherViews.slice().reverse().flatMap(({ name, grid, element, fields, level }) => {
+  const values = views.slice().reverse().flatMap(({ name, grid, element, fields, level }) => {
     const cell = cellIndex(grid, point);
     if (!cell) return [];
     const { label } = reading(element, fields, cell, level);
@@ -447,21 +597,25 @@ function showHover(point, pixels) {
   hover.style.transform = 'translate(' + x + 'px, ' + y + 'px)';
 }
 
-function selectPoint(point) {
+function selectPoint(pane, point) {
   if (!model) return;
+  const { profileMode, map, get } = pane;
   if (profileMode.getAttribute('aria-pressed') === 'true') {
     clearPoint(false);
     stopPlayback();
+    profilePane = pane;
     map.setPin(point, false);
     profileMap.copyDisplayFrom(map);
     profileMap.centerOn(point, map.view.scale);
     profileMap.setPin(point);
-    byId('profile-map-context').textContent = byId('caption-model').textContent + ' · ' + byId('period').textContent;
+    byId('profile-map-context').textContent = get('caption-model').textContent + ' · ' + get('period').textContent;
     profile.open({ point, key: modelKey, run: model.run, interval: overlayForecast('surface', model.run)?.interval ?? model.interval,
       label: MODEL[modelKey].label, coordinates: coords(point), hour: ft(timeFrames[index]) });
     return;
   }
-  if (!byId('inspect').checked || !weatherViews.length) return;
+  if (!byId('inspect').checked || !pane.views.length) return;
+  if (pointPane !== pane) clearPoint(false);
+  pointPane = pane;
   selectedPoint = point;
   renderPoint();
   map.setPin(point, true);
@@ -470,29 +624,33 @@ function selectPoint(point) {
 function selectProfileLocation(point) {
   if (!profile.selectLocation(point, coords(point))) return;
   profileMap.setPin(point);
-  map.setPin(point, false);
+  profilePane.map.setPin(point, false);
 }
 
-function setProfileMode(enabled) {
-  profileMode.setAttribute('aria-pressed', String(enabled));
-  canvas.classList.toggle('sounding-select', enabled);
-  if (enabled) showHover(null);
+function setProfileMode(pane, enabled) {
+  pane.profileMode.setAttribute('aria-pressed', String(enabled));
+  pane.canvas.classList.toggle('sounding-select', enabled);
+  if (enabled) showHover(pane, null);
 }
 
 function clearPoint(returnFocus) {
-  if (!selectedPoint) return;
+  if (!pointPane) return;
+  const { map, canvas } = pointPane;
   selectedPoint = undefined;
+  pointPane = undefined;
   pointPanel.hidden = true;
   map.setPin(null);
   if (returnFocus) canvas.focus({ preventScroll: true });
 }
 
 function renderPoint() {
-  if (!model || !weatherViews.length) {
+  const { views, get } = pointPane;
+  if (!model || !views.length) {
     pointPanel.hidden = true;
     return;
   }
   byId('point-coords').textContent = coords(selectedPoint);
+  byId('point-title').textContent = mapCount > 1 ? get('map-side').textContent + 'の地図の地点予報' : '地点予報';
   byId('point-note').textContent = MODEL[modelKey].label + ' · 初期値 ' + jst(model.run) + ' · 各レイヤーの最寄り格子';
   const heading = document.createElement('tr');
   const timeHead = document.createElement('th');
@@ -512,7 +670,7 @@ function renderPoint() {
     column.append(button);
     heading.append(column);
   }
-  const rows = weatherViews.slice().reverse().map((view) => {
+  const rows = views.slice().reverse().map((view) => {
     const { name, grid, level, element, fieldsAt, periodLabel } = view;
     const row = document.createElement('tr');
     const field = document.createElement('th');
@@ -563,7 +721,7 @@ function startPlayback() {
   play.textContent = 'Ⅱ 停止';
   play.setAttribute('aria-pressed', 'true');
   playback = setInterval(() => {
-    if (layerVisibility.checked && overlayStack.isWaiting(layerState())) return;
+    if (isWeatherWaiting()) return;
     changeTime(index + 1);
     if (index >= timeFrames.length - 1) stopPlayback();
   }, Number(byId('speed').value));
@@ -575,22 +733,26 @@ function seek(position) {
   changeTime(position);
 }
 
-function toggleControls(open) {
+const narrowLayout = window.matchMedia('(max-width: 700px)');
+
+function toggleControls(open, moveFocus = true) {
   const toggle = byId('controls-toggle');
-  byId('controls').classList.toggle('open', open);
-  toggle.setAttribute('aria-expanded', open);
-  if (open) byId(modelKey).focus({ preventScroll: true });
-  else {
-    if (runMenu.matches(':popover-open')) runMenu.hidePopover();
-    if (toggle.checkVisibility()) toggle.focus({ preventScroll: true });
-  }
+  controls.classList.toggle('open', open);
+  controls.parentElement.classList.toggle('controls-collapsed', !open);
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.setAttribute('aria-label', open ? '操作パネルを左に折りたたむ' : '操作パネルを開く');
+  if (!open && runMenu.matches(':popover-open')) runMenu.hidePopover();
+  if (moveFocus) (open ? byId(modelKey) : toggle).focus({ preventScroll: true });
 }
 
+toggleControls(!narrowLayout.matches, false);
+narrowLayout.addEventListener('change', (event) => toggleControls(!event.matches, false));
 byId('controls-toggle').addEventListener('click', (event) => toggleControls(event.currentTarget.getAttribute('aria-expanded') !== 'true'));
 byId('controls-close').addEventListener('click', () => toggleControls(false));
 document.addEventListener('keydown', (event) => {
   if (help.open || runMenu.matches(':popover-open')) return;
-  if ((event.target === canvas || event.target === document.body) &&
+  const isMap = event.target instanceof Element && event.target.classList.contains('forecast-map');
+  if ((isMap || event.target === document.body) &&
       !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !timeline.disabled) {
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
@@ -599,9 +761,10 @@ document.addEventListener('keydown', (event) => {
     }
   }
   if (event.key !== 'Escape') return;
-  if (byId('controls-toggle').checkVisibility() && byId('controls').classList.contains('open')) toggleControls(false);
+  if (controls.classList.contains('open') && (narrowLayout.matches || controls.contains(event.target))) toggleControls(false);
   else clearPoint(true);
 });
+
 function catalogRuns(key) {
   const runs = runCatalogs.get(key)?.runs;
   return new Map([...(runs?.upper ?? []), ...(runs?.surface ?? [])]);
@@ -807,26 +970,22 @@ async function selectRun(run) {
   }
 }
 
-function showPresetStatus(message, warning = false) {
-  if (presetStatus.textContent !== message) presetStatus.textContent = message;
-  presetStatus.hidden = !message;
-  presetStatus.classList.toggle('warn', warning);
+function showPresetStatus(pane, message) {
+  const status = pane.get('weather-preset-status');
+  if (status.textContent !== message) status.textContent = message;
+  status.hidden = !message;
 }
 
-function applyWeatherPreset(preset) {
+function applyWeatherPreset(pane, preset) {
   if (!model) return;
   cancelRunSelection();
   stopPlayback();
-  layerVisibility.checked = true;
-  map.setAppearance(true);
-  overlayStack.replaceOverlays(preset.layers, preset.domain);
-  paintSelectedFrame();
+  pane.visibility.checked = true;
+  pane.map.setAppearance(true);
+  pane.stack.replaceOverlays(preset.layers, preset.domain);
+  paintSelectedFrame(pane);
   queueAdjacentFrames();
-  showPresetStatus(preset.description);
-}
-
-for (const button of presetControls.querySelectorAll('[data-weather-preset]')) {
-  button.addEventListener('click', () => applyWeatherPreset(WEATHER_PRESETS[button.dataset.weatherPreset]));
+  showPresetStatus(pane, preset.description);
 }
 
 for (const key of Object.keys(MODEL)) {
@@ -848,9 +1007,8 @@ latestRunButton.addEventListener('click', () => selectRun(latestRunButton.value)
 timeControl.addEventListener('change', () => seek(timeControl.selectedIndex));
 timeline.addEventListener('input', () => {
   const position = Number(timeline.value);
-  const state = layerState();
-  if (state?.visible && state.end !== timeFrames[position]?.end &&
-      overlayStack.isWaiting({ ...state, end: timeFrames[position]?.end })) {
+  const end = timeFrames[position]?.end;
+  if (end && end !== timeFrames[index]?.end && isWeatherWaiting(end)) {
     stopPlayback();
     clearTimeout(seekTimeout);
     seekTimeout = setTimeout(() => seek(position), 90);
@@ -873,21 +1031,6 @@ byId('speed').addEventListener('change', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopPlayback();
 });
-byId('reset').addEventListener('click', resetMap);
-profileMode.addEventListener('click', () => {
-  const enabled = profileMode.getAttribute('aria-pressed') !== 'true';
-  setProfileMode(enabled);
-  if (enabled) canvas.focus({ preventScroll: true });
-});
-clearButton.addEventListener('click', clearWeatherLayers);
-byId('zoom-in').addEventListener('click', () => map.zoom(1.45));
-byId('zoom-out').addEventListener('click', () => map.zoom(1 / 1.45));
-layerVisibility.addEventListener('change', () => {
-  map.setAppearance(layerVisibility.checked);
-  showHover(null);
-  paintSelectedFrame();
-  queueAdjacentFrames();
-});
 for (const id of ['detail', 'terrain', 'aerial']) {
   byId(id + '-visible').addEventListener('change', updateBasemapLayers);
   byId(id + '-opacity').addEventListener('input', updateBasemapLayers);
@@ -895,17 +1038,19 @@ for (const id of ['detail', 'terrain', 'aerial']) {
 byId('terrain-style').addEventListener('change', updateBasemapLayers);
 updateBasemapLayers();
 const placeLabels = byId('place-labels');
-const updatePlaceLabels = () => map.setPlaceLabels(placeLabels.checked);
+const updatePlaceLabels = () => {
+  for (const pane of panes) pane.map.setPlaceLabels(placeLabels.checked);
+};
 placeLabels.addEventListener('change', updatePlaceLabels);
 updatePlaceLabels();
 byId('inspect').addEventListener('change', () => {
   if (!byId('inspect').checked) {
     clearPoint(false);
-    showHover(null);
+    for (const pane of shownPanes()) showHover(pane, null);
   }
 });
 byId('close-point').addEventListener('click', () => clearPoint(true));
-for (const id of ['help-open', 'map-help']) byId(id).addEventListener('click', () => help.showModal());
+byId('help-open').addEventListener('click', () => help.showModal());
 byId('help-close').addEventListener('click', () => help.close());
 
 async function updateForecast() {
@@ -931,12 +1076,13 @@ async function updateForecast() {
 }
 
 Promise.all([loadJson('boundaries.json'), loadJson('data/forecast.json')]).then(([geometry, data]) => {
-  map.setGeometry(geometry);
+  mapGeometry = geometry;
+  for (const pane of panes) pane.map.setGeometry(geometry);
   forecasts = data;
-  overlayStack.replaceOverlays(DEFAULT_PRESET.layers, DEFAULT_PRESET.domain);
+  panes[0].stack.replaceOverlays(DEFAULT_PRESET.layers, DEFAULT_PRESET.domain);
   reconcileModel();
   setInterval(updateForecast, 5 * 60 * 1000);
 }).catch(() => {
   setStatus('予報データを取得できません', true);
-  byId('map-message').textContent = '時間をおいてページを再読み込みしてください';
+  for (const pane of panes) pane.get('map-message').textContent = '時間をおいてページを再読み込みしてください';
 });
