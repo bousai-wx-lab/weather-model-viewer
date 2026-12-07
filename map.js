@@ -142,23 +142,16 @@ function rasterizeIsotachs(grid, speed, spec) {
   return raster;
 }
 
-export function weatherDrawOrder(layers, primary) {
+export function weatherDrawOrder(layers) {
   const coast = layers.find(({ kind }) => kind === 'coastline');
   if (!coast?.automatic) return layers;
   const fills = [];
   const lines = [];
   for (const layer of layers) {
     if (layer === coast) continue;
-    const isPrimary = layer.kind === 'primary';
-    const { element, level, windMode } = isPrimary ? primary : layer;
-    if (isPrimary ? element === 'pressure' : layer.kind !== 'raster') {
+    if (layer.kind !== 'raster') {
       lines.push(layer);
-      continue;
-    }
-    const hasLines = (element === 'wind' && (ISOTACH_LEVELS.includes(level) ||
-      (isPrimary && (windMode === 'stream' || windMode === 'animate')))) ||
-      (isPrimary && (element === 'theta_e' || element === 'upper_temperature'));
-    if (hasLines) {
+    } else if (layer.contours || (layer.element === 'wind' && ISOTACH_LEVELS.includes(layer.level))) {
       fills.push({ ...layer, pass: 'fill' });
       lines.push({ ...layer, pass: 'line' });
     } else {
@@ -169,7 +162,7 @@ export function weatherDrawOrder(layers, primary) {
 }
 
 export class WeatherMap {
-  constructor(canvas, motionCanvas, annotationCanvas, scaleLabel, callbacks) {
+  constructor(canvas, annotationCanvas, scaleLabel, callbacks) {
     this.canvas = canvas;
     this.context = canvas.getContext('2d');
     this.annotationCanvas = annotationCanvas;
@@ -186,12 +179,11 @@ export class WeatherMap {
     this.basemap = new BasemapTiles(() => this.draw());
     this.rasterBasemap = new RasterBasemap(() => this.draw());
     this.rasterLayers = [];
-    this.windAnimation = new WindAnimation(motionCanvas, this);
     this.overlayAnimations = new Map();
     this.stackCanvases = [];
     this.weatherOverlays = [DEFAULT_COASTLINE];
     this.frameRequest = 0;
-    this.opacity = 0.9;
+    this.layerVisible = true;
     new ResizeObserver(() => this.resize()).observe(canvas);
     canvas.addEventListener('wheel', (event) => {
       event.preventDefault();
@@ -230,22 +222,12 @@ export class WeatherMap {
     this.contourLand = null;
     this.setPlaceLabels(source.showPlaceLabels);
     this.setRasterLayers(source.rasterLayers);
-    this.setAppearance(source.layerVisible, source.opacity);
-    this.setFrame(source.grid, source.frame, source.element, source.fields ?? {}, source.windMode, source.level,
-      source.weatherOverlays, source.windColor);
+    this.setAppearance(source.layerVisible);
+    this.setLayers(source.weatherOverlays);
   }
 
-  setFrame(grid, frame, element, fields, windMode, level, overlays = [DEFAULT_COASTLINE], windColor) {
-    this.grid = grid;
-    this.frame = frame;
-    this.element = element;
-    this.level = level;
-    this.fields = fields;
+  setLayers(overlays) {
     this.weatherOverlays = overlays;
-    this.windMode = windMode;
-    this.windColor = windColor;
-    this.sampleWind = element === 'wind' && fields.u && fields.v
-      ? windSampler(grid, fields.u, fields.v) : null;
     this.draw();
   }
 
@@ -259,9 +241,8 @@ export class WeatherMap {
     this.draw();
   }
 
-  setAppearance(visible, opacity) {
+  setAppearance(visible) {
     this.layerVisible = visible;
-    this.opacity = opacity;
     this.draw();
   }
 
@@ -300,8 +281,7 @@ export class WeatherMap {
     if (!width || !height) {
       if (this.width && this.height) {
         this.width = this.height = 0;
-        this.windAnimation.setView(null, 0, this.frame);
-        for (const animation of this.overlayAnimations.values()) animation.setView(null, 0, this.frame);
+        for (const animation of this.overlayAnimations.values()) animation.setView(null, 0, '');
       }
       return;
     }
@@ -438,8 +418,8 @@ export class WeatherMap {
     if (this.land) this.paintBorders(true, []);
     this.paintDetail(tiles, true);
     const detailTiles = this.rasterBasemap.paint(context, this, this.rasterLayers);
-    const foregroundBoundaries = this.layerVisible && this.opacity > 0 && this.fields?.[this.element] &&
-      elementScale(this.element, this.level).foregroundBoundaries;
+    const foregroundBoundaries = this.layerVisible && this.weatherOverlays.some(({ kind, element, level }) =>
+      kind === 'raster' && elementScale(element, level).foregroundBoundaries);
     if (!foregroundBoundaries) {
       this.paintGraticule();
       if (this.land) this.paintBorders(false, tiles);
@@ -460,9 +440,8 @@ export class WeatherMap {
 
   paintWeatherStack(tiles) {
     const background = this.context;
-    const layers = this.weatherOverlays.filter(({ kind }) => kind === 'coastline' ||
-      (this.layerVisible && this.frame && (kind !== 'primary' || this.opacity > 0)));
-    const stack = weatherDrawOrder(layers, this);
+    const layers = this.weatherOverlays.filter(({ kind }) => kind === 'coastline' || this.layerVisible);
+    const stack = weatherDrawOrder(layers);
     const placed = [];
     const centers = [];
     const cold = stack.some((layer) => layer.kind === 'cold-isotherms')
@@ -471,13 +450,11 @@ export class WeatherMap {
     const activeAnimations = new Set();
     let staticCount = 0;
     let requiresCanvas = false;
-    let primaryThermal;
 
     const insertMotion = (layer, sample) => {
-      const primary = layer === this;
-      const id = primary ? 'primary' : layer.id;
+      const { id } = layer;
       activeAnimations.add(id);
-      let animation = primary ? this.windAnimation : this.overlayAnimations.get(id);
+      let animation = this.overlayAnimations.get(id);
       if (!animation) {
         const canvas = document.createElement('canvas');
         canvas.className = 'weather-motion';
@@ -505,25 +482,15 @@ export class WeatherMap {
         const lines = layer.pass !== 'fill';
         if (layer.kind === 'coastline') {
           if (this.land && layer.opacity > 0) this.paintCoastLayer(tiles, layer.opacity);
-        } else if (layer.kind === 'primary') {
-          if (this.element === 'pressure' && this.fields.pressure) {
-            centers.push(...this.paintContours(this, tiles, placed, this.opacity));
-          } else if (this.element === 'wind' && ISOTACH_LEVELS.includes(this.level)) {
-            this.paintIsotachs(this, placed, { fill, lines });
-          } else {
-            if (fill) primaryThermal = this.paintField(this, this.opacity);
-            if (lines && primaryThermal) this.paintContours(this, tiles, placed, this.opacity, primaryThermal);
-          }
-          if (lines && this.sampleWind && this.windMode === 'animate') insertMotion(this, this.sampleWind);
-          if (lines && this.sampleWind && this.windMode === 'stream') {
-            this.context.save();
-            this.context.globalAlpha = this.opacity;
-            paintStreamlines(this.context, this, this.sampleWind);
-            this.context.restore();
-          }
         } else if (layer.kind === 'raster') {
-          if (layer.element === 'wind' && ISOTACH_LEVELS.includes(layer.level)) this.paintIsotachs(layer, placed, { fill, lines });
-          else this.paintField(layer, layer.opacity);
+          if (layer.element === 'wind' && ISOTACH_LEVELS.includes(layer.level)) {
+            this.paintIsotachs(layer, placed, { fill, lines });
+          } else {
+            const thermal = fill ? this.paintField(layer, layer.opacity) : undefined;
+            if (lines && layer.contours) {
+              this.paintContours({ ...layer, kind: 'thermal' }, tiles, placed, layer.opacity, thermal);
+            }
+          }
         } else if (['streamlines', 'barbs', 'jet-axis'].includes(layer.kind)) {
           this.paintWindOverlay(layer, placed);
         } else {
@@ -534,9 +501,6 @@ export class WeatherMap {
       this.context = background;
     }
 
-    if (!activeAnimations.has('primary') && this.windAnimation.sample) {
-      this.windAnimation.setView(null, 0, this.frame);
-    }
     for (const [id, animation] of this.overlayAnimations) {
       if (activeAnimations.has(id)) continue;
       animation.dispose();
@@ -577,8 +541,7 @@ export class WeatherMap {
       });
     const centers = [];
     const reserved = [];
-    for (const item of stack) {
-      const layer = item.kind === 'primary' ? this : item;
+    for (const layer of stack) {
       if (layer.element === 'pressure' && layer.fields.pressure) {
         const features = this.contourFeatures(layer);
         centers.push(...features.centers.map(({ point }) => {
