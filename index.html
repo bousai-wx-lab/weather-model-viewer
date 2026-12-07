@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=seasonal-presets">
-  <script src="app.js?v=summer-contours" type="module"></script>
+  <script src="app.js?v=summer-rain-preset" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -93,6 +93,7 @@
           <fieldset class="weather-presets" id="weather-presets" disabled>
             <div class="weather-preset-buttons">
               <button type="button" data-weather-preset="surface-precipitation" data-season="cold" aria-pressed="false">地上気圧・降水・降雪・850hPa気温</button>
+              <button type="button" data-weather-preset="surface-rain-theta-e" data-season="warm" aria-pressed="false" hidden>地上気圧・降水・850hPa相当温位</button>
               <button type="button" data-weather-preset="warm-moist-flow" data-season="warm" aria-pressed="false" hidden>850hPa暖湿流</button>
               <button type="button" data-weather-preset="500hpa-vorticity" aria-pressed="false">500hPa渦度・高度・風</button>
             </div>

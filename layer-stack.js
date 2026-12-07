@@ -61,12 +61,27 @@ export const WEATHER_PRESETS = {
       { domain: 'surface', choice: { ...filled('cloud_total'), initialOpacity: 20 } },
     ],
   },
-  'warm-moist-flow': {
-    domain: 'upper',
-    description: '850 hPaの相当温位・風・寒気の等温線と、地上の高・低気圧を表示します。',
+  'surface-rain-theta-e': {
+    domain: 'surface',
+    description: '地上の高・低気圧、等圧線、風の流線、降水量、全雲量と、850 hPaの大雨監視用の相当温位、SBCAPEを表示します。',
+    coastlineIndex: 4,
     layers: [
       { domain: 'surface', choice: pressureStamps },
-      cold850,
+      { domain: 'upper', level: 850, choice: layerChoice('upper', 'theta_e', 'rain-theta-e') },
+      { domain: 'surface', choice: layerChoice('surface', 'wind', 'animation') },
+      { domain: 'surface', choice: pressure },
+      { domain: 'surface', choice: layerChoice('surface', 'rain') },
+      { domain: 'surface', choice: layerChoice('surface', 'cloud_total') },
+      { domain: 'indices', choice: { ...filled('cape_sfc'), initialOpacity: 21 } },
+    ],
+  },
+  'warm-moist-flow': {
+    domain: 'upper',
+    description: '850 hPaの矢羽・流線・相当温位と、地上の高・低気圧、海岸線を表示します。',
+    coastlineIndex: 3,
+    layers: [
+      { domain: 'surface', choice: pressureStamps },
+      { domain: 'upper', level: 850, choice: layerChoice('upper', 'wind', 'barbs') },
       { domain: 'upper', level: 850, choice: layerChoice('upper', 'wind', 'animation') },
       { domain: 'upper', level: 850, choice: { ...layerChoice('upper', 'theta_e'), initialOpacity: 90 } },
     ],
