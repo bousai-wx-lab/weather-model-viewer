@@ -1,8 +1,8 @@
-import { WeatherMap } from './map.js?v=vertical-section';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=index-parcel-labels';
+import { WeatherMap } from './map.js?v=snow-indigo-plum';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=snow-indigo-plum';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-omega';
-import { createCrossSection, sectionRoute } from './cross-section.js?v=cross-section-layers';
-import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
+import { createCrossSection, sectionRoute } from './cross-section.js?v=snow-indigo-plum';
+import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-indigo-plum';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');

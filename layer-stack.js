@@ -1,4 +1,4 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall } from './layers.js?v=snow-hue-one';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall } from './layers.js?v=snow-indigo-plum';
 import {
   EDITABLE_LAYER_COLORS, heightContourInterval, hasHighlightedContours, highlightedContourLegend,
   HUMIDITY_INTERVAL, ISOBAR_INTERVAL, isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_SPEED_INTERVAL,

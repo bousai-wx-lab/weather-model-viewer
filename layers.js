@@ -66,7 +66,7 @@ export const ELEMENTS = {
   },
   snow: {
     name: '降雪量（推定）', unit: 'cm', digits: 2, accumulated: true, positiveOnly: true, snowPattern: true,
-    colors: ['#c4f432', '#ffe344', '#ff9b4a', '#f15789', '#db38c4', '#9950e8', '#4b52d4', '#253580'],
+    colors: ['#4e5895', '#3973b0', '#0092b1', '#00ada9', '#3ac67e', '#d0a3ff', '#ffacf1', '#ffcfde'],
     limits: [0, .5, 1, 2, 3, 5, 7, 10],
   },
   humidity: {
