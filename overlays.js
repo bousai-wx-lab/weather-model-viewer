@@ -250,7 +250,7 @@ function upperContourFeatures(bands, isMajor, labelInterval, style = {}) {
   return { bands, isMajor, labelledBands, style };
 }
 
-function gridContours(grid, values, step, minimum = -Infinity, maximum = Infinity) {
+export function gridContours(grid, values, step, minimum = -Infinity, maximum = Infinity) {
   const [west, south, dx, dy, width, height] = grid;
   const bands = new Map();
   for (let row = 0; row < height - 1; row += 1) {

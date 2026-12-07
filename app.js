@@ -1,6 +1,7 @@
-import { WeatherMap } from './map.js?v=layer-adjustment';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=layer-adjustment';
+import { WeatherMap } from './map.js?v=vertical-section';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=vertical-section';
 import { createPointProfile } from './point-profile.js?v=sounding-map-time';
+import { createCrossSection, sectionRoute } from './cross-section.js?v=vertical-section';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
 const byId = (id) => document.getElementById(id);
@@ -19,6 +20,9 @@ const forecastMoveButtons = [...byId('forecast-navigation').querySelectorAll('[d
 const play = byId('play');
 const playSpeed = byId('speed');
 const soundingButton = byId('sounding-mode');
+const sectionButton = byId('section-mode');
+const sectionHint = byId('section-instruction');
+const sectionDialog = byId('section-dialog');
 const pointPanel = byId('point');
 const pointTable = byId('point-table');
 const pointScroll = byId('point-scroll');
@@ -31,7 +35,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=hourly-map');
+const archiveModule = () => import('./archive.js?v=vertical-section');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation'];
@@ -41,6 +45,7 @@ let selectedPoint;
 let pointPane;
 let profilePane;
 let profileMapSession;
+let sectionSelection;
 let mapGeometry;
 const runCatalogs = new Map();
 let runListKey;
@@ -85,6 +90,15 @@ const profile = createPointProfile(byId('profile-dialog'), archiveModule, jstPro
   profilePane?.map.setPin(null);
   if (profilePane && selectingSounding(profilePane)) profilePane.canvas.focus({ preventScroll: true });
 }, (point) => profilePane.map.seaAt(point), updateProfileMapTime);
+const crossSection = createCrossSection(sectionDialog, async ({ key, run, end }, signal) => {
+  const { crossSectionFields } = await archiveModule();
+  return crossSectionFields(key, run, end, signal);
+});
+sectionDialog.addEventListener('close', () => {
+  if (sectionSelection && selectingSection(sectionSelection.pane)) {
+    sectionSelection.pane.canvas.focus({ preventScroll: true });
+  }
+});
 byId('profile-map-zoom-in').addEventListener('click', () => profileMap.zoom(1.45));
 byId('profile-map-zoom-out').addEventListener('click', () => profileMap.zoom(1 / 1.45));
 
@@ -165,6 +179,7 @@ function createMapPane(number) {
       showHover(pane, point, pixels);
     },
     select: (point) => selectPoint(pane, point),
+    immediateSelection: () => selectingSection(pane),
     reset: () => pane.map.resetView(),
     viewChange: () => {
       for (const other of shownPanes()) if (other !== pane) other.map.followView(pane.map);
@@ -265,6 +280,7 @@ function setMapCount(count) {
     stopPlayback();
   }
   mapCount = count;
+  if (sectionSelection?.pane.number >= count) resetSectionSelection();
   if (count === 1) sharedForecastEnd = undefined;
   else if (previousCount === 1 && timeSyncEnabled()) sharedForecastEnd = activePane().requestedEnd;
   while (panes.length < count) {
@@ -370,7 +386,7 @@ function reconcileModel(pane, preferred = pane.requestedEnd) {
     setStatus(pane, 'この初期値では配信データがありません。', true);
   }
   if (pane === activePane()) renderForecastControls();
-  else renderSoundingMode();
+  else renderAnalysisModes();
 }
 
 function showStatus(pane) {
@@ -429,7 +445,7 @@ function renderForecastTimeMode() {
   timeControl.setAttribute('aria-label', scope + '予報対象時刻');
   timeline.setAttribute('aria-label', scope + '予報対象時刻');
   renderForecastSteps();
-  renderSoundingMode();
+  renderAnalysisModes();
 }
 
 function renderTimeSelection(pane) {
@@ -797,7 +813,7 @@ function syncMapCursor(pane, point) {
 
 function showHover(pane, point, pixels) {
   const { get, hover, canvas, views } = pane;
-  if (!point || !get('inspect').checked || selectingSounding(pane)) {
+  if (!point || !get('inspect').checked || selectingSounding(pane) || selectingSection(pane)) {
     hover.hidden = true;
     return;
   }
@@ -818,6 +834,10 @@ function showHover(pane, point, pixels) {
 function selectPoint(pane, point) {
   const { get, map, model, modelKey, timeFrames, index } = pane;
   if (!model || !timeFrames[index]) return;
+  if (selectingSection(pane)) {
+    selectSectionPoint(pane, point);
+    return;
+  }
   if (selectingSounding(pane)) {
     clearPoint(false);
     stopPlayback();
@@ -866,14 +886,58 @@ function selectingSounding(pane) {
   return soundingButton.getAttribute('aria-pressed') === 'true' && pane.number < mapCount && pane.timeFrames.length > 0;
 }
 
-function renderSoundingMode() {
-  soundingButton.disabled = !shownPanes().some((pane) => pane.timeFrames.length > 0);
-  if (soundingButton.disabled) soundingButton.setAttribute('aria-pressed', 'false');
-  for (const pane of panes) {
-    const selecting = selectingSounding(pane);
-    pane.canvas.classList.toggle('sounding-select', selecting);
-    if (selecting) pane.hover.hidden = true;
+function selectingSection(pane) {
+  return sectionButton.getAttribute('aria-pressed') === 'true' && pane.number < mapCount && pane.timeFrames.length > 0;
+}
+
+function renderAnalysisModes() {
+  const unavailable = !shownPanes().some((pane) => pane.timeFrames.length > 0);
+  for (const button of [soundingButton, sectionButton]) {
+    button.disabled = unavailable;
+    if (unavailable) button.setAttribute('aria-pressed', 'false');
   }
+  if (unavailable && sectionSelection) resetSectionSelection();
+  sectionHint.hidden = sectionButton.getAttribute('aria-pressed') !== 'true';
+  for (const pane of panes) {
+    const sounding = selectingSounding(pane);
+    pane.canvas.classList.toggle('sounding-select', sounding);
+    if (sounding || selectingSection(pane)) pane.hover.hidden = true;
+  }
+}
+
+function resetSectionSelection() {
+  sectionSelection?.pane.map.setSectionRoute(null);
+  sectionSelection = undefined;
+  sectionHint.textContent = '地図で始点 A を選択';
+}
+
+function selectSectionPoint(pane, point) {
+  if (!sectionSelection || sectionSelection.finished) {
+    resetSectionSelection();
+    sectionSelection = { pane, start: point };
+    pane.map.setSectionRoute([point]);
+    sectionHint.textContent = '同じ地図で終点 B を選択';
+    return;
+  }
+  if (pane !== sectionSelection.pane) {
+    sectionHint.textContent = '始点 A と同じ地図で終点 B を選択';
+    return;
+  }
+  const route = sectionRoute(sectionSelection.start, point);
+  if (!route) {
+    sectionHint.textContent = '始点から1 km以上離れた終点 B を選択';
+    return;
+  }
+  pane.map.setSectionRoute(route.points);
+  sectionSelection.finished = true;
+  sectionHint.textContent = '新しい断面の始点 A を選択';
+  syncMapCursor();
+  stopPlayback();
+  const { model, modelKey, timeFrames, index } = pane;
+  const frame = timeFrames[index];
+  crossSection.open(route, { key: modelKey, run: model.run, end: frame.end,
+    label: MODEL[modelKey].label + ' · FT' + ft(frame, model) + ' · ' + jst(frame.end) + ' JST',
+    routeLabel: 'A 始点 ' + coords(sectionSelection.start) + ' → B 終点 ' + coords(point) });
 }
 
 function clearPoint(returnFocus) {
@@ -1369,11 +1433,22 @@ timeMatch.addEventListener('click', matchFirstForecast);
 soundingButton.addEventListener('click', (event) => {
   const enabled = soundingButton.getAttribute('aria-pressed') !== 'true';
   soundingButton.setAttribute('aria-pressed', String(enabled));
-  renderSoundingMode();
+  if (enabled) {
+    sectionButton.setAttribute('aria-pressed', 'false');
+    resetSectionSelection();
+  }
+  renderAnalysisModes();
   if (enabled && event.detail === 0) {
     const pane = selectingSounding(activePane()) ? activePane() : shownPanes().find(selectingSounding);
     pane?.canvas.focus();
   }
+});
+sectionButton.addEventListener('click', () => {
+  const enabled = sectionButton.getAttribute('aria-pressed') !== 'true';
+  sectionButton.setAttribute('aria-pressed', String(enabled));
+  if (enabled) soundingButton.setAttribute('aria-pressed', 'false');
+  resetSectionSelection();
+  renderAnalysisModes();
 });
 timeControl.addEventListener('change', () => seek(activePane(), timeControl.selectedIndex));
 timeline.addEventListener('input', () => {

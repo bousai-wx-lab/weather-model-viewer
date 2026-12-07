@@ -5,7 +5,7 @@ import {
   isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
   paintIsobars, paintJetAxes, paintPressureStamps, paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, visiblePressureCenters, WindAnimation, windSampler, windSpeedContourFeatures,
-} from './overlays.js?v=layer-adjustment';
+} from './overlays.js?v=vertical-section';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -253,6 +253,11 @@ export class WeatherMap {
     this.draw();
   }
 
+  setSectionRoute(points) {
+    this.sectionRoute = points;
+    this.draw();
+  }
+
   centerOn(point, scale = this.view.scale) {
     this.place(point, [this.width / 2, this.height / 2], scale);
   }
@@ -373,7 +378,7 @@ export class WeatherMap {
     if (!this.pointers.delete(event.pointerId)) return;
     if (!maySelect || this.moved || this.pointers.size) return;
     const point = this.coordinates(this.position(event));
-    if (event.pointerType === 'mouse') {
+    if (event.pointerType === 'mouse' && !this.callbacks.immediateSelection?.()) {
       clearTimeout(this.selectDelay);
       this.selectDelay = setTimeout(() => this.callbacks.select(point), 240);
     } else {
@@ -437,6 +442,7 @@ export class WeatherMap {
       this.paintDetail(tiles, false, this.annotationContext);
     }
     if (this.land && this.showPlaceLabels) this.paintPlaces(centers, detailTiles);
+    if (this.sectionRoute) this.paintSectionRoute();
     if (this.pin) this.paintPin();
     this.paintScale();
   }
@@ -884,6 +890,40 @@ export class WeatherMap {
       c.strokeText(label, x + 5, y - 2);
       c.fillText(label, x + 5, y - 2);
     }
+  }
+
+  paintSectionRoute() {
+    const c = this.annotationContext;
+    const pixels = this.sectionRoute.map((point) => this.pixel(point));
+    c.save();
+    if (pixels.length > 1) {
+      c.beginPath();
+      c.moveTo(...pixels[0]);
+      for (const point of pixels.slice(1)) c.lineTo(...point);
+      c.strokeStyle = '#121b24';
+      c.lineWidth = 4.5;
+      c.stroke();
+      c.strokeStyle = '#93e5dc';
+      c.lineWidth = 2;
+      c.stroke();
+    }
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = '650 11px system-ui';
+    const endpoints = pixels.length === 1 ? pixels : [pixels[0], pixels.at(-1)];
+    endpoints.forEach(([x, y], i) => {
+      const color = i === 0 ? '#a1eee3' : '#f5be91';
+      c.beginPath();
+      c.arc(x, y, 8, 0, 2 * Math.PI);
+      c.fillStyle = '#16232d';
+      c.fill();
+      c.strokeStyle = color;
+      c.lineWidth = 1.5;
+      c.stroke();
+      c.fillStyle = color;
+      c.fillText(i === 0 ? 'A' : 'B', x, y);
+    });
+    c.restore();
   }
 
   paintPin() {

@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=header-sounding">
-  <script src="app.js?v=header-sounding" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=vertical-section">
+  <script src="app.js?v=vertical-section" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -54,6 +54,7 @@
     </div>
     <div class="header-actions">
       <button id="sounding-mode" class="header-sounding" type="button" aria-pressed="false" aria-controls="profile-dialog" aria-label="Sounding（鉛直分布）" title="地図上で鉛直分布を見る地点を選択" disabled><span class="map-action-label">Sounding</span><span class="map-action-short" aria-hidden="true">鉛直</span></button>
+      <button id="section-mode" class="header-section" type="button" aria-pressed="false" aria-controls="section-dialog" aria-label="鉛直断面" title="地図上で断面の始点と終点を選択" disabled>断面</button>
       <select id="map-count" aria-label="地図の画面数" aria-controls="map-viewport">
         <option value="1" selected>1画面</option>
         <option value="2">2画面</option>
@@ -181,6 +182,7 @@
       </div>
     </aside>
     <section class="stage" aria-label="気象予報地図と地点予報">
+      <p class="section-instruction" id="section-instruction" role="status" hidden>地図で始点 A を選択</p>
       <div id="map-viewport" class="map-viewport">
         <div class="map-area" id="map-area" role="region" aria-label="気象予報地図">
           <canvas id="map" class="forecast-map" tabindex="0" aria-label="気象予報地図" aria-describedby="map-usage"></canvas>
@@ -383,11 +385,25 @@
       </details>
     </li>
   </template>
+  <dialog id="section-dialog" aria-labelledby="section-title">
+    <div class="dialog-heading"><h2 id="section-title">鉛直断面</h2><button type="button" id="section-close" aria-label="鉛直断面を閉じる" autofocus>×</button></div>
+    <p id="section-context"></p>
+    <p id="section-route"></p>
+    <div id="section-options" class="section-options" role="group" aria-label="断面に表示する要素" hidden>
+      <label><input type="checkbox" id="section-humidity" checked> 相対湿度</label>
+      <span id="section-humidity-key" class="section-humidity-key">0<span aria-hidden="true"></span>100%</span>
+      <label><input type="checkbox" id="section-temperature" checked> 等温線（5℃間隔）</label>
+    </div>
+    <p id="section-status" role="status"></p>
+    <canvas id="section-chart" role="img" aria-label="始点 A から終点 B までの気圧別の気温・相対湿度断面図" hidden></canvas>
+    <output id="section-values" aria-live="off"></output>
+  </dialog>
   <dialog id="help" aria-labelledby="help-title">
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。ヘッダーの |&lt; と &gt;| は最初・最後の予報時刻、3h&lt; と &gt;3h は予報がある場合に3時間前・後へ移動します。スライダーや左右キーでも時刻を切り替えられます。地図をクリックまたはタップすると、表示中の気象レイヤーを、最も近い格子の時系列で表示します。</p>
     <p>画面数を切り替えると最大3枚の地図を並べられます。左の操作パネル上部の細い線で対象を選ぶと、その地図のモデルと初期値を設定できます。「Sync」がオンの間は、全画面の予報対象時刻が連動します。同じ時刻の配信がない地図には、最も近い予報と同期先の時刻を表示します。ヘッダーの前・次、再生・停止は常に全画面に適用されます。「Sync」をオフにすると、各地図がそれぞれの時刻から進みます。地図内の矢印と再生・停止は、その地図だけを操作します。ヘッダーの「Sounding」（狭い画面では「鉛直」）を押して地点を選ぶと、その地図の鉛直分布が開きます。「Match」は、同じ初期値とFTの予報がある地図を1枚目に揃えます。地図の位置と拡大率は連動します。マウスを地図に置くと、ほかの地図の同じ地点に青灰色の目印が出ます。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
     <p>FT0はモデルの計算開始時刻です。直前の時間幅が必要な降水量・降雪量・短波日射量などはFT0で着色しません。MSMの地図は1時間ごとに選べます。高層データの間は前後3時間値から時間内挿し、片側が欠ける格子は欠測とします。</p>
+    <p>ヘッダーの「断面」を押し、同じ地図で始点 A と終点 B を選ぶと、その時刻の鉛直断面が開きます。色は相対湿度、線は5℃間隔の等温線です。縦軸はモデルの地表から300 hPaまで、横軸は A からの距離です。</p>
     <p>初期値はモデル計算の開始時刻です。右の「最新」で、選択中のモデルと地上・上層の最新の初期値に戻れます。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
     <p>「期間総降雪量」は、指定した期間の各時刻の降水量と地上気温から推定した降雪量を積算します。単位はcmです。途中に降雪量を推定できない時間帯がある格子は灰色で表示します。</p>

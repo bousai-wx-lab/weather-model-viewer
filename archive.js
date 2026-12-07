@@ -671,6 +671,35 @@ export async function indexFrame(key, run, end, element, signal) {
   return { [element]: fields[field] };
 }
 
+export async function crossSectionFields(key, run, end, signal) {
+  const { surface, upper } = await getMapRun(key, run);
+  signal.throwIfAborted();
+  if (!surface?.archive.meta.times.includes(end) || !upper) {
+    throw new Error('この時刻には、同じ初期値の地上・上層データがそろっていません。');
+  }
+  const times = sourceBracket(upper.archive.meta.times, end, upper.interval, key === 'msm');
+  if (!times.length) throw new Error('この時刻には上層データがありません。');
+  const groundNames = ['temperature_2m', 'relative_humidity_2m', 'pressure_msl'];
+  if (groundNames.some((name) => !surface.archive.meta.variables.has(name))) {
+    throw new Error('地上の気温・湿度・海面更正気圧がそろっていません。');
+  }
+  const levels = upper.archive.spec.levels.filter((p) => p >= 300);
+  const names = (p) => ['temperature_' + p + 'hPa', 'relative_humidity_' + p + 'hPa'];
+  const airVariables = upper.archive.meta.variables;
+  if (names(300).some((name) => !airVariables.has(name))) {
+    throw new Error('300 hPaの気温・湿度がそろっていません。');
+  }
+  const available = levels.flatMap(names).filter((name) => airVariables.has(name));
+  const [ground, { elevation }, air] = await Promise.all([
+    weatherGrid(key, surface, groundNames, end),
+    modelTerrain(key, surface.archive.spec),
+    weatherGrid(key, upper, available, end, key === 'msm'),
+  ]);
+  signal.throwIfAborted();
+  return { surfaceGrid: surface.grid, upperGrid: upper.grid, levels, elevation, ground, air,
+    interpolated: times.length > 1 };
+}
+
 function specificHumidity(pressure, temperature, humidity) {
   const vapor = humidity / 100 * 6.112 * Math.exp(17.67 * temperature / (temperature + 243.5));
   return vapor >= 0 && vapor < pressure ? .622 * vapor / (pressure - .378 * vapor) : NaN;

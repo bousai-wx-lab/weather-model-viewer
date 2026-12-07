@@ -11,6 +11,7 @@
     "basemap.js",
     "boundaries.json",
     "bousai-wx-lab-icon.png",
+    "cross-section.js",
     "index-grid.js",
     "index.html",
     "layer-stack.js",
