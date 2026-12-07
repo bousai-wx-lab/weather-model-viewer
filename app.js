@@ -16,6 +16,8 @@ const timeSync = byId('time-sync');
 const timeMatch = byId('time-match');
 const timeline = byId('timeline');
 const play = byId('play');
+const playSpeed = byId('speed');
+const sharedSounding = byId('shared-sounding');
 const pointPanel = byId('point');
 const pointTable = byId('point-table');
 const pointScroll = byId('point-scroll');
@@ -44,6 +46,7 @@ let runItems = [];
 let activeRunItem;
 let selectedRunItem;
 let playback = 0;
+const playingMaps = new Set();
 let seekTimeout;
 let sharedForecastEnd;
 let matchingTime = false;
@@ -175,6 +178,11 @@ function createMapPane(number) {
       if (!get('map-time-steps').hidden) seek(pane, pane.index + direction);
     });
   }
+  get('map-play').addEventListener('click', () => {
+    if (get('map-time-steps').hidden) return;
+    if (playingMaps.has(pane)) stopPlayback(pane);
+    else startPlayback([pane]);
+  });
   get('zoom-in').addEventListener('click', () => pane.map.zoom(1.45));
   get('zoom-out').addEventListener('click', () => pane.map.zoom(1 / 1.45));
   get('reset').addEventListener('click', () => pane.map.resetView());
@@ -216,7 +224,7 @@ function updateMapScroll() {
 function selectMapPanel(number, reveal = true) {
   if (panelIndex !== number) {
     clearTimeout(seekTimeout);
-    stopPlayback();
+    if (timeSyncEnabled()) stopPlayback();
     if (runMenu.matches(':popover-open')) runMenu.hidePopover();
     panelIndex = number;
   }
@@ -238,7 +246,9 @@ function selectMapPanel(number, reveal = true) {
 
 function setMapCount(count) {
   const previousCount = mapCount;
+  if (count !== previousCount) stopPlayback();
   mapCount = count;
+  if (count === 1 && sharedSounding.getAttribute('aria-pressed') === 'true') resetSoundingMode();
   if (count === 1) sharedForecastEnd = undefined;
   else if (previousCount === 1 && timeSyncEnabled()) sharedForecastEnd = activePane().requestedEnd;
   while (panes.length < count) {
@@ -347,6 +357,7 @@ function reconcileModel(pane, preferred = pane.requestedEnd) {
     setStatus(pane, 'この初期値では配信データがありません。', true);
   }
   if (pane === activePane()) renderForecastControls();
+  else renderSoundingMode();
 }
 
 function showStatus(pane) {
@@ -389,7 +400,7 @@ function renderForecastControls() {
   } else {
     timeControl.replaceChildren(new Option(forecasts ? '配信データなし' : '読み込み中', ''));
   }
-  timeControl.disabled = timeline.disabled = play.disabled = frames.length < 2;
+  timeControl.disabled = timeline.disabled = frames.length < 2;
   timeline.max = String(Math.max(0, frames.length - 1));
   byId('first-ft').textContent = ready ? 'FT' + ft(frames[0], model) : '—';
   byId('last-ft').textContent = ready ? 'FT' + ft(frames.at(-1), model) : '—';
@@ -405,6 +416,7 @@ function renderForecastTimeMode() {
   timeControl.setAttribute('aria-label', scope + '予報対象時刻');
   timeline.setAttribute('aria-label', scope + '予報対象時刻');
   renderForecastSteps();
+  renderSoundingMode();
 }
 
 function renderTimeSelection(pane) {
@@ -441,6 +453,7 @@ function linkedForecastStep(direction) {
 
 function renderForecastSteps() {
   const linked = timeSyncEnabled();
+  play.disabled = !shownPanes().some((pane) => pane.timeFrames.length > 1);
   for (const [id, direction] of [['previous', -1], ['next', 1]]) {
     byId(id).disabled = linked ? !linkedForecastStep(direction)
       : !shownPanes().some((pane) => pane.timeFrames[pane.index + direction]);
@@ -450,6 +463,7 @@ function renderForecastSteps() {
     get('map-time-steps').hidden = linked || mapCount === 1 || pane.number >= mapCount;
     get('map-previous').disabled = !timeFrames[index - 1];
     get('map-next').disabled = !timeFrames[index + 1];
+    get('map-play').disabled = timeFrames.length < 2;
   }
 }
 
@@ -488,6 +502,7 @@ function renderPaneTimeNote(pane) {
     ? '同期時刻 ' + jst(target) + ' JSTの予報なし' : '');
   const caption = pane.get('window');
   caption.textContent = note;
+  caption.title = note || pane.get('map-side').textContent;
   caption.hidden = !note;
 }
 
@@ -585,7 +600,7 @@ function paintSelectedFrame(pane) {
   const overlays = stack.prepare(frame ? layerState(pane) : null);
   pane.views = overlays.filter((layer) => layer.kind !== 'coastline');
   map.setLayers(overlays);
-  get('map-init').textContent = frame && mapCount > 1 ? ' · 初期値 ' + jst(model.run) + ' JST' : '';
+  get('map-init').textContent = frame && mapCount > 1 ? '初期 ' + jst(model.run) : '';
   get('weather-clear').disabled = !stack.hasWeatherLayers();
   syncPresetButtons(pane);
   if (frame) {
@@ -713,10 +728,8 @@ function updateBasemapLayers({ get, map }) {
 }
 
 function clearWeatherLayers(pane) {
-  if (pane === activePane()) {
-    stopPlayback();
-    clearTimeout(seekTimeout);
-  }
+  stopPlayback(pane);
+  if (pane === activePane()) clearTimeout(seekTimeout);
   ++pane.drawVersion;
   if (pointPane === pane) clearPoint(false);
   showHover(pane, null);
@@ -775,6 +788,22 @@ function selectProfileLocation(point) {
   if (!profile.selectLocation(point, coords(point))) return;
   profileMap.setPin(point);
   profilePane.map.setPin(point, false);
+}
+
+function renderSoundingMode() {
+  const shared = timeSyncEnabled();
+  sharedSounding.hidden = !shared;
+  sharedSounding.disabled = !shownPanes().some((pane) => pane.timeFrames.length);
+  const enabled = sharedSounding.getAttribute('aria-pressed') === 'true';
+  for (const pane of panes) {
+    pane.profileMode.hidden = shared || pane.number >= mapCount;
+    if (shared) setProfileMode(pane, enabled && pane.number < mapCount && pane.timeFrames.length > 0);
+  }
+}
+
+function resetSoundingMode() {
+  sharedSounding.setAttribute('aria-pressed', 'false');
+  for (const pane of panes) setProfileMode(pane, false);
 }
 
 function setProfileMode(pane, enabled) {
@@ -860,33 +889,67 @@ function renderPoint() {
   if (active.right > viewport.right) pointScroll.scrollLeft += active.right - viewport.right;
 }
 
-function stopPlayback() {
-  if (playback) clearInterval(playback);
-  playback = 0;
-  play.textContent = '▶ 再生';
-  play.setAttribute('aria-pressed', 'false');
+function updatePlayback() {
+  const running = playingMaps.size > 0;
+  if (running && !playback) playback = setInterval(advancePlayback, Number(playSpeed.value));
+  if (!running && playback) {
+    clearInterval(playback);
+    playback = 0;
+  }
+  play.textContent = running ? 'Ⅱ 停止' : '▶ 再生';
+  play.setAttribute('aria-pressed', String(running));
+  play.title = running ? '全画面を停止' : '全画面を再生';
+  play.setAttribute('aria-label', play.title);
+  for (const pane of panes) {
+    const button = pane.get('map-play');
+    const playing = playingMaps.has(pane);
+    button.textContent = playing ? 'Ⅱ' : '▶';
+    button.setAttribute('aria-pressed', String(playing));
+    button.title = playing ? 'この地図だけ停止' : 'この地図だけ再生';
+    button.setAttribute('aria-label', button.title);
+  }
 }
 
-function startPlayback() {
-  const pane = activePane();
-  const last = pane.timeFrames.length - 1;
-  if (last < 1) return;
-  if (pane.index >= last) setForecastTime(pane, 0);
-  play.textContent = 'Ⅱ 停止';
-  play.setAttribute('aria-pressed', 'true');
-  playback = setInterval(() => {
-    const playingPanes = timeSyncEnabled() ? shownPanes() : [pane];
-    if (playingPanes.some((other) => isWeatherWaiting(other))) return;
-    setForecastTime(pane, pane.index + 1);
-    if (pane.index >= last) stopPlayback();
-  }, Number(byId('speed').value));
+function stopPlayback(pane) {
+  if (pane && !timeSyncEnabled()) playingMaps.delete(pane);
+  else playingMaps.clear();
+  updatePlayback();
+}
+
+function startPlayback(targets = shownPanes()) {
+  if (targets.includes(activePane())) clearTimeout(seekTimeout);
+  const available = targets.filter((pane) => pane.timeFrames.length > 1);
+  if (!available.length) return;
+  if (timeSyncEnabled()) {
+    const first = available.includes(activePane()) ? activePane() : available[0];
+    if (!linkedForecastStep(1)) setForecastTime(first, 0);
+  }
+  for (const pane of available) {
+    if (!timeSyncEnabled() && !pane.timeFrames[pane.index + 1]) setForecastTime(pane, 0);
+    playingMaps.add(pane);
+  }
+  updatePlayback();
+}
+
+function advancePlayback() {
+  if (timeSyncEnabled()) {
+    if (shownPanes().some((pane) => isWeatherWaiting(pane))) return;
+    const step = linkedForecastStep(1);
+    if (step) setForecastTime(step.pane, step.position);
+    if (!linkedForecastStep(1)) stopPlayback();
+    return;
+  }
+  const before = playingMaps.size;
+  for (const pane of playingMaps) {
+    if (pane.timeFrames[pane.index + 1] && !isWeatherWaiting(pane)) setForecastTime(pane, pane.index + 1);
+    if (!pane.timeFrames[pane.index + 1]) playingMaps.delete(pane);
+  }
+  if (playingMaps.size !== before) updatePlayback();
 }
 
 function seek(pane, position) {
-  if (pane === activePane()) {
-    clearTimeout(seekTimeout);
-    stopPlayback();
-  }
+  if (pane === activePane()) clearTimeout(seekTimeout);
+  stopPlayback(pane);
   setForecastTime(pane, position);
 }
 
@@ -1088,7 +1151,7 @@ function cancelRunSelection(pane) {
 
 async function selectRun(pane, run) {
   cancelRunSelection(pane);
-  if (pane === activePane()) stopPlayback();
+  stopPlayback(pane);
   const key = pane.modelKey;
   const available = runOptions(pane);
   if (available.some((item) => item.run === run)) {
@@ -1206,7 +1269,7 @@ function showPresetStatus(pane, message) {
 
 function applyWeatherPreset(pane, preset) {
   if (!pane.model) return;
-  if (pane === activePane()) stopPlayback();
+  stopPlayback(pane);
   pane.stack.replaceOverlays(preset.layers, preset.domain);
   paintSelectedFrame(pane);
   queueAdjacentFrames(pane);
@@ -1218,7 +1281,7 @@ for (const key of Object.keys(MODEL)) {
     const pane = activePane();
     if (!forecasts || key === pane.modelKey) return;
     cancelRunSelection(pane);
-    stopPlayback();
+    stopPlayback(pane);
     pane.modelKey = key;
     reconcileModel(pane);
   });
@@ -1235,6 +1298,7 @@ timeSync.addEventListener('click', () => {
   stopPlayback();
   const enabled = !timeSyncEnabled();
   timeSync.setAttribute('aria-pressed', String(enabled));
+  resetSoundingMode();
   sharedForecastEnd = enabled ? activePane().requestedEnd : undefined;
   for (const pane of shownPanes()) {
     pane.timeMatchNotice = '';
@@ -1243,13 +1307,18 @@ timeSync.addEventListener('click', () => {
   renderForecastTimeMode();
 });
 timeMatch.addEventListener('click', matchFirstForecast);
+sharedSounding.addEventListener('click', () => {
+  const enabled = sharedSounding.getAttribute('aria-pressed') !== 'true';
+  sharedSounding.setAttribute('aria-pressed', String(enabled));
+  renderSoundingMode();
+});
 timeControl.addEventListener('change', () => seek(activePane(), timeControl.selectedIndex));
 timeline.addEventListener('input', () => {
   const pane = activePane();
   const position = Number(timeline.value);
   const end = pane.timeFrames[position]?.end;
   if (end && end !== pane.timeFrames[pane.index]?.end && isWeatherWaiting(pane, end)) {
-    stopPlayback();
+    stopPlayback(pane);
     clearTimeout(seekTimeout);
     seekTimeout = setTimeout(() => seek(pane, position), 90);
   } else {
@@ -1263,11 +1332,11 @@ timeline.addEventListener('change', () => {
 byId('previous').addEventListener('click', () => stepVisibleForecasts(-1));
 byId('next').addEventListener('click', () => stepVisibleForecasts(1));
 play.addEventListener('click', () => playback ? stopPlayback() : startPlayback());
-byId('speed').addEventListener('change', () => {
-  if (playback) {
-    stopPlayback();
-    startPlayback();
-  }
+playSpeed.addEventListener('change', () => {
+  if (!playback) return;
+  clearInterval(playback);
+  playback = 0;
+  updatePlayback();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopPlayback();
