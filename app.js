@@ -170,6 +170,11 @@ function createMapPane(number) {
   for (const button of pane.presetButtons) {
     button.addEventListener('click', () => applyWeatherPreset(pane, WEATHER_PRESETS[button.dataset.weatherPreset]));
   }
+  for (const [id, direction] of [['map-previous', -1], ['map-next', 1]]) {
+    get(id).addEventListener('click', () => {
+      if (!get('map-time-steps').hidden) seek(pane, pane.index + direction);
+    });
+  }
   get('zoom-in').addEventListener('click', () => pane.map.zoom(1.45));
   get('zoom-out').addEventListener('click', () => pane.map.zoom(1 / 1.45));
   get('reset').addEventListener('click', () => pane.map.resetView());
@@ -336,6 +341,7 @@ function reconcileModel(pane, preferred = pane.requestedEnd) {
     changeTime(pane, preferredTimeIndex(pane.timeFrames, timeSyncTarget(pane) ?? preferred));
   } else {
     pane.index = 0;
+    renderForecastSteps();
     setProfileMode(pane, false);
     paintSelectedFrame(pane);
     setStatus(pane, 'この初期値では配信データがありません。', true);
@@ -393,10 +399,12 @@ function renderForecastControls() {
 function renderForecastTimeMode() {
   timeMode.hidden = mapCount === 1;
   timeMatch.disabled = matchingTime || !panes[0]?.timeFrames.length;
-  timeMatch.textContent = matchingTime ? 'Matching…' : 'Match 1';
+  timeMatch.textContent = matchingTime ? 'Matching…' : 'Match';
   const side = activePane().get('map-side-name').textContent;
   const scope = mapCount === 1 ? '' : timeSyncEnabled() ? '全画面の' : side + 'の地図の';
-  byId('forecast-controls').setAttribute('aria-label', scope + '予報時刻の操作');
+  timeControl.setAttribute('aria-label', scope + '予報対象時刻');
+  timeline.setAttribute('aria-label', scope + '予報対象時刻');
+  renderForecastSteps();
 }
 
 function renderTimeSelection(pane) {
@@ -407,8 +415,56 @@ function renderTimeSelection(pane) {
   timeline.value = String(index);
   timeline.setAttribute('aria-valuetext', frame ? jst(frame.end) + ' JST、' + forecastHour : '配信データなし');
   byId('ft').textContent = forecastHour;
-  byId('previous').disabled = !frame || index === 0;
-  byId('next').disabled = !frame || index >= timeFrames.length - 1;
+}
+
+function linkedForecastStep(direction) {
+  const active = activePane();
+  const visible = shownPanes();
+  const target = Date.parse(sharedForecastEnd ?? active.timeFrames[active.index]?.end ??
+    visible.find((pane) => pane.timeFrames.length)?.requestedEnd);
+  const position = active.index + direction;
+  const frame = active.timeFrames[position];
+  const distance = ({ end }) => direction * (Date.parse(end) - target);
+  if (frame && distance(frame) > 0) return { pane: active, position };
+
+  // Keep the shared time moving while another map still has a forecast in this direction.
+  let nearest;
+  for (const pane of visible) {
+    const test = (candidate) => distance(candidate) > 0;
+    const index = direction > 0 ? pane.timeFrames.findIndex(test) : pane.timeFrames.findLastIndex(test);
+    if (index === -1) continue;
+    const offset = distance(pane.timeFrames[index]);
+    if (!nearest || offset < nearest.offset) nearest = { pane, position: index, offset };
+  }
+  return nearest;
+}
+
+function renderForecastSteps() {
+  const linked = timeSyncEnabled();
+  for (const [id, direction] of [['previous', -1], ['next', 1]]) {
+    byId(id).disabled = linked ? !linkedForecastStep(direction)
+      : !shownPanes().some((pane) => pane.timeFrames[pane.index + direction]);
+  }
+  for (const pane of panes) {
+    const { get, timeFrames, index } = pane;
+    get('map-time-steps').hidden = linked || mapCount === 1 || pane.number >= mapCount;
+    get('map-previous').disabled = !timeFrames[index - 1];
+    get('map-next').disabled = !timeFrames[index + 1];
+  }
+}
+
+function stepVisibleForecasts(direction) {
+  clearTimeout(seekTimeout);
+  stopPlayback();
+  if (timeSyncEnabled()) {
+    const step = linkedForecastStep(direction);
+    if (step) setForecastTime(step.pane, step.position);
+    return;
+  }
+  for (const pane of shownPanes()) {
+    const position = pane.index + direction;
+    if (pane.timeFrames[position]) setForecastTime(pane, position);
+  }
 }
 
 function changeTime(pane, position) {
@@ -418,6 +474,7 @@ function changeTime(pane, position) {
   pane.index = position;
   pane.requestedEnd = frame.end;
   if (pane === activePane()) renderTimeSelection(pane);
+  renderForecastSteps();
   showHover(pane, null);
   paintSelectedFrame(pane);
   queueAdjacentFrames(pane);
@@ -1203,8 +1260,8 @@ timeline.addEventListener('change', () => {
   const pane = activePane();
   if (pane.model && pane.index !== Number(timeline.value)) seek(pane, Number(timeline.value));
 });
-byId('previous').addEventListener('click', () => seek(activePane(), activePane().index - 1));
-byId('next').addEventListener('click', () => seek(activePane(), activePane().index + 1));
+byId('previous').addEventListener('click', () => stepVisibleForecasts(-1));
+byId('next').addEventListener('click', () => stepVisibleForecasts(1));
 play.addEventListener('click', () => playback ? stopPlayback() : startPlayback());
 byId('speed').addEventListener('change', () => {
   if (playback) {

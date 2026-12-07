@@ -210,11 +210,34 @@ h1, h2, h3, p { margin: 0; }
 .time-picker { display: grid; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .time-picker::after { content: "12/31 23:59 JST"; grid-area: 1 / 1; padding-inline: 7px 25px; border: 1px solid transparent; visibility: hidden; }
 .time-picker select { grid-area: 1 / 1; contain: inline-size; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.time-row > button { width: 25px; padding: 0; font-size: 19px; line-height: 1; }
+.forecast-step {
+  display: grid; place-items: center; flex: none;
+  width: 30px; height: 28px; padding: 0;
+  color: #b3eee9;
+  border: 1px solid #4a6b73;
+  border-radius: 7px;
+  background: linear-gradient(155deg, #2b434c, #1b2930 62%, #17212a);
+  box-shadow: inset 0 1px #b8eee927, inset 0 -2px #0c141b9c, 0 2px 3px #0005;
+}
+.forecast-step::before {
+  content: "";
+  width: 8px; height: 8px;
+  border: solid currentColor; border-width: 2px 2px 0 0;
+  transform: translateX(-1px) rotate(45deg);
+}
+.forecast-step-back::before { transform: translateX(1px) rotate(-135deg); }
+.forecast-step:hover:enabled {
+  color: #efffff; border-color: #83bab9;
+  background: linear-gradient(155deg, #3a6069, #243b43 62%, #192b34);
+}
+.forecast-step:active:enabled {
+  background: #263e45;
+  box-shadow: inset 0 1px 4px #0b151caa;
+}
 .time-mode { display: flex; gap: 4px; margin-inline-start: 2px; }
 .time-mode button { padding: 0 6px; font-size: 11px; white-space: nowrap; }
 .time-mode button[aria-pressed="true"] { color: var(--accent); background: #223735; border-color: #3f6460; }
-.time-row button, .masthead-forecast select, .play-row button { height: 26px; }
+.time-mode button, .masthead-forecast select, .play-row button { height: 26px; }
 .forecast-slider { grid-area: slider; min-width: 0; }
 .forecast-slider input { height: 19px; margin: 0; }
 .ticks { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -257,6 +280,7 @@ h1, h2, h3, p { margin: 0; }
 .caption-model { color: var(--accent); font-size: 11px; font-weight: 670; letter-spacing: .05em; }
 .map-period { font-size: 17px; line-height: 1.35; font-weight: 680; }
 .map-window { font-size: 11px; color: var(--muted); white-space: normal; }
+.map-time-steps { display: flex; justify-self: start; gap: 4px; margin-top: 4px; pointer-events: auto; }
 .map-buttons { position: absolute; top: 14px; right: 14px; display: grid; justify-items: end; gap: 8px; }
 .weather-clear { min-height: 40px; padding: 0 10px; color: #e1fff8; background: #284640; border-color: #739991; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .weather-clear:hover:enabled { background: #365a52; border-color: var(--accent); }
