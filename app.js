@@ -18,7 +18,7 @@ const timeline = byId('timeline');
 const forecastMoveButtons = [...byId('forecast-navigation').querySelectorAll('[data-forecast-move]')];
 const play = byId('play');
 const playSpeed = byId('speed');
-const sharedSounding = byId('shared-sounding');
+const soundingButton = byId('sounding-mode');
 const pointPanel = byId('point');
 const pointTable = byId('point-table');
 const pointScroll = byId('point-scroll');
@@ -68,6 +68,7 @@ const panelTemplate = byId('map-panel').cloneNode(true);
 const panes = [];
 let mapCount = 1;
 let panelIndex = 0;
+let cursorPane;
 const shownPanes = () => panes.slice(0, mapCount);
 const activePane = () => panes[panelIndex];
 const timeSyncEnabled = () => mapCount > 1 && timeSync.getAttribute('aria-pressed') === 'true';
@@ -82,7 +83,7 @@ const profile = createPointProfile(byId('profile-dialog'), archiveModule, jstPro
   profileMapSession?.controller?.abort();
   profileMapSession = undefined;
   profilePane?.map.setPin(null);
-  if (profilePane?.profileMode.getAttribute('aria-pressed') === 'true') profilePane.canvas.focus({ preventScroll: true });
+  if (profilePane && selectingSounding(profilePane)) profilePane.canvas.focus({ preventScroll: true });
 }, (point) => profilePane.map.seaAt(point), updateProfileMapTime);
 byId('profile-map-zoom-in').addEventListener('click', () => profileMap.zoom(1.45));
 byId('profile-map-zoom-out').addEventListener('click', () => profileMap.zoom(1 / 1.45));
@@ -153,13 +154,16 @@ function createMapPane(number) {
   const get = (id) => byId(prefix + id);
   const canvas = get('map');
   const pane = {
-    number, get, canvas, area: get('map-area'), panel: get('map-panel'), profileMode: get('profile-mode'),
-    hover: get('hover'), views: [],
+    number, get, canvas, area: get('map-area'), panel: get('map-panel'),
+    hover: get('hover'), cursorMarker: get('map-peer-cursor'), views: [],
     modelKey: panes[0]?.modelKey ?? DEFAULT_MODEL, selectedRuns: {}, archives: {}, timeFrames: [], index: 0,
     drawVersion: 0, runProblem: '', statusMessage: 'データを読み込み中', statusWarning: false,
   };
   pane.map = new WeatherMap(canvas, get('map-annotations'), get('scale'), {
-    hover: (point, pixels) => showHover(pane, point, pixels),
+    hover: (point, pixels) => {
+      syncMapCursor(pane, point);
+      showHover(pane, point, pixels);
+    },
     select: (point) => selectPoint(pane, point),
     reset: () => pane.map.resetView(),
     viewChange: () => {
@@ -207,11 +211,6 @@ function createMapPane(number) {
     selectMapPanel(number);
     toggleControls(true, false);
     mapPanelButtons[number].focus({ preventScroll: true });
-  });
-  pane.profileMode.addEventListener('click', () => {
-    const enabled = pane.profileMode.getAttribute('aria-pressed') !== 'true';
-    for (const other of shownPanes()) setProfileMode(other, enabled && other === pane);
-    if (enabled) canvas.focus({ preventScroll: true });
   });
   for (const id of ['detail', 'terrain', 'aerial']) {
     get(id + '-visible').addEventListener('change', () => updateBasemapLayers(pane));
@@ -261,9 +260,11 @@ function selectMapPanel(number, reveal = true) {
 
 function setMapCount(count) {
   const previousCount = mapCount;
-  if (count !== previousCount) stopPlayback();
+  if (count !== previousCount) {
+    syncMapCursor();
+    stopPlayback();
+  }
   mapCount = count;
-  if (count === 1 && sharedSounding.getAttribute('aria-pressed') === 'true') resetSoundingMode();
   if (count === 1) sharedForecastEnd = undefined;
   else if (previousCount === 1 && timeSyncEnabled()) sharedForecastEnd = activePane().requestedEnd;
   while (panes.length < count) {
@@ -278,7 +279,6 @@ function setMapCount(count) {
     const visible = pane.number < count;
     pane.area.hidden = !visible;
     if (visible && pane.number >= previousCount) pane.map.followView(panes[0].map);
-    if (!visible) setProfileMode(pane, false);
     const side = labels[pane.number] ?? '';
     pane.area.setAttribute('aria-label', side && count > 1 ? side + 'の地図' : '気象予報地図');
     const sideLabel = pane.get('map-side');
@@ -360,14 +360,12 @@ function reconcileModel(pane, preferred = pane.requestedEnd) {
   pane.timeMatchNotice = '';
   const ready = pane.timeFrames.length > 0;
   pane.get('weather-presets').disabled = !ready;
-  pane.profileMode.disabled = !ready;
   if (ready) {
     showStatus(pane);
     changeTime(pane, preferredTimeIndex(pane.timeFrames, timeSyncTarget(pane) ?? preferred));
   } else {
     pane.index = 0;
     renderForecastSteps();
-    setProfileMode(pane, false);
     paintSelectedFrame(pane);
     setStatus(pane, 'この初期値では配信データがありません。', true);
   }
@@ -782,9 +780,24 @@ function clearWeatherLayers(pane) {
   pane.canvas.focus({ preventScroll: true });
 }
 
+function syncMapCursor(pane, point) {
+  if (mapCount < 2 || (!point && pane && cursorPane !== pane)) return;
+  cursorPane = point ? pane : undefined;
+  for (const other of shownPanes()) {
+    const { map, cursorMarker } = other;
+    if (!point || other === pane) {
+      cursorMarker.hidden = true;
+      continue;
+    }
+    const [x, y] = map.pixel(point);
+    cursorMarker.hidden = x < 0 || y < 0 || x >= map.width || y >= map.height;
+    if (!cursorMarker.hidden) cursorMarker.style.transform = 'translate(' + x + 'px, ' + y + 'px)';
+  }
+}
+
 function showHover(pane, point, pixels) {
-  const { get, hover, canvas, profileMode, views } = pane;
-  if (!point || !get('inspect').checked || profileMode.getAttribute('aria-pressed') === 'true') {
+  const { get, hover, canvas, views } = pane;
+  if (!point || !get('inspect').checked || selectingSounding(pane)) {
     hover.hidden = true;
     return;
   }
@@ -803,9 +816,9 @@ function showHover(pane, point, pixels) {
 }
 
 function selectPoint(pane, point) {
-  const { profileMode, map, model, modelKey, timeFrames, index } = pane;
+  const { get, map, model, modelKey, timeFrames, index } = pane;
   if (!model || !timeFrames[index]) return;
-  if (profileMode.getAttribute('aria-pressed') === 'true') {
+  if (selectingSounding(pane)) {
     clearPoint(false);
     stopPlayback();
     profilePane = pane;
@@ -849,26 +862,18 @@ function selectProfileLocation(point) {
   profilePane.map.setPin(point, false);
 }
 
+function selectingSounding(pane) {
+  return soundingButton.getAttribute('aria-pressed') === 'true' && pane.number < mapCount && pane.timeFrames.length > 0;
+}
+
 function renderSoundingMode() {
-  const shared = timeSyncEnabled();
-  sharedSounding.hidden = !shared;
-  sharedSounding.disabled = !shownPanes().some((pane) => pane.timeFrames.length);
-  const enabled = sharedSounding.getAttribute('aria-pressed') === 'true';
+  soundingButton.disabled = !shownPanes().some((pane) => pane.timeFrames.length > 0);
+  if (soundingButton.disabled) soundingButton.setAttribute('aria-pressed', 'false');
   for (const pane of panes) {
-    pane.profileMode.hidden = shared || pane.number >= mapCount;
-    if (shared) setProfileMode(pane, enabled && pane.number < mapCount && pane.timeFrames.length > 0);
+    const selecting = selectingSounding(pane);
+    pane.canvas.classList.toggle('sounding-select', selecting);
+    if (selecting) pane.hover.hidden = true;
   }
-}
-
-function resetSoundingMode() {
-  sharedSounding.setAttribute('aria-pressed', 'false');
-  for (const pane of panes) setProfileMode(pane, false);
-}
-
-function setProfileMode(pane, enabled) {
-  pane.profileMode.setAttribute('aria-pressed', String(enabled));
-  pane.canvas.classList.toggle('sounding-select', enabled);
-  if (enabled) showHover(pane, null);
 }
 
 function clearPoint(returnFocus) {
@@ -1353,7 +1358,6 @@ timeSync.addEventListener('click', () => {
   stopPlayback();
   const enabled = !timeSyncEnabled();
   timeSync.setAttribute('aria-pressed', String(enabled));
-  resetSoundingMode();
   sharedForecastEnd = enabled ? activePane().requestedEnd : undefined;
   for (const pane of shownPanes()) {
     pane.timeMatchNotice = '';
@@ -1362,10 +1366,14 @@ timeSync.addEventListener('click', () => {
   renderForecastTimeMode();
 });
 timeMatch.addEventListener('click', matchFirstForecast);
-sharedSounding.addEventListener('click', () => {
-  const enabled = sharedSounding.getAttribute('aria-pressed') !== 'true';
-  sharedSounding.setAttribute('aria-pressed', String(enabled));
+soundingButton.addEventListener('click', (event) => {
+  const enabled = soundingButton.getAttribute('aria-pressed') !== 'true';
+  soundingButton.setAttribute('aria-pressed', String(enabled));
   renderSoundingMode();
+  if (enabled && event.detail === 0) {
+    const pane = selectingSounding(activePane()) ? activePane() : shownPanes().find(selectingSounding);
+    pane?.canvas.focus();
+  }
 });
 timeControl.addEventListener('change', () => seek(activePane(), timeControl.selectedIndex));
 timeline.addEventListener('input', () => {
@@ -1397,6 +1405,7 @@ playSpeed.addEventListener('change', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopPlayback();
 });
+window.addEventListener('blur', () => syncMapCursor());
 byId('close-point').addEventListener('click', () => clearPoint(true));
 byId('help-open').addEventListener('click', () => help.showModal());
 byId('help-close').addEventListener('click', () => help.close());
