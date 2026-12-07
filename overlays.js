@@ -126,8 +126,14 @@ export function heightFeatures(grid, values, level) {
   // Filter height quantization steps in the contour overlay at the model grid scale.
   const heights = smoothGrid(grid, values, HEIGHT_SMOOTHING_KM);
   const bands = gridContours(grid, heights, heightContourInterval(level));
-  const isMajor = (value) => level === 500 && (value === 5400 || value === 5700);
-  return upperContourFeatures(bands, isMajor, 60);
+  const is500hPa = level === 500;
+  const isMajor = (value) => is500hPa && (value === 5400 || value === 5700);
+  const style = is500hPa ? {
+    outline: 3.2, width: 1.6, majorOutline: 5.2, majorWidth: 3,
+    outlineColor: '#241d16', lineColor: '#ffe096', majorColor: '#ffd05a', labelColor: '#fff1c5',
+    majorLabelFont: '750 13px system-ui',
+  } : undefined;
+  return upperContourFeatures(bands, isMajor, 60, style);
 }
 
 export function smoothThermalGrid(grid, values, scale) {
@@ -424,7 +430,8 @@ export function paintPressureStamps(context, markers, showPressure) {
 }
 
 function paintContourLines(context, bands, map, isMajor, {
-  outline, width, outlineColor = '#111922ce', linearly = false, majorColor = '#fff2c7', lineColor = '#e1e6ec', levelColor, dash = [],
+  outline, width, majorOutline = 2.5, majorWidth = 1.25, outlineColor = '#111922ce', linearly = false,
+  majorColor = '#fff2c7', lineColor = '#e1e6ec', levelColor, dash = [],
 }) {
   context.lineJoin = 'round';
   context.lineCap = 'round';
@@ -441,10 +448,10 @@ function paintContourLines(context, bands, map, isMajor, {
         if (closed) context.closePath();
       } else drawContour(context, pixels, closed);
     }
-    context.lineWidth = major ? 2.5 : outline;
+    context.lineWidth = major ? majorOutline : outline;
     context.strokeStyle = outlineColor;
     context.stroke();
-    context.lineWidth = major ? 1.25 : width;
+    context.lineWidth = major ? majorWidth : width;
     context.strokeStyle = levelColor?.(level) ?? (major ? majorColor : lineColor);
     context.stroke();
   }
@@ -528,9 +535,13 @@ export function paintUpperContours(context, { bands, isMajor, labelledBands, sty
   paintContourLines(context, bands, map, isMajor, { outline: 1.35, width: .65, ...style });
   if (landMask || style.labelOverLand) {
     prepareContourLabels(context);
-    if (style.labelColor) context.fillStyle = style.labelColor;
+    const labelFont = context.font;
+    const labelColor = style.labelColor ?? context.fillStyle;
     const halfHeight = 19;
     for (const [level, contours] of labelledBands) {
+      const emphasize = style.majorLabelFont && isMajor(level);
+      context.font = emphasize ? style.majorLabelFont : labelFont;
+      context.fillStyle = emphasize ? style.majorColor : labelColor;
       const halfWidth = Math.ceil(context.measureText(level).width / 2) + 12;
       for (const contour of contours) {
         const candidates = visibleContourAnchors(contour, map, halfWidth, halfHeight);

@@ -75,6 +75,20 @@ export const WEATHER_PRESETS = {
       { domain: 'upper', level: 850, choice: { ...layerChoice('upper', 'theta_e'), initialOpacity: 90 } },
     ],
   },
+  '500hpa-vorticity': {
+    domain: 'upper',
+    description: '500 hPaの流線・等高度線・矢羽・相対渦度と、海岸線を表示します。',
+    coastlineIndex: 2,
+    layers: [
+      {
+        domain: 'upper', level: 500,
+        choice: { ...layerChoice('upper', 'wind', 'animation'), initialWindColor: '#b8f45d' },
+      },
+      { domain: 'upper', level: 500, choice: layerChoice('upper', 'height', 'height') },
+      { domain: 'upper', level: 500, choice: layerChoice('upper', 'wind', 'barbs') },
+      { domain: 'upper', level: 500, choice: layerChoice('upper', 'vorticity') },
+    ],
+  },
 };
 
 function available({ field, kind }, level, modelKey, forecast) {
@@ -107,6 +121,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   const coastRow = byId('coast-weather-layer');
   const coast = { row: coastRow, kind: 'coastline', enabled: coastRow.querySelector('.overlay-enabled'),
     opacity: byId('coast-opacity'), up: coastRow.querySelector('.overlay-up'), down: coastRow.querySelector('.overlay-down') };
+  const coastOpacityValue = coastRow.querySelector('output');
   const layers = [coast];
   let automatic = true;
   let domainName = 'surface';
@@ -120,7 +135,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   bindOrder(coast);
   coast.enabled.addEventListener('change', repaint);
   coast.opacity.addEventListener('input', () => {
-    coastRow.querySelector('output').value = coast.opacity.value + '%';
+    coastOpacityValue.value = coast.opacity.value + '%';
     repaint();
   });
   const resetOrder = coastRow.querySelector('.coast-order-reset');
@@ -135,6 +150,8 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   }
 
   function matchesPreset(preset) {
+    if (preset.coastlineIndex !== undefined && (layers.indexOf(coast) !== preset.coastlineIndex ||
+      !coast.enabled.checked || coast.opacity.value !== coast.opacity.defaultValue)) return false;
     const weather = layers.filter((entry) => entry !== coast);
     return weather.length === preset.layers.length && preset.layers.every(({ domain, choice, level }, index) => {
       const entry = weather[index];
@@ -264,8 +281,8 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     updateSelector();
   }
 
-  function replaceOverlays(overlays, category = domainName) {
-    automatic = true;
+  function replaceOverlays(overlays, category = domainName, coastlineIndex) {
+    automatic = coastlineIndex === undefined;
     const previous = layers.splice(0, layers.length, coast);
     domainName = category;
     levelValue = String(overlays.find((layer) => layer.domain === 'upper')?.level ?? levelValue);
@@ -276,6 +293,13 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     }
     for (const { domain, choice, level } of overlays.slice().reverse()) {
       layers.unshift(createEntry(domain, choice, level?.toString()));
+    }
+    if (!automatic) {
+      layers.pop();
+      layers.splice(coastlineIndex, 0, coast);
+      coast.enabled.checked = true;
+      coast.opacity.value = coast.opacity.defaultValue;
+      coastOpacityValue.value = coast.opacity.value + '%';
     }
     updateOrder();
   }

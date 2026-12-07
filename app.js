@@ -1,5 +1,5 @@
-import { WeatherMap } from './map.js?v=barb-density';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=sounding-map-time';
+import { WeatherMap } from './map.js?v=500hpa-preset';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=500hpa-preset';
 import { createPointProfile } from './point-profile.js?v=sounding-map-time';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
@@ -1290,7 +1290,7 @@ function showPresetStatus(pane, message) {
 function applyWeatherPreset(pane, preset) {
   if (!pane.model) return;
   stopPlayback(pane);
-  pane.stack.replaceOverlays(preset.layers, preset.domain);
+  pane.stack.replaceOverlays(preset.layers, preset.domain, preset.coastlineIndex);
   paintSelectedFrame(pane);
   queueAdjacentFrames(pane);
   showPresetStatus(pane, preset.description);
