@@ -9,9 +9,9 @@ const PLACE_INTERVALS = 9;
 const PRESSURE_TICKS = [300, 400, 500, 600, 700, 800, 900, 1000];
 const WIND_BANDS = [10, 25, 40, Infinity];
 const WIND_COLORS = ['#a5b7c8', '#62c8ed', '#70eda9', '#e4f67e'];
-const TRAIL_SECONDS = 1.05;
-const TRAIL_SAMPLE_SECONDS = 1 / 25;
-const TRAIL_OPACITY = [.12, .26, .46, .7];
+const TRAIL_SECONDS = 2.35;
+const TRAIL_SAMPLE_SECONDS = 1 / 20;
+const TRAIL_OPACITY = [.18, .33, .49, .65, .8];
 const LAND_COLOR = '#684f3e';
 const SEA_COLOR = '#225876';
 const COAST_MARK_COLOR = '#edb485';
@@ -313,9 +313,9 @@ function createSectionWind(canvas) {
   const context = canvas.getContext('2d');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let data, plot, particles, request = 0, last = 0;
-  function seed() {
-    const head = { x: Math.random() * plot.plotWidth, y: Math.random() * plot.plotHeight, time: 0 };
-    return { head, trail: [head], age: 0, lifetime: 2.4 + Math.random() * 1.5 };
+  function seed(age = 0) {
+    const head = { x: Math.random() * plot.plotWidth, y: Math.random() * plot.plotHeight, time: age };
+    return { head, trail: [head], age, lifetime: 5 + Math.random() * 4 };
   }
   function stop() {
     cancelAnimationFrame(request);
@@ -418,6 +418,8 @@ function createSectionWind(canvas) {
   document.addEventListener('visibilitychange', refresh);
   return {
     show(field, geometry) {
+      if (field && field === data && geometry && plot &&
+          geometry.width === plot.width && geometry.height === plot.height && geometry.ratio === plot.ratio) return;
       data = field;
       plot = geometry;
       canvas.hidden = !data || !plot;
@@ -428,9 +430,10 @@ function createSectionWind(canvas) {
       canvas.width = Math.round(plot.width * plot.ratio);
       canvas.height = Math.round(plot.height * plot.ratio);
       context.setTransform(plot.ratio, 0, 0, plot.ratio, 0, 0);
-      context.lineWidth = 1.15;
+      context.lineWidth = 1.25;
       context.lineCap = 'round';
-      particles = Array.from({ length: Math.min(320, Math.max(55, Math.round(plot.plotWidth * plot.plotHeight / 1550))) }, seed);
+      const count = Math.min(270, Math.max(55, Math.round(plot.plotWidth * plot.plotHeight / 1750)));
+      particles = Array.from({ length: count }, () => seed(Math.random() * 3));
       refresh();
     },
   };
