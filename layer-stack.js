@@ -1,7 +1,7 @@
 import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall } from './layers.js?v=snow-hue-one';
 import {
   COLD_ISOTHERM_LEVELS, coldIsothermLegend, heightContourInterval, ISOBAR_INTERVAL, TEMPERATURE_INTERVAL, THETA_E_INTERVAL,
-  HUMIDITY_INTERVAL, JET_AXIS_MIN_KNOTS, WIND_PARTICLE_COLOR, WIND_SPEED_INTERVAL,
+  HUMIDITY_INTERVAL, WIND_PARTICLE_COLOR, WIND_SPEED_INTERVAL,
 } from './overlays.js?v=upper-contours';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
@@ -33,7 +33,6 @@ const options = {
     withContours('upper_temperature'), withContours('upper_humidity'),
     ...['wet_area', 'omega', 'vorticity'].map(filled),
     { field: 'upper_temperature', name: '寒気の等温線', kind: 'cold-isotherms' },
-    { field: 'wind', name: '強風軸', kind: 'jet-axis' },
     ...windOptions.map((choice) => choice.kind === 'raster' ? { ...choice, contours: true } : choice),
   ],
 };
@@ -86,7 +85,6 @@ export const WEATHER_PRESETS = {
 
 function available({ field, kind }, level, modelKey, forecast) {
   if (kind === 'cold-isotherms') return COLD_ISOTHERM_LEVELS.includes(level);
-  if (kind === 'jet-axis') return level === 300;
   if (['theta_e', 'upper_humidity', 'wet_area'].includes(field) && level < 300) return false;
   if (field.endsWith('vorticity') && level !== 500) return false;
   if (field === 'shortwave' && modelKey !== 'msm') return false;
@@ -772,7 +770,6 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (entry.field === 'height') return heightContourInterval(view.level) + ' m間隔';
     if (entry.kind === 'barbs') return '短5・長10・旗50 kt';
     if (entry.kind === 'cold-isotherms') return coldIsothermLegend(view.level) + '（太点線）';
-    if (entry.kind === 'jet-axis') return JET_AXIS_MIN_KNOTS + ' ktを目安に強風帯の芯を推定 · 矢印は下流向き';
     if (entry.field === 'wet_area') return 'T−Td < 3 ℃ · 露点に近いほど白';
     if (entry.field === 'omega') return 'Pa/s · 負が上昇、正が下降';
     if (entry.contours) {
