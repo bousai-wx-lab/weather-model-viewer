@@ -309,10 +309,12 @@ function windAt(data, plot, x, y) {
     omega / pressurePa * plot.stepY / data.logStep, speed];
 }
 
-function createSectionWind(canvas) {
+function createSectionWind(canvas, reduced) {
   const context = canvas.getContext('2d');
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  let data, plot, particles, request = 0, last = 0;
+  let data, plot, request = 0, last = 0;
+  let particles = [];
+  let density = 1;
+  let playbackRate = 1;
   function seed(age = 0) {
     const head = { x: Math.random() * plot.plotWidth, y: Math.random() * plot.plotHeight, time: age };
     return { head, trail: [head], age, lifetime: 5 + Math.random() * 4 };
@@ -320,6 +322,12 @@ function createSectionWind(canvas) {
   function stop() {
     cancelAnimationFrame(request);
     request = last = 0;
+  }
+  function resizeParticles() {
+    const baseCount = Math.max(80, plot.plotWidth * plot.plotHeight / 960);
+    const count = Math.min(800, Math.round(baseCount * density));
+    if (particles.length > count) particles.length = count;
+    while (particles.length < count) particles.push(seed(Math.random() * 3));
   }
   const paths = () => WIND_COLORS.map(() => new Path2D());
   const band = (speed) => WIND_BANDS.findIndex((limit) => speed < limit);
@@ -337,8 +345,9 @@ function createSectionWind(canvas) {
     context.clearRect(0, 0, plot.width, plot.height);
     if (reduced.matches) {
       const strokes = paths();
-      for (let y = 16; y < plot.plotHeight; y += 30) {
-        for (let x = 16; x < plot.plotWidth; x += 30) {
+      const spacing = 25 / Math.sqrt(density);
+      for (let y = spacing / 2; y < plot.plotHeight; y += spacing) {
+        for (let x = spacing / 2; x < plot.plotWidth; x += spacing) {
           const vector = windAt(data, plot, x, y);
           if (!vector) continue;
           const [vx, vy, speed] = vector;
@@ -401,7 +410,7 @@ function createSectionWind(canvas) {
     context.clearRect(0, 0, plot.width, plot.height);
     const strokes = TRAIL_OPACITY.map(paths);
     // Use a common time scale for both components and slow down short transects.
-    const seconds = elapsed * Math.min(3500, 2.4 * data.distance * 1000 / Math.max(plotWidth, plotHeight));
+    const seconds = elapsed * playbackRate * Math.min(3500, 2.4 * data.distance * 1000 / Math.max(plotWidth, plotHeight));
     particles.forEach((particle, i) => {
       particle.age += elapsed;
       if (!particle.stopped) particle.stopped = particle.age > particle.lifetime || !advance(particle, seconds);
@@ -417,6 +426,15 @@ function createSectionWind(canvas) {
   reduced.addEventListener('change', refresh);
   document.addEventListener('visibilitychange', refresh);
   return {
+    setDensity(value) {
+      density = value;
+      if (!data || !plot) return;
+      resizeParticles();
+      if (reduced.matches) refresh();
+    },
+    setPlaybackRate(value) {
+      playbackRate = value;
+    },
     show(field, geometry) {
       if (field && field === data && geometry && plot &&
           geometry.width === plot.width && geometry.height === plot.height && geometry.ratio === plot.ratio) return;
@@ -432,8 +450,8 @@ function createSectionWind(canvas) {
       context.setTransform(plot.ratio, 0, 0, plot.ratio, 0, 0);
       context.lineWidth = 1.25;
       context.lineCap = 'round';
-      const count = Math.min(270, Math.max(55, Math.round(plot.plotWidth * plot.plotHeight / 1750)));
-      particles = Array.from({ length: count }, () => seed(Math.random() * 3));
+      particles = [];
+      resizeParticles();
       refresh();
     },
   };
@@ -445,7 +463,11 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
   const figure = get('section-figure');
   const places = get('section-places');
   const landmarks = get('section-landmarks');
-  const wind = createSectionWind(get('section-particles'));
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const wind = createSectionWind(get('section-particles'), reducedMotion);
+  const windSettings = get('section-wind-settings');
+  const density = get('section-wind-density');
+  const speed = get('section-wind-speed');
   const status = get('section-status');
   const controls = get('section-options');
   const layers = Object.fromEntries(['humidity', 'theta', 'along', 'across', 'temperature'].map((name) =>
@@ -485,6 +507,7 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
     get('section-humidity-key').hidden = !shown.humidity;
     get('section-across-key').hidden = !shown.across;
     get('section-flow-key').hidden = !shown.along;
+    windSettings.hidden = !shown.along;
   }
   async function labelPlaces(route, markers, signal) {
     const distance = (at) => (route.distance * at).toFixed(route.distance < 18 ? 1 : 0);
@@ -524,6 +547,21 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
   }
   new ResizeObserver(paint).observe(chart);
   controls.addEventListener('change', paint);
+  density.addEventListener('input', () => {
+    const label = density.value + '%';
+    get('section-wind-density-value').value = label;
+    density.setAttribute('aria-valuetext', label);
+    wind.setDensity(density.valueAsNumber / 100);
+  });
+  speed.addEventListener('input', () => {
+    const label = speed.valueAsNumber.toFixed(1) + '倍';
+    get('section-wind-speed-value').value = label;
+    speed.setAttribute('aria-valuetext', label);
+    wind.setPlaybackRate(speed.valueAsNumber);
+  });
+  const updateMotionPreference = () => { speed.disabled = reducedMotion.matches; };
+  reducedMotion.addEventListener('change', updateMotionPreference);
+  updateMotionPreference();
   chart.addEventListener('pointermove', (event) => {
     if (!plot || !data) return;
     const x = event.offsetX - plot.left;
@@ -569,7 +607,7 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
     const { signal } = request = new AbortController();
     data = plot = null;
     wind.show(null, null);
-    figure.hidden = controls.hidden = true;
+    figure.hidden = controls.hidden = windSettings.hidden = true;
     landmarks.hidden = true;
     values.textContent = '';
     get('section-context').textContent = context.label;

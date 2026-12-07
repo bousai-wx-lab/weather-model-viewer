@@ -1,7 +1,7 @@
 import { WeatherMap } from './map.js?v=vertical-section';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=index-parcel-labels';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=cross-section-wind';
-import { createCrossSection, sectionRoute } from './cross-section.js?v=cross-section-trails';
+import { createCrossSection, sectionRoute } from './cross-section.js?v=cross-section-wind-controls';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
 const byId = (id) => document.getElementById(id);
