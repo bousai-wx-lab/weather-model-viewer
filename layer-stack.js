@@ -84,6 +84,10 @@ function available({ field, kind }, level, modelKey, forecast) {
   return !(field.startsWith('cloud_') || field === 'shortwave') || forecast?.layers?.revision >= 3;
 }
 
+function initialOpacity({ initialOpacity: value, field, kind }) {
+  return value ?? (field === 'rain' ? 70 : kind === 'raster' ? 55 : 90);
+}
+
 function layerName(entry, level) {
   if (entry.domain === 'indices') return '指数 · ' + entry.name;
   return entry.domain === 'surface' ? 'Surface · ' + entry.name : level + ' hPa · ' + entry.name;
@@ -126,6 +130,17 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
 
   function equivalent(entry, domain, choice, level) {
     return entry.domain === domain && entry.kind === choice.kind && entry.field === choice.field && entry.level === level;
+  }
+
+  function matchesPreset(preset) {
+    const weather = layers.filter((entry) => entry !== coast);
+    return weather.length === preset.layers.length && preset.layers.every(({ domain, choice, level }, index) => {
+      const entry = weather[index];
+      const windColor = choice.initialWindColor ?? WIND_PARTICLE_COLOR;
+      return entry.enabled.checked && equivalent(entry, domain, choice, level?.toString()) &&
+        entry.opacity.valueAsNumber === initialOpacity(choice) &&
+        [...(entry.windColors?.values() ?? [])].every((color) => color === windColor);
+    });
   }
 
   function unavailable({ field }, domain, level, state) {
@@ -416,7 +431,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     nameLabel.title = choice.name;
     find('summary').setAttribute('aria-label', choice.name + 'の設定');
     enabled.checked = true;
-    opacity.value = choice.initialOpacity ?? (choice.field === 'rain' ? 70 : choice.kind === 'raster' ? 55 : 90);
+    opacity.value = initialOpacity(choice);
     opacityValue.value = opacity.value + '%';
     opacity.id = id + '-opacity';
     opacityValue.setAttribute('for', opacity.id);
@@ -700,5 +715,5 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   }
 
   updateOrder();
-  return { prepare, prefetchRequests, isWaiting, clearLayers, replaceOverlays, hasWeatherLayers: () => layers.length > 1 };
+  return { prepare, prefetchRequests, isWaiting, clearLayers, replaceOverlays, matchesPreset, hasWeatherLayers: () => layers.length > 1 };
 }

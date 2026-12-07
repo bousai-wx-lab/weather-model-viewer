@@ -1,5 +1,5 @@
 import { WeatherMap } from './map.js?v=map-comparison';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=map-comparison';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=preset-selection';
 import { createPointProfile } from './point-profile.js?v=virtual-temperature';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
@@ -31,28 +31,17 @@ const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation'];
 const pairedRuns = new WeakMap();
 let forecasts;
-let modelKey = DEFAULT_MODEL;
-const selectedRuns = {};
-let model;
-let timeFrames = [];
-let index = 0;
-let requestedEnd;
 let selectedPoint;
 let pointPane;
 let profilePane;
 let mapGeometry;
-let archivePairByModel = {};
 const runCatalogs = new Map();
-let pendingRun;
-let runProblem = '';
 let runListKey;
 let runItems = [];
 let activeRunItem;
 let selectedRunItem;
 let playback = 0;
 let seekTimeout;
-let prefetchTimeout;
-let activeDraw = 0;
 const readyWeatherFields = new WeakMap();
 const pendingWeatherFields = new WeakMap();
 const emptyFields = Object.freeze({});
@@ -70,6 +59,7 @@ const panes = [];
 let mapCount = 1;
 let panelIndex = 0;
 const shownPanes = () => panes.slice(0, mapCount);
+const activePane = () => panes[panelIndex];
 const profileMap = new WeatherMap(byId('profile-map'), byId('profile-map-annotations'),
   byId('profile-map-scale'), {
     hover: () => {},
@@ -94,18 +84,19 @@ async function loadJson(url) {
 }
 
 const jst = (value) => dateTime.format(new Date(value));
-const ft = (frame) => Math.round((Date.parse(frame.end) - Date.parse(model.run)) / HOUR);
+const ft = (frame, model) => Math.round((Date.parse(frame.end) - Date.parse(model.run)) / HOUR);
 const coords = ([lon, lat]) => lat.toFixed(3) + '°N  ' + lon.toFixed(3) + '°E';
 const surfaceRuns = (key) => [forecasts.models?.[key], ...(forecasts.history?.[key] ?? [])].filter(Boolean);
-function runOptions(key, domain) {
+function runOptions(pane, domain) {
+  const key = pane.modelKey;
   if (!domain) {
-    const records = [...runOptions(key, 'upper'), ...runOptions(key, 'surface')];
+    const records = [...runOptions(pane, 'upper'), ...runOptions(pane, 'surface')];
     return [...new Map(records.map((run) => [run.run, run])).values()]
       .sort((first, second) => second.run.localeCompare(first.run));
   }
   if (domain === 'indices') {
-    const surface = runOptions(key, 'surface');
-    return runOptions(key, 'upper').flatMap((upper) => {
+    const surface = runOptions(pane, 'surface');
+    return runOptions(pane, 'upper').flatMap((upper) => {
       const ground = surface.find((forecast) => forecast.run === upper.run);
       if (!ground) return [];
       const knownSurfaceTimes = ground.archive?.meta.times;
@@ -119,7 +110,7 @@ function runOptions(key, domain) {
     });
   }
   const available = domain === 'upper' ? forecasts.upper?.[key] ?? [] : surfaceRuns(key);
-  const archived = archivePairByModel[key]?.[domain];
+  const archived = pane.archives[key]?.[domain];
   if (!archived || available.some((run) => run.run === archived.run)) return available;
   return [...available, archived];
 }
@@ -143,13 +134,15 @@ function createMapPane(number) {
   const prefix = number ? 'pane-' + (number + 1) + '-' : '';
   if (prefix) {
     mapViewport.append(clonePaneMarkup(mapTemplate, prefix));
-    controls.querySelector('.inspection-controls').before(clonePaneMarkup(panelTemplate, prefix));
+    controls.append(clonePaneMarkup(panelTemplate, prefix));
   }
   const get = (id) => byId(prefix + id);
   const canvas = get('map');
   const pane = {
     number, get, canvas, area: get('map-area'), panel: get('map-panel'), profileMode: get('profile-mode'),
     visibility: get('layer-visible'), hover: get('hover'), views: [],
+    modelKey: panes[0]?.modelKey ?? DEFAULT_MODEL, selectedRuns: {}, archives: {}, timeFrames: [], index: 0,
+    drawVersion: 0, runProblem: '', statusMessage: 'データを読み込み中', statusWarning: false,
   };
   pane.map = new WeatherMap(canvas, get('map-annotations'), get('scale'), {
     hover: (point, pixels) => showHover(pane, point, pixels),
@@ -163,12 +156,11 @@ function createMapPane(number) {
     byId: get, idPrefix: prefix, panel: controls, rowTemplate: byId('overlay-row-template'),
     repaint: () => paintSelectedFrame(pane), current: () => layerState(pane), formatTime: jst, renderScale,
     readFields: readWeatherFields, loadFields: loadWeatherFields, loadPeriod,
-    changed: () => { showPresetStatus(pane, ''); queueAdjacentFrames(); },
+    changed: () => { showPresetStatus(pane, ''); queueAdjacentFrames(pane); },
   });
   const presets = get('weather-presets');
-  presets.disabled = !timeFrames.length;
-  pane.profileMode.disabled = !timeFrames.length;
-  for (const button of presets.querySelectorAll('[data-weather-preset]')) {
+  pane.presetButtons = [...presets.querySelectorAll('[data-weather-preset]')];
+  for (const button of pane.presetButtons) {
     button.addEventListener('click', () => applyWeatherPreset(pane, WEATHER_PRESETS[button.dataset.weatherPreset]));
   }
   get('zoom-in').addEventListener('click', () => pane.map.zoom(1.45));
@@ -190,15 +182,21 @@ function createMapPane(number) {
     pane.map.setAppearance(pane.visibility.checked);
     showHover(pane, null);
     paintSelectedFrame(pane);
-    queueAdjacentFrames();
+    queueAdjacentFrames(pane);
+  });
+  for (const id of ['detail', 'terrain', 'aerial']) {
+    get(id + '-visible').addEventListener('change', () => updateBasemapLayers(pane));
+    get(id + '-opacity').addEventListener('input', () => updateBasemapLayers(pane));
+  }
+  get('terrain-style').addEventListener('change', () => updateBasemapLayers(pane));
+  get('place-labels').addEventListener('change', (event) => pane.map.setPlaceLabels(event.currentTarget.checked));
+  get('inspect').addEventListener('change', (event) => {
+    if (event.currentTarget.checked) return;
+    if (pointPane === pane) clearPoint(false);
+    showHover(pane, null);
   });
   if (mapGeometry) pane.map.setGeometry(mapGeometry);
-  if (number) {
-    const first = panes[0].map;
-    pane.map.followView(first);
-    pane.map.setRasterLayers(first.rasterLayers);
-    pane.map.setPlaceLabels(first.showPlaceLabels);
-  }
+  if (number) pane.map.followView(panes[0].map);
   return pane;
 }
 
@@ -210,8 +208,16 @@ function updateMapScroll() {
 }
 
 function selectMapPanel(number, reveal = true) {
-  panelIndex = number;
-  for (const pane of panes) pane.panel.hidden = pane.number !== number;
+  if (panelIndex !== number) {
+    clearTimeout(seekTimeout);
+    stopPlayback();
+    if (runMenu.matches(':popover-open')) runMenu.hidePopover();
+    panelIndex = number;
+  }
+  for (const pane of panes) {
+    pane.panel.hidden = pane.number !== number;
+    pane.area.toggleAttribute('data-selected', mapCount > 1 && pane.number === number);
+  }
   for (const [index, button] of mapPanelButtons.entries()) {
     button.setAttribute('aria-pressed', String(index === number));
   }
@@ -221,13 +227,17 @@ function selectMapPanel(number, reveal = true) {
     const bounds = area.getBoundingClientRect();
     if (bounds.left < viewport.left || bounds.right > viewport.right) mapViewport.scrollLeft = area.offsetLeft;
   }
+  renderForecastControls();
 }
 
 function setMapCount(count) {
   const previousCount = mapCount;
   mapCount = count;
-  ++activeDraw;
-  while (panes.length < count) panes.push(createMapPane(panes.length));
+  while (panes.length < count) {
+    const pane = createMapPane(panes.length);
+    panes.push(pane);
+    if (forecasts) reconcileModel(pane, activePane().requestedEnd);
+  }
   mapViewport.dataset.count = String(count);
   mapPanelChoice.hidden = count === 1;
   const labels = count === 3 ? ['左', '中央', '右'] : ['左', '右'];
@@ -245,12 +255,17 @@ function setMapCount(count) {
   }
   for (const [index, button] of mapPanelButtons.entries()) {
     button.hidden = index >= count;
-    if (labels[index]) button.textContent = labels[index];
+    if (button.hidden) continue;
+    const label = labels[index] + 'の地図を操作';
+    button.setAttribute('aria-label', label);
+    button.title = label;
   }
   if (pointPane && pointPane.number >= count) clearPoint(false);
   selectMapPanel(Math.min(panelIndex, count - 1));
-  paintWeatherMaps();
-  queueAdjacentFrames();
+  for (const pane of shownPanes()) {
+    paintSelectedFrame(pane);
+    queueAdjacentFrames(pane);
+  }
   updateMapScroll();
 }
 
@@ -264,109 +279,131 @@ mapScroll.addEventListener('input', () => { mapViewport.scrollLeft = mapScroll.v
 new ResizeObserver(updateMapScroll).observe(mapViewport);
 
 function layerState(pane) {
+  const { model, modelKey, timeFrames, index, visibility } = pane;
   if (!model) return null;
-  const upper = overlayForecast('upper', model.run);
+  const upper = overlayForecast(pane, 'upper');
   const levels = Object.keys(upper?.levels ?? {}).map(Number).sort((a, b) => b - a);
   return {
-    key: modelKey, run: model.run, end: timeFrames[index]?.end, visible: pane.visibility.checked,
-    levels, upper, indices: overlayForecast('indices', model.run), missingLevels: upper?.archive?.missing ?? [],
-    surface: overlayForecast('surface', model.run),
+    key: modelKey, run: model.run, end: timeFrames[index]?.end, visible: visibility.checked,
+    levels, upper, indices: overlayForecast(pane, 'indices'), missingLevels: upper?.archive?.missing ?? [],
+    surface: overlayForecast(pane, 'surface'),
   };
 }
 
-function overlayForecast(domain, run) {
-  return runOptions(modelKey, domain).find((forecast) => forecast.run === run);
+function overlayForecast(pane, domain) {
+  return runOptions(pane, domain).find((forecast) => forecast.run === pane.model?.run);
 }
 
 const runSignature = (run) => [run?.run, run?.layers?.sha256].join('/');
 
-function setStatus(message, warning = false) {
-  if (status.textContent !== message) status.textContent = message;
-  status.hidden = !message;
-  status.classList.toggle('warn', warning);
+function setStatus(pane, message, warning = false) {
+  pane.statusMessage = message;
+  pane.statusWarning = warning;
+  if (pane === activePane()) renderStatus(pane);
 }
 
-function reconcileModel(preferred) {
-  clearTimeout(seekTimeout);
-  clearTimeout(prefetchTimeout);
-  for (const pane of panes) showPresetStatus(pane, '');
-  const available = runOptions(modelKey);
+function renderStatus(pane) {
+  if (status.textContent !== pane.statusMessage) status.textContent = pane.statusMessage;
+  status.hidden = !pane.statusMessage;
+  status.classList.toggle('warn', pane.statusWarning);
+}
+
+function reconcileModel(pane, preferred = pane.requestedEnd) {
+  if (pane === activePane()) clearTimeout(seekTimeout);
+  clearTimeout(pane.prefetchTimeout);
+  ++pane.drawVersion;
+  const { modelKey, selectedRuns } = pane;
+  const available = runOptions(pane);
   const remembered = selectedRuns[modelKey];
-  model = remembered ? available.find((run) => run.run === remembered) : available[0];
-  const domains = model ? ['surface', 'upper'].map((domain) => overlayForecast(domain, model.run)).filter(Boolean) : [];
-  timeFrames = [...new Map(domains.flatMap((forecast) => mapFrames(forecast, modelKey))
+  pane.model = remembered ? available.find((run) => run.run === remembered) : available[0];
+  const domains = pane.model ? ['surface', 'upper'].map((domain) => overlayForecast(pane, domain)).filter(Boolean) : [];
+  pane.timeFrames = [...new Map(domains.flatMap((forecast) => mapFrames(forecast, modelKey))
     .map((frame) => [frame.end, frame])).values()].sort((first, second) => first.end.localeCompare(second.end));
-  for (const key of Object.keys(MODEL)) byId(key).setAttribute('aria-pressed', key === modelKey);
-  const ready = timeFrames.length > 0;
-  for (const pane of panes) {
-    pane.get('weather-presets').disabled = !ready;
-    pane.profileMode.disabled = !ready;
+  const ready = pane.timeFrames.length > 0;
+  pane.get('weather-presets').disabled = !ready;
+  pane.profileMode.disabled = !ready;
+  if (ready) {
+    showStatus(pane);
+    changeTime(pane, preferredTimeIndex(pane.timeFrames, preferred));
+  } else {
+    pane.index = 0;
+    setProfileMode(pane, false);
+    paintSelectedFrame(pane);
+    setStatus(pane, 'この初期値では配信データがありません。', true);
   }
-  renderRunControl();
-  loadRunCatalog(modelKey);
-  if (!ready) {
-    ++activeDraw;
-    for (const pane of panes) setProfileMode(pane, false);
-    timeControl.replaceChildren();
-    for (const control of [timeControl, timeline, play, byId('previous'), byId('next')]) control.disabled = true;
-    for (const id of ['ft', 'first-ft', 'last-ft']) byId(id).textContent = '—';
-    paintWeatherMaps();
-    setStatus('この初期値では配信データがありません。', true);
-    return;
-  }
-  showStatus();
-  chooseTimes(preferred);
+  if (pane === activePane()) renderForecastControls();
 }
 
-function showStatus() {
+function showStatus(pane) {
+  const { model, modelKey } = pane;
   if (!model) return;
   if (model.archive) {
     const source = model.archive.source;
-    setStatus('過去予報 · ' + (source === 'data_spatial' ? '直近7日（data_spatial）' : '7日より前（data_run）'));
-  } else if (model.run !== runOptions(modelKey)[0].run) {
-    setStatus('過去の初期値を表示中');
+    setStatus(pane, '過去予報 · ' + (source === 'data_spatial' ? '直近7日（data_spatial）' : '7日より前（data_run）'));
+  } else if (model.run !== runOptions(pane)[0].run) {
+    setStatus(pane, '過去の初期値を表示中');
   } else {
     const stale = Date.now() - Date.parse(model.run) > MODEL[modelKey].age * HOUR;
-    setStatus(stale ? '新しい初期値の配信待ち' : '', stale);
+    setStatus(pane, stale ? '新しい初期値の配信待ち' : '', stale);
   }
 }
 
-function chooseTimes(preferred) {
-  const now = Date.now();
-  const target = preferred ? Date.parse(preferred) : now;
-  const frames = timeFrames;
+function preferredTimeIndex(frames, preferred) {
+  const target = preferred ? Date.parse(preferred) : Date.now();
   let timeIndex = frames.findIndex((frame) => Date.parse(frame.end) >= target);
   if (timeIndex === -1) timeIndex = frames.length - 1;
   if (preferred && timeIndex > 0 && target - Date.parse(frames[timeIndex - 1].end) < Date.parse(frames[timeIndex].end) - target) {
     timeIndex -= 1;
   }
-  timeControl.replaceChildren(...frames.map((frame) => new Option(jst(frame.end) + ' JST', frame.end)));
-  timeControl.disabled = frames.length < 2;
-  timeline.max = String(frames.length - 1);
-  timeline.disabled = frames.length < 2;
-  play.disabled = frames.length < 2;
-  byId('first-ft').textContent = 'FT' + ft(frames[0]);
-  byId('last-ft').textContent = 'FT' + ft(frames[frames.length - 1]);
-  changeTime(timeIndex);
+  return timeIndex;
 }
 
-function changeTime(position) {
-  if (!model || !timeFrames[position]) return;
-  ++activeDraw;
-  index = position;
+function renderForecastControls() {
+  const pane = activePane();
+  const { modelKey, model, timeFrames: frames } = pane;
+  for (const key of Object.keys(MODEL)) byId(key).setAttribute('aria-pressed', String(key === modelKey));
+  renderStatus(pane);
+  if (forecasts) {
+    renderRunControl();
+    loadRunCatalog(modelKey);
+  }
+  const side = pane.get('map-side').textContent;
+  byId('forecast-controls').setAttribute('aria-label', mapCount > 1 ? side + 'の地図の予報時刻の操作' : '予報時刻の操作');
+  const ready = frames.length > 0;
+  if (ready) {
+    timeControl.replaceChildren(...frames.map((frame) => new Option(jst(frame.end) + ' JST', frame.end)));
+  } else {
+    timeControl.replaceChildren(new Option(forecasts ? '配信データなし' : '読み込み中', ''));
+  }
+  timeControl.disabled = timeline.disabled = play.disabled = frames.length < 2;
+  timeline.max = String(Math.max(0, frames.length - 1));
+  byId('first-ft').textContent = ready ? 'FT' + ft(frames[0], model) : '—';
+  byId('last-ft').textContent = ready ? 'FT' + ft(frames.at(-1), model) : '—';
+  renderTimeSelection(pane);
+}
+
+function renderTimeSelection(pane) {
+  const { model, timeFrames, index } = pane;
   const frame = timeFrames[index];
-  requestedEnd = frame.end;
+  const forecastHour = frame ? 'FT' + ft(frame, model) : '—';
   timeControl.selectedIndex = index;
   timeline.value = String(index);
-  const label = jst(frame.end) + ' JST';
-  const forecastHour = 'FT' + ft(frame);
-  timeline.setAttribute('aria-valuetext', label + '、' + forecastHour);
+  timeline.setAttribute('aria-valuetext', frame ? jst(frame.end) + ' JST、' + forecastHour : '配信データなし');
   byId('ft').textContent = forecastHour;
-  byId('previous').disabled = index === 0;
-  byId('next').disabled = index >= timeFrames.length - 1;
-  for (const pane of shownPanes()) showHover(pane, null);
-  paintWeatherMaps();
-  queueAdjacentFrames();
+  byId('previous').disabled = !frame || index === 0;
+  byId('next').disabled = !frame || index >= timeFrames.length - 1;
+}
+
+function changeTime(pane, position) {
+  const frame = pane.timeFrames[position];
+  if (!pane.model || !frame) return;
+  ++pane.drawVersion;
+  pane.index = position;
+  pane.requestedEnd = frame.end;
+  if (pane === activePane()) renderTimeSelection(pane);
+  showHover(pane, null);
+  paintSelectedFrame(pane);
+  queueAdjacentFrames(pane);
 }
 
 function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnly, legendBreak, snowPattern }, bar, ticks, signed) {
@@ -424,21 +461,18 @@ function renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar
   }));
 }
 
-function paintWeatherMaps() {
-  for (const pane of shownPanes()) paintSelectedFrame(pane);
-}
-
 function paintSelectedFrame(pane) {
   if (pane.number >= mapCount) return;
-  const { get, map, stack, visibility, canvas } = pane;
+  const { get, map, stack, visibility, canvas, model, modelKey, timeFrames, index } = pane;
   const frame = model && timeFrames[index];
   const overlays = stack.prepare(frame ? layerState(pane) : null);
   pane.views = visibility.checked ? overlays.filter((layer) => layer.kind !== 'coastline') : [];
   map.setLayers(overlays);
   get('weather-clear').disabled = !stack.hasWeatherLayers();
+  syncPresetButtons(pane);
   if (frame) {
     const label = jst(frame.end) + ' JST';
-    get('caption-model').textContent = MODEL[modelKey].label + ' · FT' + ft(frame) +
+    get('caption-model').textContent = MODEL[modelKey].label + ' · FT' + ft(frame, model) +
       (pane.views.some((layer) => layer.interpolated) ? ' · 上層内挿' : '');
     get('period').textContent = label;
     canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の気象予報地図 ' + label);
@@ -494,24 +528,23 @@ function loadWeatherFields(request, key, signal) {
   return result;
 }
 
-function isWeatherWaiting(end) {
-  return shownPanes().some((pane) => {
-    const state = layerState(pane);
-    return state?.visible && pane.stack.isWaiting(end ? { ...state, end } : state);
-  });
+function isWeatherWaiting(pane, end) {
+  const state = layerState(pane);
+  return state?.visible && pane.stack.isWaiting(end ? { ...state, end } : state);
 }
 
-function queueAdjacentFrames() {
-  clearTimeout(prefetchTimeout);
-  const ready = shownPanes().filter((pane) => pane.visibility.checked);
-  if (!model || !ready.length) return;
-  const token = activeDraw;
+function queueAdjacentFrames(pane) {
+  clearTimeout(pane.prefetchTimeout);
+  const state = layerState(pane);
+  if (!state?.visible || pane.number >= mapCount) return;
+  const token = pane.drawVersion;
+  const { timeFrames, index } = pane;
   const neighbors = [timeFrames[index + 1], timeFrames[index - 1]].filter(Boolean);
-  prefetchTimeout = setTimeout(async () => {
+  pane.prefetchTimeout = setTimeout(async () => {
     for (const { end } of neighbors) {
-      if (token !== activeDraw || document.hidden) return;
-      const requests = ready.flatMap((pane) => pane.stack.prefetchRequests({ ...layerState(pane), end }));
-      await Promise.allSettled(requests.map((request) => loadWeatherFields(request, modelKey)));
+      if (token !== pane.drawVersion || pane.number >= mapCount || document.hidden || !pane.visibility.checked) return;
+      const requests = pane.stack.prefetchRequests({ ...state, end });
+      await Promise.allSettled(requests.map((request) => loadWeatherFields(request, state.key)));
     }
   }, 180);
 }
@@ -548,24 +581,25 @@ async function loadPeriod(forecast, key, field) {
   return { ...series, temperature };
 }
 
-function updateBasemapLayers() {
+function updateBasemapLayers({ get, map }) {
   const layers = [];
   for (const id of ['aerial', 'terrain', 'detail']) {
-    const checked = byId(id + '-visible').checked;
-    const opacity = byId(id + '-opacity').valueAsNumber;
-    byId(id + '-settings').hidden = !checked;
-    byId(id + '-opacity-value').textContent = opacity + '%';
-    const source = id === 'terrain' ? byId('terrain-style').value : id;
+    const checked = get(id + '-visible').checked;
+    const opacity = get(id + '-opacity').valueAsNumber;
+    get(id + '-settings').hidden = !checked;
+    get(id + '-opacity-value').textContent = opacity + '%';
+    const source = id === 'terrain' ? get('terrain-style').value : id;
     if (checked && opacity > 0) layers.push([source, opacity / 100]);
   }
-  for (const pane of panes) pane.map.setRasterLayers(layers);
+  map.setRasterLayers(layers);
 }
 
 function clearWeatherLayers(pane) {
-  stopPlayback();
-  clearTimeout(seekTimeout);
-  clearTimeout(prefetchTimeout);
-  ++activeDraw;
+  if (pane === activePane()) {
+    stopPlayback();
+    clearTimeout(seekTimeout);
+  }
+  ++pane.drawVersion;
   if (pointPane === pane) clearPoint(false);
   showHover(pane, null);
   showPresetStatus(pane, '');
@@ -573,13 +607,13 @@ function clearWeatherLayers(pane) {
   pane.map.setAppearance(true);
   pane.stack.clearLayers();
   paintSelectedFrame(pane);
-  queueAdjacentFrames();
+  queueAdjacentFrames(pane);
   pane.canvas.focus({ preventScroll: true });
 }
 
 function showHover(pane, point, pixels) {
-  const { hover, canvas, profileMode, views } = pane;
-  if (!point || !byId('inspect').checked || profileMode.getAttribute('aria-pressed') === 'true') {
+  const { get, hover, canvas, profileMode, views } = pane;
+  if (!point || !get('inspect').checked || profileMode.getAttribute('aria-pressed') === 'true') {
     hover.hidden = true;
     return;
   }
@@ -598,8 +632,8 @@ function showHover(pane, point, pixels) {
 }
 
 function selectPoint(pane, point) {
-  if (!model) return;
-  const { profileMode, map, get } = pane;
+  const { profileMode, map, get, model, modelKey, timeFrames, index } = pane;
+  if (!model || !timeFrames[index]) return;
   if (profileMode.getAttribute('aria-pressed') === 'true') {
     clearPoint(false);
     stopPlayback();
@@ -609,11 +643,11 @@ function selectPoint(pane, point) {
     profileMap.centerOn(point, map.view.scale);
     profileMap.setPin(point);
     byId('profile-map-context').textContent = get('caption-model').textContent + ' · ' + get('period').textContent;
-    profile.open({ point, key: modelKey, run: model.run, interval: overlayForecast('surface', model.run)?.interval ?? model.interval,
-      label: MODEL[modelKey].label, coordinates: coords(point), hour: ft(timeFrames[index]) });
+    profile.open({ point, key: modelKey, run: model.run, interval: overlayForecast(pane, 'surface')?.interval ?? model.interval,
+      label: MODEL[modelKey].label, coordinates: coords(point), hour: ft(timeFrames[index], model) });
     return;
   }
-  if (!byId('inspect').checked || !pane.views.length) return;
+  if (!get('inspect').checked || !pane.views.length) return;
   if (pointPane !== pane) clearPoint(false);
   pointPane = pane;
   selectedPoint = point;
@@ -644,7 +678,8 @@ function clearPoint(returnFocus) {
 }
 
 function renderPoint() {
-  const { views, get } = pointPane;
+  const pane = pointPane;
+  const { views, get, model, modelKey, timeFrames, index } = pane;
   if (!model || !views.length) {
     pointPanel.hidden = true;
     return;
@@ -665,7 +700,7 @@ function renderPoint() {
     button.type = 'button';
     button.textContent = jst(frame.end);
     button.setAttribute('aria-current', position === index ? 'time' : 'false');
-    button.addEventListener('click', () => seek(position));
+    button.addEventListener('click', () => seek(pane, position));
     column.classList.toggle('selected', position === index);
     column.append(button);
     heading.append(column);
@@ -717,20 +752,25 @@ function stopPlayback() {
 }
 
 function startPlayback() {
-  if (index >= timeFrames.length - 1) changeTime(0);
+  const pane = activePane();
+  const last = pane.timeFrames.length - 1;
+  if (last < 1) return;
+  if (pane.index >= last) changeTime(pane, 0);
   play.textContent = 'Ⅱ 停止';
   play.setAttribute('aria-pressed', 'true');
   playback = setInterval(() => {
-    if (isWeatherWaiting()) return;
-    changeTime(index + 1);
-    if (index >= timeFrames.length - 1) stopPlayback();
+    if (isWeatherWaiting(pane)) return;
+    changeTime(pane, pane.index + 1);
+    if (pane.index >= last) stopPlayback();
   }, Number(byId('speed').value));
 }
 
-function seek(position) {
-  clearTimeout(seekTimeout);
-  stopPlayback();
-  changeTime(position);
+function seek(pane, position) {
+  if (pane === activePane()) {
+    clearTimeout(seekTimeout);
+    stopPlayback();
+  }
+  changeTime(pane, position);
 }
 
 const narrowLayout = window.matchMedia('(max-width: 700px)');
@@ -741,7 +781,7 @@ function toggleControls(open, moveFocus = true) {
   controls.parentElement.classList.toggle('controls-collapsed', !open);
   reopen.hidden = open;
   if (!open && runMenu.matches(':popover-open')) runMenu.hidePopover();
-  if (moveFocus) (open ? byId(modelKey) : reopen).focus({ preventScroll: true });
+  if (moveFocus) (open ? byId(activePane().modelKey) : reopen).focus({ preventScroll: true });
 }
 
 toggleControls(!narrowLayout.matches, false);
@@ -750,14 +790,13 @@ byId('controls-open').addEventListener('click', () => toggleControls(true));
 byId('controls-close').addEventListener('click', () => toggleControls(false));
 document.addEventListener('keydown', (event) => {
   if (help.open || runMenu.matches(':popover-open')) return;
-  const isMap = event.target instanceof Element && event.target.classList.contains('forecast-map');
-  if ((isMap || event.target === document.body) &&
-      !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !timeline.disabled) {
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-      event.preventDefault();
-      seek(index + (event.key === 'ArrowLeft' ? -1 : 1));
-      return;
-    }
+  const pane = event.target === document.body ? activePane() : shownPanes().find((map) => map.canvas === event.target);
+  if (pane?.timeFrames.length > 1 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+      (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    event.preventDefault();
+    if (pane !== activePane()) selectMapPanel(pane.number, false);
+    seek(pane, pane.index + (event.key === 'ArrowLeft' ? -1 : 1));
+    return;
   }
   if (event.key !== 'Escape') return;
   if (controls.classList.contains('open') && (narrowLayout.matches || controls.contains(event.target))) toggleControls(false);
@@ -769,11 +808,13 @@ function catalogRuns(key) {
   return new Map([...(runs?.upper ?? []), ...(runs?.surface ?? [])]);
 }
 
-function renderRunControl() {
+function renderRunControl(pane = activePane()) {
+  if (!forecasts || pane !== activePane()) return;
+  const { modelKey, model, pendingRun, runProblem, selectedRuns } = pane;
   const catalog = runCatalogs.get(modelKey);
   const selection = pendingRun?.run ?? model?.run ?? selectedRuns[modelKey] ?? '';
   const missingRun = !model && !pendingRun ? selection : '';
-  const available = runOptions(modelKey);
+  const available = runOptions(pane);
   const names = new Set(catalogRuns(modelKey).keys());
   for (const run of available) names.add(run.run);
   if (selection) names.add(selection);
@@ -862,7 +903,7 @@ function chooseRunItem(item) {
   if (!item) return;
   runMenu.hidePopover();
   runControl.focus({ preventScroll: true });
-  selectRun(item.dataset.run);
+  selectRun(activePane(), item.dataset.run);
 }
 
 runMenu.addEventListener('beforetoggle', (event) => {
@@ -917,56 +958,66 @@ function loadRunCatalog(key) {
     entry.expires = Date.now() + 30000;
   }).finally(() => {
     entry.pending = null;
-    if (key === modelKey) renderRunControl();
+    if (key === activePane().modelKey) renderRunControl();
   });
-  if (key === modelKey) renderRunControl();
+  if (key === activePane().modelKey) renderRunControl();
 }
 
-function cancelRunSelection() {
-  pendingRun = undefined;
-  runProblem = '';
+function cancelRunSelection(pane) {
+  pane.pendingRun = undefined;
+  pane.runProblem = '';
 }
 
-async function selectRun(run) {
-  cancelRunSelection();
-  stopPlayback();
-  const key = modelKey;
-  const available = runOptions(key);
+async function selectRun(pane, run) {
+  cancelRunSelection(pane);
+  if (pane === activePane()) stopPlayback();
+  const key = pane.modelKey;
+  const available = runOptions(pane);
   if (available.some((item) => item.run === run)) {
-    const pair = archivePairByModel[key];
+    const pair = pane.archives[key];
     const archived = pair?.surface?.run === run || pair?.upper?.run === run;
-    selectedRuns[key] = run === available[0]?.run && !archived ? '' : run;
-    reconcileModel(archived ? run : requestedEnd);
+    pane.selectedRuns[key] = run === available[0]?.run && !archived ? '' : run;
+    reconcileModel(pane, archived ? run : pane.requestedEnd);
     return;
   }
   const candidate = catalogRuns(key).get(run);
   if (!candidate) {
-    renderRunControl();
+    renderRunControl(pane);
     return;
   }
   const request = { run };
-  pendingRun = request;
-  renderRunControl();
+  pane.pendingRun = request;
+  renderRunControl(pane);
   try {
     const { openHistory } = await archiveModule();
     const pair = await openHistory(key, candidate);
-    if (pendingRun !== request) return;
+    if (pane.pendingRun !== request) return;
     if (!pair.surface && !pair.upper) {
-      runProblem = jst(run) + ' JSTのデータは配信されていません。';
+      pane.runProblem = jst(run) + ' JSTのデータは配信されていません。';
       return;
     }
-    pendingRun = undefined;
-    archivePairByModel[key] = pair;
-    selectedRuns[key] = run;
-    reconcileModel(run);
+    pane.pendingRun = undefined;
+    pane.archives[key] = pair;
+    pane.selectedRuns[key] = run;
+    reconcileModel(pane, run);
   } catch {
-    if (pendingRun === request) runProblem = jst(run) + ' JSTの予報を取得できませんでした。';
+    if (pane.pendingRun === request) pane.runProblem = jst(run) + ' JSTの予報を取得できませんでした。';
   } finally {
-    if (pendingRun === request) {
-      pendingRun = undefined;
-      renderRunControl();
+    if (pane.pendingRun === request) {
+      pane.pendingRun = undefined;
+      renderRunControl(pane);
     }
   }
+}
+
+function syncPresetButtons(pane) {
+  let hasActivePreset = false;
+  for (const button of pane.presetButtons) {
+    const active = pane.visibility.checked && pane.stack.matchesPreset(WEATHER_PRESETS[button.dataset.weatherPreset]);
+    if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
+    hasActivePreset ||= active;
+  }
+  if (!hasActivePreset) showPresetStatus(pane, '');
 }
 
 function showPresetStatus(pane, message) {
@@ -976,24 +1027,24 @@ function showPresetStatus(pane, message) {
 }
 
 function applyWeatherPreset(pane, preset) {
-  if (!model) return;
-  cancelRunSelection();
-  stopPlayback();
+  if (!pane.model) return;
+  if (pane === activePane()) stopPlayback();
   pane.visibility.checked = true;
   pane.map.setAppearance(true);
   pane.stack.replaceOverlays(preset.layers, preset.domain);
   paintSelectedFrame(pane);
-  queueAdjacentFrames();
+  queueAdjacentFrames(pane);
   showPresetStatus(pane, preset.description);
 }
 
 for (const key of Object.keys(MODEL)) {
   byId(key).addEventListener('click', () => {
-    if (!forecasts || key === modelKey) return;
-    cancelRunSelection();
+    const pane = activePane();
+    if (!forecasts || key === pane.modelKey) return;
+    cancelRunSelection(pane);
     stopPlayback();
-    modelKey = key;
-    reconcileModel(requestedEnd);
+    pane.modelKey = key;
+    reconcileModel(pane);
   });
 }
 runControl.addEventListener('keydown', (event) => {
@@ -1001,25 +1052,27 @@ runControl.addEventListener('keydown', (event) => {
   event.preventDefault();
   if (!runMenu.matches(':popover-open')) runControl.click();
 });
-runControl.addEventListener('focus', () => { if (forecasts) loadRunCatalog(modelKey); });
-latestRunButton.addEventListener('click', () => selectRun(latestRunButton.value));
-timeControl.addEventListener('change', () => seek(timeControl.selectedIndex));
+runControl.addEventListener('focus', () => { if (forecasts) loadRunCatalog(activePane().modelKey); });
+latestRunButton.addEventListener('click', () => selectRun(activePane(), latestRunButton.value));
+timeControl.addEventListener('change', () => seek(activePane(), timeControl.selectedIndex));
 timeline.addEventListener('input', () => {
+  const pane = activePane();
   const position = Number(timeline.value);
-  const end = timeFrames[position]?.end;
-  if (end && end !== timeFrames[index]?.end && isWeatherWaiting(end)) {
+  const end = pane.timeFrames[position]?.end;
+  if (end && end !== pane.timeFrames[pane.index]?.end && isWeatherWaiting(pane, end)) {
     stopPlayback();
     clearTimeout(seekTimeout);
-    seekTimeout = setTimeout(() => seek(position), 90);
+    seekTimeout = setTimeout(() => seek(pane, position), 90);
   } else {
-    seek(position);
+    seek(pane, position);
   }
 });
 timeline.addEventListener('change', () => {
-  if (model && index !== Number(timeline.value)) seek(Number(timeline.value));
+  const pane = activePane();
+  if (pane.model && pane.index !== Number(timeline.value)) seek(pane, Number(timeline.value));
 });
-byId('previous').addEventListener('click', () => seek(index - 1));
-byId('next').addEventListener('click', () => seek(index + 1));
+byId('previous').addEventListener('click', () => seek(activePane(), activePane().index - 1));
+byId('next').addEventListener('click', () => seek(activePane(), activePane().index + 1));
 play.addEventListener('click', () => playback ? stopPlayback() : startPlayback());
 byId('speed').addEventListener('change', () => {
   if (playback) {
@@ -1030,31 +1083,13 @@ byId('speed').addEventListener('change', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopPlayback();
 });
-for (const id of ['detail', 'terrain', 'aerial']) {
-  byId(id + '-visible').addEventListener('change', updateBasemapLayers);
-  byId(id + '-opacity').addEventListener('input', updateBasemapLayers);
-}
-byId('terrain-style').addEventListener('change', updateBasemapLayers);
-updateBasemapLayers();
-const placeLabels = byId('place-labels');
-const updatePlaceLabels = () => {
-  for (const pane of panes) pane.map.setPlaceLabels(placeLabels.checked);
-};
-placeLabels.addEventListener('change', updatePlaceLabels);
-updatePlaceLabels();
-byId('inspect').addEventListener('change', () => {
-  if (!byId('inspect').checked) {
-    clearPoint(false);
-    for (const pane of shownPanes()) showHover(pane, null);
-  }
-});
 byId('close-point').addEventListener('click', () => clearPoint(true));
 byId('help-open').addEventListener('click', () => help.showModal());
 byId('help-close').addEventListener('click', () => help.close());
 
 async function updateForecast() {
   if (document.hidden || playback) return;
-  loadRunCatalog(modelKey);
+  loadRunCatalog(activePane().modelKey);
   try {
     const latest = await loadJson('data/forecast.json');
     if (playback || document.hidden) return;
@@ -1065,12 +1100,12 @@ async function updateForecast() {
     );
     if (changed) {
       forecasts = latest;
-      reconcileModel(requestedEnd);
+      for (const pane of panes) reconcileModel(pane);
     } else {
-      showStatus();
+      for (const pane of panes) showStatus(pane);
     }
   } catch {
-    setStatus('更新を確認できないため、取得済みのデータを表示中', true);
+    for (const pane of panes) setStatus(pane, '更新を確認できないため、取得済みのデータを表示中', true);
   }
 }
 
@@ -1079,9 +1114,11 @@ Promise.all([loadJson('boundaries.json'), loadJson('data/forecast.json')]).then(
   for (const pane of panes) pane.map.setGeometry(geometry);
   forecasts = data;
   panes[0].stack.replaceOverlays(DEFAULT_PRESET.layers, DEFAULT_PRESET.domain);
-  reconcileModel();
+  for (const pane of panes) reconcileModel(pane);
   setInterval(updateForecast, 5 * 60 * 1000);
 }).catch(() => {
-  setStatus('予報データを取得できません', true);
-  for (const pane of panes) pane.get('map-message').textContent = '時間をおいてページを再読み込みしてください';
+  for (const pane of panes) {
+    setStatus(pane, '予報データを取得できません', true);
+    pane.get('map-message').textContent = '時間をおいてページを再読み込みしてください';
+  }
 });

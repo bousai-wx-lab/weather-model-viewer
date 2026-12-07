@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=panel-edge">
-  <script src="app.js?v=panel-edge" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=independent-forecast">
+  <script src="app.js?v=independent-forecast" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -17,7 +17,7 @@
       <h1>Weather Model Viewer</h1>
       <span class="brand">Bousai Wx Lab</span>
     </div>
-    <div class="masthead-forecast" role="group" aria-label="予報時刻の操作">
+    <div id="forecast-controls" class="masthead-forecast" role="group" aria-label="予報時刻の操作">
       <div class="forecast-time">
         <label class="sr-only" for="time">予報対象時刻</label>
         <div class="time-row">
@@ -52,6 +52,14 @@
   <main class="workspace">
     <button id="controls-open" type="button" aria-controls="controls" aria-label="操作パネルを開く" title="操作パネルを開く" hidden>›</button>
     <aside class="controls" id="controls" aria-label="地図の操作">
+      <section id="map-panel-choice" class="control-group" aria-labelledby="map-panel-label" hidden>
+        <h3 id="map-panel-label">操作する地図</h3>
+        <div class="map-panel-bars" role="group" aria-labelledby="map-panel-label">
+          <button type="button" data-panel="0" aria-label="左の地図を操作" aria-pressed="true"></button>
+          <button type="button" data-panel="1" aria-label="右の地図を操作" aria-pressed="false"></button>
+          <button type="button" data-panel="2" aria-label="右の地図を操作" aria-pressed="false" hidden></button>
+        </div>
+      </section>
       <section class="control-group">
         <div class="model-heading">
           <h3 id="model-label">モデル</h3>
@@ -73,21 +81,16 @@
         <p id="run-catalog-status" class="hint run-catalog-status" role="status" hidden></p>
         <p id="status" class="hint status" role="status">データを読み込み中</p>
       </section>
-      <div id="map-panel-choice" class="segmented element-mode map-panel-choice" role="group" aria-label="設定する地図" hidden>
-        <button type="button" data-panel="0" aria-pressed="true">左</button>
-        <button type="button" data-panel="1" aria-pressed="false">右</button>
-        <button type="button" data-panel="2" aria-pressed="false" hidden>右</button>
-      </div>
       <div id="map-panel" class="map-panel">
         <section class="control-group" aria-labelledby="weather-presets-label">
           <h3 id="weather-presets-label">クイック設定</h3>
           <fieldset class="weather-presets" id="weather-presets" disabled>
             <div class="weather-preset-buttons">
-              <button type="button" data-weather-preset="surface-precipitation">地上気圧・降水・降雪・850hPa気温</button>
-              <button type="button" data-weather-preset="warm-moist-flow">850hPa暖湿流</button>
+              <button type="button" data-weather-preset="surface-precipitation" aria-pressed="false">地上気圧・降水・降雪・850hPa気温</button>
+              <button type="button" data-weather-preset="warm-moist-flow" aria-pressed="false">850hPa暖湿流</button>
             </div>
           </fieldset>
-          <p class="hint" id="weather-preset-status" role="status" hidden></p>
+          <p class="hint weather-preset-status" id="weather-preset-status" role="status" hidden></p>
         </section>
         <section class="control-group overlay-controls" aria-labelledby="overlay-label">
           <h3 id="overlay-label">重ね合わせ</h3>
@@ -133,34 +136,34 @@
         <section class="control-group">
           <label class="check"><input id="layer-visible" type="checkbox" checked> 気象要素を表示</label>
         </section>
+        <section class="control-group inspection-controls">
+          <label class="check"><input id="inspect" type="checkbox" checked> カーソル・タップ地点の情報</label>
+        </section>
+        <section class="control-group">
+          <h3 id="map-layers-label" class="map-layers-label">地図レイヤー</h3>
+          <div role="group" aria-labelledby="map-layers-label">
+            <label class="check"><input id="place-labels" type="checkbox"> 地名を表示</label>
+            <label class="check"><input id="detail-visible" type="checkbox" aria-controls="detail-settings"> 詳細地図（市町村境・道路）</label>
+            <div id="detail-settings" class="basemap-settings" hidden>
+              <label class="field subfield" for="detail-opacity">詳細地図の濃さ <output id="detail-opacity-value" for="detail-opacity">70%</output></label>
+              <input id="detail-opacity" type="range" min="0" max="100" value="70">
+            </div>
+            <label class="check"><input id="terrain-visible" type="checkbox" aria-controls="terrain-settings"> 地形</label>
+            <div id="terrain-settings" class="basemap-settings" hidden>
+              <label class="field subfield" for="terrain-style">地形表示</label>
+              <select id="terrain-style"><option value="terrain" selected>カラー</option><option value="shade">白黒</option></select>
+              <label class="field subfield" for="terrain-opacity">地形の濃さ <output id="terrain-opacity-value" for="terrain-opacity">35%</output></label>
+              <input id="terrain-opacity" type="range" min="0" max="100" value="35">
+            </div>
+            <label class="check"><input id="aerial-visible" type="checkbox" aria-controls="aerial-settings"> 航空写真・衛星画像</label>
+            <div id="aerial-settings" class="basemap-settings" hidden>
+              <p class="hint">広域では衛星画像、拡大時は航空写真を表示します。</p>
+              <label class="field subfield" for="aerial-opacity">航空写真の濃さ <output id="aerial-opacity-value" for="aerial-opacity">100%</output></label>
+              <input id="aerial-opacity" type="range" min="0" max="100" value="100">
+            </div>
+          </div>
+        </section>
       </div>
-      <section class="control-group inspection-controls">
-        <label class="check"><input id="inspect" type="checkbox" checked> カーソル・タップ地点の情報</label>
-      </section>
-      <section class="control-group">
-        <h3 id="map-layers-label">地図レイヤー</h3>
-        <div role="group" aria-labelledby="map-layers-label">
-          <label class="check"><input id="place-labels" type="checkbox"> 地名を表示</label>
-          <label class="check"><input id="detail-visible" type="checkbox" aria-controls="detail-settings"> 詳細地図（市町村境・道路）</label>
-          <div id="detail-settings" class="basemap-settings" hidden>
-            <label class="field subfield" for="detail-opacity">詳細地図の濃さ <output id="detail-opacity-value" for="detail-opacity">70%</output></label>
-            <input id="detail-opacity" type="range" min="0" max="100" value="70">
-          </div>
-          <label class="check"><input id="terrain-visible" type="checkbox" aria-controls="terrain-settings"> 地形</label>
-          <div id="terrain-settings" class="basemap-settings" hidden>
-            <label class="field subfield" for="terrain-style">地形表示</label>
-            <select id="terrain-style"><option value="terrain" selected>カラー</option><option value="shade">白黒</option></select>
-            <label class="field subfield" for="terrain-opacity">地形の濃さ <output id="terrain-opacity-value" for="terrain-opacity">35%</output></label>
-            <input id="terrain-opacity" type="range" min="0" max="100" value="35">
-          </div>
-          <label class="check"><input id="aerial-visible" type="checkbox" aria-controls="aerial-settings"> 航空写真・衛星画像</label>
-          <div id="aerial-settings" class="basemap-settings" hidden>
-            <p class="hint">広域では衛星画像、拡大時は航空写真を表示します。</p>
-            <label class="field subfield" for="aerial-opacity">航空写真の濃さ <output id="aerial-opacity-value" for="aerial-opacity">100%</output></label>
-            <input id="aerial-opacity" type="range" min="0" max="100" value="100">
-          </div>
-        </div>
-      </section>
     </aside>
     <section class="stage" aria-label="気象予報地図と地点予報">
       <div id="map-viewport" class="map-viewport">
@@ -355,7 +358,7 @@
   <dialog id="help" aria-labelledby="help-title">
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。予報時刻はヘッダーのスライダーや左右キーで切り替えられます。地図をクリックまたはタップすると、表示中の気象レイヤーを、最も近い格子の時系列で表示します。</p>
-    <p>画面数を切り替えると最大3枚の地図を並べられます。モデル・初期値・予報時刻と地図の位置は共通です。「レイヤー設定」で地図ごとに表示する要素を選べます。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
+    <p>画面数を切り替えると最大3枚の地図を並べられます。「操作する地図」のバーで対象を選ぶと、その地図のモデルと初期値を設定できます。上部の予報時刻は選んだ地図に適用されます。地図の位置と拡大率は連動します。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
     <p>FT0はモデルの計算開始時刻です。直前の時間幅が必要な降水量・降雪量・短波日射量などはFT0で着色しません。MSMの地図は1時間ごとに選べます。高層データの間は前後3時間値から時間内挿し、片側が欠ける格子は欠測とします。</p>
     <p>初期値はモデル計算の開始時刻です。右の「最新」で、選択中のモデルと地上・上層の最新の初期値に戻れます。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
