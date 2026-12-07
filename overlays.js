@@ -539,7 +539,7 @@ export function paintIsobars(context, { bands, labels }, map, placed, markers, c
   context.restore();
 }
 
-function visibleContourAnchors({ points, closed }, map, halfWidth, halfHeight) {
+function visibleContourAnchors({ points, closed }, map, halfWidth, halfHeight, targetX = map.width / 2) {
   const pixels = points.map((point) => map.pixel(point));
   const last = pixels.length - 1;
   const loop = closed && last > 1;
@@ -560,7 +560,7 @@ function visibleContourAnchors({ points, closed }, map, halfWidth, halfHeight) {
       const x = u * u * x0 + 2 * u * t * x1 + t * t * x2;
       const y = u * u * y0 + 2 * u * t * y1 + t * t * y2;
       if (x < halfWidth || x > right || y < halfHeight || y > bottom) continue;
-      const distance = (x - map.width / 2) ** 2 + (y - map.height / 2) ** 2;
+      const distance = (x - targetX) ** 2 + (y - map.height / 2) ** 2;
       candidates.push({ x, y, distance });
     }
   }
@@ -590,7 +590,7 @@ function clearOfLand(mask, width, x, y, halfWidth, halfHeight) {
 
 export function paintUpperContours(context, { bands, isMajor, labelledBands, style }, map, landMask, placed) {
   context.save();
-  paintContourLines(context, bands, map, isMajor, { outline: 1.35, width: .65, ...style });
+  if (!style.labelsOnly) paintContourLines(context, bands, map, isMajor, { outline: 1.35, width: .65, ...style });
   if (landMask || style.labelOverLand) {
     prepareContourLabels(context);
     const labelFont = context.font;
@@ -602,7 +602,7 @@ export function paintUpperContours(context, { bands, isMajor, labelledBands, sty
       context.fillStyle = emphasize ? style.majorColor : labelColor;
       const halfWidth = Math.ceil(context.measureText(level).width / 2) + 12;
       for (const contour of contours) {
-        const candidates = visibleContourAnchors(contour, map, halfWidth, halfHeight);
+        const candidates = visibleContourAnchors(contour, map, halfWidth, halfHeight, style.labelTarget?.(level, map.width));
         const anchor = candidates.find(({ x, y }) =>
           !placed.some(([px, py]) => Math.abs(px - x) < 43 && Math.abs(py - y) < 17) &&
           (!style.allowLabel || style.allowLabel(x, y)) &&

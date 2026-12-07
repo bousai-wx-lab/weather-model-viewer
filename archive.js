@@ -692,6 +692,7 @@ export async function crossSectionFields(key, run, end, signal) {
   const airNames = levels.flatMap((p) => [...names(p), ...['u', 'v', 'omega', 'height'].map((field) => variable(field, p))])
     .filter((name) => airVariables.has(name));
   groundNames.push(...[SURFACE.u[0], SURFACE.v[0]].filter((name) => surface.archive.meta.variables.has(name)));
+  if (end !== run && surface.archive.meta.variables.has(SURFACE.rain[0])) groundNames.push(SURFACE.rain[0]);
   const [ground, { elevation }, air] = await Promise.all([
     weatherGrid(key, surface, groundNames, end),
     modelTerrain(key, surface.archive.spec),
@@ -699,7 +700,7 @@ export async function crossSectionFields(key, run, end, signal) {
   ]);
   signal.throwIfAborted();
   return { surfaceGrid: surface.grid, upperGrid: upper.grid, levels, elevation, ground, air,
-    heightFactor: UPPER.height[4], interpolated: times.length > 1 };
+    heightFactor: UPPER.height[4], rainHours: surface.interval, interpolated: times.length > 1 };
 }
 
 function specificHumidity(pressure, temperature, humidity) {

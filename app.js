@@ -1,7 +1,7 @@
 import { WeatherMap } from './map.js?v=vertical-section';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=index-parcel-labels';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=cross-section-wind';
-import { createCrossSection, sectionRoute } from './cross-section.js?v=cross-section-wind-controls';
+import { createCrossSection, sectionRoute } from './cross-section.js?v=cross-section-layers';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-hue-one';
 
 const byId = (id) => document.getElementById(id);
@@ -28,6 +28,9 @@ const sectionDialog = byId('section-dialog');
 const sectionToolbar = byId('section-toolbar');
 const sectionReopen = byId('section-reopen');
 const sectionReset = byId('section-reset');
+const sectionTime = byId('section-time-select');
+const sectionPrevious = byId('section-time-prev');
+const sectionNext = byId('section-time-next');
 const pointPanel = byId('point');
 const pointTable = byId('point-table');
 const pointScroll = byId('point-scroll');
@@ -40,7 +43,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=cross-section-wind');
+const archiveModule = () => import('./archive.js?v=cross-section-layers');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation'];
@@ -103,7 +106,20 @@ const crossSection = createCrossSection(sectionDialog, async ({ key, run, end },
   sectionNames = undefined;
   return null;
 }));
+const sectionMap = new WeatherMap(byId('section-map'), byId('section-map-annotations'), byId('section-map-scale'), {
+  hover: () => {}, select: () => {}, reset: () => fitSectionMap(),
+});
+function fitSectionMap() {
+  const saved = sectionSelection?.mapView;
+  if (!saved || !sectionMap.width || !sectionMap.height) return;
+  const scale = saved.scale * Math.min(sectionMap.width / saved.width, sectionMap.height / saved.height);
+  sectionMap.centerOn([saved.lon, saved.lat], scale);
+}
+new ResizeObserver(fitSectionMap).observe(byId('section-map'));
 sectionDialog.addEventListener('close', () => {
+  if (sectionDialog.open) return;
+  sectionSelection?.mapRequest?.abort();
+  if (sectionSelection) sectionSelection.mapRequest = null;
   if (sectionSelection?.route) sectionReopen.focus({ preventScroll: true });
 });
 byId('profile-map-zoom-in').addEventListener('click', () => profileMap.zoom(1.45));
@@ -916,8 +932,11 @@ function renderAnalysisModes() {
 }
 
 function resetSectionSelection() {
+  sectionSelection?.mapRequest?.abort();
   sectionSelection?.pane.map.setSectionRoute(null);
   sectionSelection = undefined;
+  sectionMap.setSectionRoute(null);
+  byId('section-time').hidden = true;
   crossSection.clear();
   sectionHint.textContent = '地図で始点 A を選択';
   renderSectionControls();
@@ -927,6 +946,35 @@ function reopenSection() {
   if (!sectionSelection?.route) return;
   stopPlayback();
   crossSection.open(sectionSelection.route, sectionSelection.context);
+  updateSectionMap(sectionSelection);
+}
+
+function updateSectionMap(selection) {
+  if (selection.mapRequest) return;
+  const request = selection.mapRequest = new AbortController();
+  const { end, label } = selection.context;
+  selection.mapFrame(end, request.signal, (layers, loading, failed) => {
+    if (request.signal.aborted || sectionSelection !== selection) return;
+    sectionMap.setLayers(layers);
+    const mapLabel = label + ' · ' + jst(end) + ' JST';
+    byId('section-map-context').textContent = mapLabel +
+      (loading ? ' · 読み込み中' : failed ? ' · 一部のレイヤーが欠測' : '');
+    byId('section-map').setAttribute('aria-label', '断面の地図 ' + mapLabel);
+  });
+}
+
+function selectSectionTime(index) {
+  const selection = sectionSelection;
+  if (!selection?.frames?.[index]) return;
+  selection.mapRequest?.abort();
+  selection.mapRequest = null;
+  selection.index = index;
+  const frame = selection.frames[index];
+  selection.context = { ...selection.context, end: frame.end, label: selection.label + ' · FT' + ft(frame, selection.model) };
+  sectionTime.selectedIndex = index;
+  sectionPrevious.disabled = index === 0;
+  sectionNext.disabled = index === selection.frames.length - 1;
+  reopenSection();
 }
 
 function redrawSection() {
@@ -957,13 +1005,18 @@ function selectSectionPoint(pane, point) {
   pane.map.setSectionRoute(route.points);
   sectionSelection.route = route;
   const { model, modelKey, timeFrames, index } = pane;
-  const frame = timeFrames[index];
-  sectionSelection.context = { key: modelKey, run: model.run, end: frame.end, coast: mapGeometry.coast,
-    label: MODEL[modelKey].label + ' · FT' + ft(frame, model) + ' · ' + jst(frame.end) + ' JST',
+  Object.assign(sectionSelection, { model, frames: timeFrames.slice(), label: MODEL[modelKey].label,
+    mapFrame: pane.stack.captureMap(layerState(pane)), mapView: { ...pane.map.view, width: pane.map.width, height: pane.map.height } });
+  sectionMap.copyDisplayFrom(pane.map);
+  sectionMap.setSectionRoute(route.points);
+  sectionSelection.context = { key: modelKey, run: model.run, coast: mapGeometry.coast,
     routeLabel: 'A 始点 ' + coords(sectionSelection.start) + ' → B 終点 ' + coords(point) };
+  sectionTime.replaceChildren(...timeFrames.map(({ end }) => new Option(jst(end) + ' JST', end)));
+  byId('section-time').hidden = false;
   syncMapCursor();
   renderAnalysisModes();
-  reopenSection();
+  selectSectionTime(index);
+  requestAnimationFrame(fitSectionMap);
 }
 
 function clearPoint(returnFocus) {
@@ -1526,6 +1579,9 @@ sectionButton.addEventListener('click', () => {
 sectionReopen.addEventListener('click', reopenSection);
 sectionReset.addEventListener('click', redrawSection);
 byId('section-dialog-reset').addEventListener('click', redrawSection);
+sectionTime.addEventListener('change', () => selectSectionTime(sectionTime.selectedIndex));
+sectionPrevious.addEventListener('click', () => selectSectionTime(sectionSelection?.index - 1));
+sectionNext.addEventListener('click', () => selectSectionTime(sectionSelection?.index + 1));
 timeControl.addEventListener('change', () => seek(activePane(), timeControl.selectedIndex));
 timeline.addEventListener('input', () => {
   const pane = activePane();

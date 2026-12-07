@@ -84,12 +84,13 @@ export function sectionGeography(route, coast, geography) {
   function landMarker(at, probe, land) {
     const sign = land.start === at ? 1 : -1;
     const reach = (land.end - land.start) / 2;
-    const samples = [probe, pointAt(at + sign * Math.min(2.5 / distance, reach)), pointAt(at + sign * reach)];
+    const nearby = [...new Set([2.5, 5, 7].map((km) => Math.min(km / distance, reach)))];
+    const samples = surface.length > 1 ? [probe, ...nearby.map((offset) => pointAt(at + sign * offset))] : [probe];
     const region = samples.map(regionAt).find(Boolean);
     const country = region?.[0];
     const foreign = country && country !== 'JP';
     const label = region ? (foreign ? regionNames.of(country) + '・' : '') + region[1] : '地名データなし';
-    return { at, label, probes: foreign ? [] : samples.slice(0, 2), coast: surface.length > 1 };
+    return { at, label, probes: foreign ? [] : samples, coast: surface.length > 1 };
   }
   const markers = surface.slice(1).map((span, i) => {
     const land = span.land ? span : surface[i];
