@@ -165,6 +165,21 @@ function layerName(entry, level) {
   return entry.domain === 'surface' ? 'Surface · ' + entry.name : level + ' hPa · ' + entry.name;
 }
 
+const hoverLayerNames = {
+  pressure: '海面更正気圧',
+  temperature: '地上気温',
+  humidity: '地上湿度',
+  wind: '地上風',
+  'cold-isotherms': '寒気等温線',
+  'warm-isotherms': '暖気等温線',
+};
+
+function hoverLayerName({ field, kind, name }, level) {
+  if (level && field === 'wind') return level + ' hPa 風';
+  const label = hoverLayerNames[kind] ?? hoverLayerNames[field] ?? name;
+  return level ? level + ' hPa ' + label : label;
+}
+
 export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, current, formatTime, renderScale,
   readFields, loadFields, loadPeriod, changed }) {
   const container = byId('layer-choices');
@@ -729,7 +744,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     }
     setStatus(entry, entry.load.fields.snowUnavailable ? '降雪量は判定不能。降水量を表示' : entry.load.fields.weatherStatus ?? '');
     return {
-      ...view, name, periodLabel: entry.load.periodLabel,
+      ...view, hoverName: hoverLayerName(entry, level), periodLabel: entry.load.periodLabel,
       fieldsAt(end) {
         if (end === state.end) return view.fields;
         if (isPeriod || (end === state.run && needsElapsedTime(entry.field))) return null;
