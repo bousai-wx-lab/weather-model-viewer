@@ -1,11 +1,11 @@
-import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=marine-sounding';
-import { combinedSnowField, elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=combined-snow-presets';
+import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=lake-levels-gsm-hourly';
+import { combinedSnowField, elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=lake-levels-gsm-hourly';
 import {
   EDITABLE_LAYER_COLORS, fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
   isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
   paintIsobars, paintJetAxes, paintPressureStamps, paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, visiblePressureCenters, WindAnimation, windSampler, windSpeedContourFeatures,
-} from './overlays.js?v=vertical-section';
+} from './overlays.js?v=lake-levels-gsm-hourly';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -729,7 +729,7 @@ export class WeatherMap {
   paintField({ fields, element, grid, frame, level, hideMissing = false }, opacity) {
     const snowField = combinedSnowField(element);
     if (element === 'wind' ? !fields.u || !fields.v
-      : snowField ? !fields.rain || !fields[snowField] : !fields[element]) return;
+      : snowField ? !fields.rain : !fields[element]) return;
     const c = this.context;
     const [west, south, dx, dy, nx, ny] = grid;
     const [x1, y1] = this.pixel([west - dx / 2, south + (ny - .5) * dy]);

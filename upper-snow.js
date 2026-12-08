@@ -1,4 +1,4 @@
-import { MISSING, PRECIPITATION_PHASE as PHASE, fieldAt, gridSample, snowfall } from './layers.js?v=combined-snow-presets';
+import { MISSING, PRECIPITATION_PHASE as PHASE, fieldAt, gridSample, snowfall } from './layers.js?v=lake-levels-gsm-hourly';
 
 const MELTING = 2;
 const FREEZING_SURFACE = .5;

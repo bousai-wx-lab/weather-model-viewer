@@ -1,5 +1,5 @@
-import { MISSING, colorFor, elementScale, equivalentPotentialTemperature, fieldAt, reading, snowGrid, windDirection } from './layers.js?v=point-profile';
-import { addWindBarb } from './overlays.js?v=profile-controls';
+import { MISSING, colorFor, elementScale, equivalentPotentialTemperature, fieldAt, reading, snowGrid, windDirection } from './layers.js?v=lake-levels-gsm-hourly';
+import { addWindBarb } from './overlays.js?v=lake-levels-gsm-hourly';
 import { boundaryLayerStarts, dewPoint, pressureAtElevation, showalterParcel, soundingCurves, soundingProjection,
   surfaceParcel, virtualTemperatureCelsius, wetBulb } from './profile-thermodynamics.js?v=cross-section-wind';
 
@@ -163,17 +163,6 @@ function foreground(background) {
   });
   const light = .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2];
   return light >= .179 ? '#000000' : '#ffffff';
-}
-
-export function interpolateUpper(samples) {
-  return Float32Array.from(samples, (value, hour) => {
-    const offset = hour % 3;
-    if (!offset) return value;
-    const before = samples[hour - offset];
-    const after = samples[hour + 3 - offset];
-    if (!Number.isFinite(before) || !Number.isFinite(after) || before === MISSING || after === MISSING) return MISSING;
-    return before + (after - before) * offset / 3;
-  });
 }
 
 function number(value, digits) {
@@ -512,7 +501,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     context.marineFailed = false;
     try {
       const { marinePointFields } = await archiveModule();
-      const marine = await marinePointFields(context.key, context.runLabel, context.point, seaAt, signal);
+      const marine = await marinePointFields(context.key, context.runLabel, context.point, seaAt, signal, context.lastHour);
       signal.throwIfAborted();
       context.marine = marine;
       context.marineFailed = Boolean(marine?.failed);
@@ -534,7 +523,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     cancelParcelEdit();
     const run = Date.parse(context.run);
     const initialHour = context.hour;
-    const hours = Array.from({ length: Math.floor(39 / context.interval) + 1 }, (_, i) => i * context.interval);
+    const hours = Array.from({ length: context.lastHour + 1 }, (_, hour) => hour);
     session = { ...context, hours, run, runLabel: context.run, sitePending: true,
       dataController: new AbortController(), pendingBands: new Map(), parcelCache: new Map(), position: hours.reduce((best, hour, i) =>
       Math.abs(hour - initialHour) < Math.abs(hours[best] - initialHour) ? i : best, 0) };
@@ -542,7 +531,10 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     location.textContent = context.label + ' · 初期値 ' + formatTime(run) + ' JST · ' + context.coordinates;
     location.title = location.textContent;
     updateLocation(context.point);
-    get('profile-interpolation').hidden = context.key !== 'msm';
+    get('profile-interpolation').hidden = false;
+    get('profile-interpolation').textContent = context.interval > 1
+      ? '地上・高層は前後の' + context.interval + '時間値から1時間刻みに内挿。降水・降雪は' + context.interval + '時間ごと。'
+      : '高層は前後の3時間値から1時間刻みに内挿。';
     groups = {};
     analysis.textContent = '地点データを取得中…';
     cards.forEach((card) => {
@@ -563,8 +555,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
 
   function selectLocation(point, coordinates) {
     if (!dialog.open || !session) return false;
-    const { key, interval, label, runLabel, hours, position } = session;
-    open({ point, coordinates, key, interval, label, run: runLabel, hour: hours[position] });
+    const { key, interval, label, runLabel, hours, position, lastHour } = session;
+    open({ point, coordinates, key, interval, label, run: runLabel, hour: hours[position], lastHour });
     return true;
   }
 
@@ -575,7 +567,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     const { signal } = context.dataController;
     const task = archiveModule().then(({ pointFields }) => {
       signal.throwIfAborted();
-      return pointFields(context.key, domain, context.runLabel, context.point, fieldsByDomain[domain], levels, signal);
+      return pointFields(context.key, domain, context.runLabel, context.point, fieldsByDomain[domain], levels, signal, context.lastHour);
     }).then((band) => {
       context[name] = band;
       return band;
@@ -615,12 +607,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     }
   }
 
-  function upperRows(upper, key) {
-    return upper.flatMap((band) => band.rows).reverse().map(({ level, fields }) => ({
-      level,
-      fields: key === 'msm' ? Object.fromEntries(
-        Object.entries(fields).map(([name, samples]) => [name, interpolateUpper(samples)])) : fields,
-    }));
+  function upperRows(upper) {
+    return upper.flatMap((band) => band.rows).reverse();
   }
 
   async function loadSounding(context) {
@@ -630,7 +618,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     try {
       const upper = await Promise.all(upperBands.map((band) => getBand(context, band)));
       if (signal.aborted) return;
-      context.parcelRows = upperRows(upper, context.key);
+      context.parcelRows = upperRows(upper);
       context.parcelFailed = upper.some((band) => band.failed);
     } catch {
       if (!signal.aborted) context.parcelFailed = true;
@@ -645,7 +633,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
   }
 
   function setData(ground, upper) {
-    const aloft = upperRows(upper, session.key);
+    const aloft = upperRows(upper);
     session.displayRows = aloft;
     session.parcelCache.clear();
     groups = Object.fromEntries(Object.entries(elements).map(([element, spec]) => {

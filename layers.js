@@ -232,16 +232,14 @@ export function needsElapsedTime(element) {
   return INITIAL_NO_INTERVAL.has(element);
 }
 
-export function isForecastTime(forecast, key, end) {
+export function isForecastTime(forecast, end) {
   if (end === forecast.run) return true;
-  if (key !== 'msm') return forecast.frames.some((frame) => frame.end === end);
   const hour = (Date.parse(end) - Date.parse(forecast.run)) / HOUR;
   return Number.isInteger(hour) && hour > 0 && Date.parse(end) <= Date.parse(forecast.frames.at(-1)?.end);
 }
 
-export function mapFrames(forecast, key) {
+export function mapFrames(forecast) {
   const { run, frames } = forecast;
-  if (key !== 'msm') return frames[0]?.end === run ? frames : [{ end: run }, ...frames];
   const start = Date.parse(run);
   const hours = (Date.parse(frames.at(-1)?.end) - start) / HOUR;
   return Array.from({ length: (Number.isFinite(hours) ? Math.floor(hours) : 0) + 1 }, (_, hour) =>
@@ -326,7 +324,7 @@ export function totalSnowfall({ gridSize, times, rain, temperature }, start, end
 export function rainSnowField(fields, index, snowField) {
   const snow = fields[snowField]?.[index];
   if (snow > 0) return snowField;
-  if (snow === 0 || snow === NO_SNOW || fields.rain?.[index] === 0) return 'rain';
+  if (fields.rain?.[index] >= 0) return 'rain';
   return null;
 }
 
@@ -428,7 +426,10 @@ export function reading(element, fields, cell, level) {
     const { label, value } = reading(phase, fields, cell, level);
     if (!Number.isFinite(value)) return { label, value };
     const isSnow = phase === snowField;
-    return { label: (isSnow ? '降雪 ' : '降水 ') + label, value, colorElement: isSnow ? snowField : element };
+    const snow = fields[snowField]?.[cell.index];
+    const unknownSnow = !isSnow && value > 0 && (snow === undefined || snow === MISSING);
+    return { label: (isSnow ? '降雪 ' : '降水 ') + label + (unknownSnow ? '（降雪量は判定不能）' : ''),
+      value, colorElement: isSnow ? snowField : element };
   }
   if (element === 'wind') {
     const u = fieldAt(fields.u, cell.index);

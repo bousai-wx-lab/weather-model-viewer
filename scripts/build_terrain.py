@@ -6,8 +6,10 @@ from functools import lru_cache
 from gzip import GzipFile
 from io import BytesIO
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import json
+import re
 
 from mapbox_vector_tile import decode
 
@@ -22,21 +24,26 @@ from shapely.geometry import shape
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = 'https://cyberjapandata.gsi.go.jp/xyz/demgm_png/8'
 COASTAL_SOURCE = 'https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/optimal_bvmap-v1.pmtiles'
+LAKE_CATALOG = 'https://web1.gsi.go.jp/kankyochiri/koshouchousa-list.html'
+LAKE_SOURCE = 'https://cyberjapandata.gsi.go.jp/xyz/lakedepth_standard/14'
+LAKE_MAP_LINK = re.compile(re.escape('https://maps.gsi.go.jp/#') + r'(\d+)/([\d.]+)/([\d.]+)/[^"\s]*?%7Clakedata(?:&amp;|")')
 COASTAL_ZOOM = 12
 TILE_LIMIT = 3_000_000
 MARINE_WATER_CODES = {5100, 5101}
 TERRAIN_PATH = ROOT / 'terrain.json'
 BASE_SOURCE = 'GSI DEMGM z8; Natural Earth ocean'
-TERRAIN_SOURCE = BASE_SOURCE + '; GSI optimal vector tiles z12 marine water'
+COASTAL_TERRAIN_SOURCE = BASE_SOURCE + '; GSI optimal vector tiles z12 marine water'
+TERRAIN_SOURCE = COASTAL_TERRAIN_SOURCE + '; GSI lake reference water surface z14'
 GRIDS = {'msm': [121.9375, 23.95, .0625, .05, 450, 463], 'gsm': [121.5, 23.5, .5, .5, 59, 49]}
 MISSING = -32768
 
 
-def pixels(grid):
+def pixels(grid, zoom=8):
     west, south, dx, dy, width, height = grid
     lon, lat = np.meshgrid(west + dx * np.arange(width), south + dy * np.arange(height))
-    x = np.floor(65536 * (lon + 180) / 360).astype(int)
-    y = np.floor(32768 * (1 - np.arcsinh(np.tan(np.radians(lat))) / np.pi)).astype(int)
+    resolution = 256 << zoom
+    x = np.floor(resolution * (lon + 180) / 360).astype(int)
+    y = np.floor(resolution / 2 * (1 - np.arcsinh(np.tan(np.radians(lat))) / np.pi)).astype(int)
     return lon, lat, x, y
 
 
@@ -71,7 +78,10 @@ def ocean_mask(lon, lat, rings):
 def packed(values):
     flat = values.ravel()
     ends = np.r_[np.flatnonzero(flat[:-1] != flat[1:]) + 1, flat.size]
-    return np.column_stack((ends, flat[ends - 1])).ravel().tolist()
+    cells = []
+    for end, value in zip(ends, flat[ends - 1]):
+        cells.extend((int(end), int(value) if value == int(value) else round(float(value), 2)))
+    return cells
 
 
 def coastal_reader():
@@ -158,9 +168,62 @@ def fill_coastal_missing(points, elevations):
     return counts
 
 
+def lake_heights(tile):
+    x, y = tile
+    for attempt in range(3):
+        try:
+            with urlopen(f'{LAKE_SOURCE}/{x}/{y}.png', timeout=12) as response:
+                image = Image.open(BytesIO(response.read(400_000)))
+            if image.size != (256, 256):
+                raise ValueError('Unexpected lake reference tile size')
+            rgba = np.asarray(image.convert('RGBA'), dtype=np.int32)
+            value = rgba[:, :, 0] * 65536 + rgba[:, :, 1] * 256 + rgba[:, :, 2]
+            signed = np.where(value < 8388608, value, value - 16777216)
+            return np.where((rgba[:, :, 3] == 0) | (value == 8388608), np.nan, signed / 100)
+        except OSError as error:
+            if isinstance(error, HTTPError) and error.code == 404:
+                return None
+            if attempt == 2:
+                raise
+
+
+def apply_lake_heights(elevations):
+    with urlopen(LAKE_CATALOG, timeout=15) as response:
+        locations = set(LAKE_MAP_LINK.findall(response.read(2_000_000).decode()))
+    if not locations:
+        raise ValueError('GSI lake catalog returned no published lake views')
+
+    tiles = {}
+    for model, grid in GRIDS.items():
+        lon, lat, x, y = pixels(grid, zoom=14)
+        nearby = np.zeros(lon.shape, dtype=bool)
+        for zoom, latitude, longitude in locations:
+            latitude, longitude = float(latitude), float(longitude)
+            # The catalog links show individual lakes. Search beyond each map view;
+            # only pixels actually covered by the reference tile supply a height.
+            margin = 8 * 360 / (1 << int(zoom))
+            nearby |= (abs(lon - longitude) <= margin) & (abs(lat - latitude) <= margin)
+        for index in np.flatnonzero(nearby):
+            px, py = int(x.flat[index]), int(y.flat[index])
+            tiles.setdefault((px // 256, py // 256), []).append((model, index, px % 256, py % 256))
+
+    counts = dict.fromkeys(GRIDS, 0)
+    print(len(tiles), 'lake reference tiles near GSI catalog locations', flush=True)
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        for samples, data in zip(tiles.values(), pool.map(lake_heights, tiles)):
+            if data is None:
+                continue
+            for model, index, x, y in samples:
+                value = data[y, x]
+                if np.isfinite(value):
+                    elevations[model][index] = value
+                    counts[model] += 1
+    return counts
+
+
 def existing_elevations():
     existing = json.loads(TERRAIN_PATH.read_bytes())
-    if existing.get('schema') != 1 or existing.get('source') not in (BASE_SOURCE, TERRAIN_SOURCE):
+    if existing.get('schema') != 1 or existing.get('source') not in (BASE_SOURCE, COASTAL_TERRAIN_SOURCE, TERRAIN_SOURCE):
         raise ValueError('Unexpected existing terrain file')
     elevations = {}
     for model, grid in GRIDS.items():
@@ -171,9 +234,10 @@ def existing_elevations():
         values = np.array(item['cells'][1::2])
         lengths = np.diff(ends, prepend=0)
         if (not len(ends) or ends[-1] != grid[4] * grid[5] or np.any(lengths <= 0)
+                or not np.all(np.isfinite(values))
                 or np.any((values != MISSING) & ((values < -500) | (values > 9000)))):
             raise ValueError('Invalid existing terrain values')
-        elevations[model] = np.repeat(values.astype(np.int16), lengths)
+        elevations[model] = np.repeat(values.astype(float), lengths)
     return elevations
 
 
@@ -190,22 +254,25 @@ def sample_elevations(points):
             index = (x // 256 == tx) & (y // 256 == ty)
             values[index] = data[y[index] % 256, x[index] % 256]
         values[(values == MISSING) & ocean_mask(lon, lat, rings)] = 0
-        elevations[model] = values.ravel()
+        elevations[model] = values.ravel().astype(float)
     return elevations
 
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--fill-existing', action='store_true', help='Keep existing heights and fill verified marine gaps')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--lake-only', action='store_true', help='Apply lake water surfaces to existing terrain')
+    mode.add_argument('--fill-existing', action='store_true', help='Keep existing heights and fill verified marine gaps')
     parser.add_argument('--output', type=Path, default=TERRAIN_PATH)
     args = parser.parse_args()
     points = {model: pixels(grid) for model, grid in GRIDS.items()}
-    elevations = existing_elevations() if args.fill_existing else sample_elevations(points)
-    filled = fill_coastal_missing(points, elevations)
+    elevations = existing_elevations() if args.fill_existing or args.lake_only else sample_elevations(points)
+    filled = dict.fromkeys(GRIDS, 0) if args.lake_only else fill_coastal_missing(points, elevations)
+    lakes = apply_lake_heights(elevations)
     models = {}
     for model, values in elevations.items():
         models[model] = {'grid': GRIDS[model], 'cells': packed(values)}
-        print(model, values.size, 'cells;', filled[model], 'marine gaps filled;',
+        print(model, values.size, 'cells;', filled[model], 'marine gaps filled;', lakes[model], 'lake cell heights applied;',
               np.count_nonzero(values == MISSING), 'missing')
     output = {'schema': 1, 'source': TERRAIN_SOURCE, 'models': models}
     args.output.write_text(json.dumps(output, separators=(',', ':')) + '\n')

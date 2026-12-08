@@ -1,8 +1,8 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=combined-snow-presets';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=lake-levels-gsm-hourly';
 import {
   EDITABLE_LAYER_COLORS, heightContourInterval, hasHighlightedContours, highlightedContourLegend,
   HUMIDITY_INTERVAL, ISOBAR_INTERVAL, isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_SPEED_INTERVAL,
-} from './overlays.js?v=vertical-section';
+} from './overlays.js?v=lake-levels-gsm-hourly';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
@@ -138,11 +138,11 @@ export const WEATHER_PRESETS = {
   },
 };
 
-function available({ field, kind }, level, modelKey, forecast) {
+function available({ field, kind }, level, forecast) {
   if (isHighlightedContour(kind)) return hasHighlightedContours(kind, level);
   if (['theta_e', 'upper_humidity', 'wet_area'].includes(field) && level < 300) return false;
   if (field.endsWith('vorticity') && level !== 500) return false;
-  if (field === 'shortwave' && modelKey !== 'msm') return false;
+  if (field === 'shortwave' && (forecast?.archive ? forecast.archive.reason(undefined, field) : forecast?.interval !== 1)) return false;
   return !(field.startsWith('cloud_') || field === 'shortwave') || forecast?.layers?.revision >= 3;
 }
 
@@ -224,7 +224,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const forecast = state?.[domain];
     if (!forecast) return 'この初期値では配信なし';
     if (usesUpperSnow(field)) {
-      if (!state.upper) return '同じ初期値の上層データなし';
+      if (!state.upper && !combinedSnowField(field)) return '同じ初期値の上層データなし';
       return forecast.archive?.reason(undefined, 'rain') ?? '';
     }
     if (domain === 'indices') {
@@ -264,7 +264,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
         ...pressures.map((value) => new Option(value + ' hPa', 'p' + value)),
       ]);
       parcelSelect.value = parcel;
-      const choices = options[domainName].filter((choice) => available(choice, level, state?.key, state?.[domainName]));
+      const choices = options[domainName].filter((choice) => available(choice, level, state?.[domainName]));
       buttons = choices.map((base) => {
         const choice = base.parcel ? filled(base.field + '_' + (parcelSelect.value || 'sfc')) : base;
         const button = document.createElement('button');
@@ -620,12 +620,15 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const forecast = state[entry.domain];
     const reason = unavailable(entry, entry.domain, level, state);
     if (reason) return { reason };
-    if (!available(entry, level, state.key, forecast)) return { reason: 'このモデル・気圧面では配信なし' };
+    if (!available(entry, level, forecast)) return { reason: 'このモデル・気圧面では配信なし' };
     const isPeriod = entry.field === 'rain_total' || entry.field === 'snow_total';
     const isIndex = entry.domain === 'indices';
     const position = forecast.frames.findIndex((frame) => frame.end === state.end);
     if (isPeriod && !forecast.rain_series) return { reason: '同じ初期値の積算データなし' };
-    if (!isPeriod && !isForecastTime(forecast, state.key, state.end)) return { reason: '同じ対象時刻のデータなし' };
+    if (!isPeriod && !isForecastTime(forecast, state.end)) return { reason: '同じ対象時刻のデータなし' };
+    if (!isPeriod && needsElapsedTime(entry.field) && position < 0) {
+      return { reason: forecast.interval + '時間ごとの配信時刻に表示' };
+    }
     const end = !isPeriod && (isIndex || usesUpperSnow(entry.field) || forecast.archive || position < 0) ? state.end : undefined;
     return { forecast, isPeriod, isIndex, position, request: { model: forecast, element: entry.field, level, end, domain: entry.domain } };
   }
@@ -724,7 +727,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       setStatus(entry, 'この予報時刻のデータなし');
       return null;
     }
-    setStatus(entry, '');
+    setStatus(entry, entry.load.fields.snowUnavailable ? '降雪量は判定不能。降水量を表示' : '');
     return {
       ...view, name, periodLabel: entry.load.periodLabel,
       fieldsAt(end) {
@@ -757,12 +760,13 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const fields = isPeriod || request.end ? data : elementFrame(forecast, position, entry.field, data);
     const snowField = combinedSnowField(entry.field);
     const hasData = entry.field === 'wind' ? fields.u && fields.v
-      : snowField ? fields.rain && fields[snowField] : fields[entry.field];
+      : snowField ? fields.rain : fields[entry.field];
     if (!hasData) return null;
     const source = isPeriod ? forecast.rain_series : level ? forecast.levels[level] : forecast.layers;
     const time = isPeriod ? range.join('-') : state.end;
-    const interpolated = state.key === 'msm' && !isPeriod && (entry.domain !== 'surface' || usesUpperSnow(entry.field)) &&
-      (Date.parse(state.end) - Date.parse(state.run)) % 10_800_000 !== 0;
+    const upper = state.upper;
+    const interpolated = !isPeriod && (position < 0 || (entry.domain === 'indices' || usesUpperSnow(entry.field)) &&
+      upper && !upper.frames.some(({ end }) => end === state.end));
     return {
       ...appearance, id: entry.id, kind: entry.kind, element: entry.field, level, grid: fields.grid ?? forecast.grid,
       frame: ['overlay', state.key, forecast.run, time, level, source?.sha256].join('/'),

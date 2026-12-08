@@ -1,4 +1,4 @@
-import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=hourly-map';
+import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=lake-levels-gsm-hourly';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -298,7 +298,7 @@ export function interpolateGrid(before, after, fraction) {
     ? first + fraction * (after[i] - first) : NaN);
 }
 
-async function weatherGrid(key, model, names, end, interpolate = false) {
+async function weatherGrid(key, model, names, end, interpolate = true) {
   const { meta, spec } = model.archive;
   const times = sourceBracket(meta.times, end, spec.interval, interpolate);
   if (!times.length) return null;
@@ -363,7 +363,7 @@ async function batch(items, read, signal) {
   signal?.throwIfAborted();
 }
 
-export async function pointFields(key, domain, run, point, fields, [minLevel, maxLevel], signal) {
+export async function pointFields(key, domain, run, point, fields, [minLevel, maxLevel], signal, lastHour = PROFILE_LAST_HOUR) {
   const spec = SPEC[key][domain];
   const cell = cellIndex(spec.grid, point);
   const rowLevels = spec.levels?.filter((level) => level >= minLevel && level <= maxLevel) ?? [null];
@@ -389,12 +389,12 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
   const [series, spatial] = await Promise.all([metadata('data_run'), metadata('data_spatial')]);
   signal.throwIfAborted();
   const fieldsToRead = rows.flatMap(({ level, fields: values }) => sourceFields.map((field) => {
-    const samples = new Int16Array(PROFILE_LAST_HOUR + 1).fill(MISSING);
+    const samples = new Int16Array(lastHour + 1).fill(MISSING);
     values[field] = samples;
     return { name: variable(field, level), field, samples, format: (level ? UPPER : SURFACE)[field] };
   }));
   const hour = (end) => (Date.parse(end) - runTime) / HOUR;
-  const covers = (field, end) => hour(end) <= PROFILE_LAST_HOUR && (field !== 'rain' || hour(end) > 0);
+  const covers = (field, end) => hour(end) <= lastHour && (field !== 'rain' || hour(end) > 0);
   await batch(fieldsToRead.filter(({ name }) => series?.variables.has(name)), async (entry) => {
     const { name, field, samples, format } = entry;
     const ends = series.times.filter((end) => covers(field, end));
@@ -409,7 +409,7 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
       failed = true;
     }
   }, signal);
-  const remaining = (spatial?.times ?? []).filter((end) => hour(end) <= PROFILE_LAST_HOUR).map((end) => ({
+  const remaining = (spatial?.times ?? []).filter((end) => hour(end) <= lastHour).map((end) => ({
     end,
     fields: fieldsToRead.filter(({ name, field, read }) => spatial.variables.has(name) && covers(field, end) && !read?.has(end)),
   })).filter(({ fields }) => fields.length);
@@ -423,6 +423,13 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
       failed = true;
     }
   }, signal);
+  if (spec.interval > 1) {
+    for (const { fields: values } of rows) {
+      for (const [field, samples] of Object.entries(values)) {
+        if (!needsElapsedTime(field)) values[field] = interpolatePointSeries(samples, spec.interval);
+      }
+    }
+  }
   if (terrain) {
     const terrainGrid = await terrain;
     signal.throwIfAborted();
@@ -437,7 +444,18 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
   return { rows, cell, failed };
 }
 
-export async function marinePointFields(key, run, point, seaAt, signal) {
+function interpolatePointSeries(samples, interval) {
+  return Float32Array.from(samples, (value, hour) => {
+    const offset = hour % interval;
+    if (!offset) return value;
+    const before = samples[hour - offset];
+    const after = samples[hour + interval - offset];
+    if (!Number.isFinite(before) || !Number.isFinite(after) || before === MISSING || after === MISSING) return MISSING;
+    return before + (after - before) * offset / interval;
+  });
+}
+
+export async function marinePointFields(key, run, point, seaAt, signal, lastHour) {
   const { grid } = SPEC[key].surface;
   const center = cellIndex(grid, point);
   if (!center) return null;
@@ -455,7 +473,7 @@ export async function marinePointFields(key, run, point, seaAt, signal) {
     signal.throwIfAborted();
     const marine = await seaAt(candidate).catch(() => { lookupFailed = true; return false; });
     signal.throwIfAborted();
-    if (marine) return pointFields(key, 'surface', run, candidate, ['pressure', 'temperature', 'humidity'], [0, 0], signal);
+    if (marine) return pointFields(key, 'surface', run, candidate, ['pressure', 'temperature', 'humidity'], [0, 0], signal, lastHour);
   }
   if (lookupFailed) throw new Error('Marine grid lookup unavailable');
   return null;
@@ -496,7 +514,7 @@ export function surfaceTemperatureSeries(key, run, ends) {
 function archiveFrame(key, model, pair, level, element, end) {
   const { source } = model.archive;
   if (end === model.run && needsElapsedTime(element)) return {};
-  const interpolated = key === 'msm' && Boolean(level);
+  const interpolate = !needsElapsedTime(element);
   const showSnow = element === 'snow' || element === 'rain_snow';
   if (!tileCache.has(model)) tileCache.set(model, new Map());
   return cached(tileCache.get(model), 14, [end, level, showSnow ? 'snow' : element].join('/'), async () => {
@@ -508,7 +526,7 @@ function archiveFrame(key, model, pair, level, element, end) {
     try {
       if (element === 'pw') return await water(key, pair, end);
       const names = inputs(element);
-      const raw = await weatherGrid(key, model, names.map((field) => variable(field, level)), end, interpolated);
+      const raw = await weatherGrid(key, model, names.map((field) => variable(field, level)), end, interpolate);
       if (!raw) return {};
       const packed = names.map((field) => quantize(raw[variable(field, level)], (level ? UPPER : SURFACE)[field]));
       const [first, second] = packed;
@@ -523,7 +541,7 @@ function archiveFrame(key, model, pair, level, element, end) {
       return { [element]: first };
     } catch (error) {
       const missing = gridMissing(error);
-      if (missing && (end === model.run || interpolated)) return {};
+      if (missing && (end === model.run || !model.archive.meta.times.includes(end))) return {};
       const reason = missing ? 'この予報時刻に必要な格子データがありません。'
         : '気象データを取得できませんでした。もう一度選択してください。';
       throw new Error(source + ' · ' + reason, { cause: error });
@@ -549,8 +567,8 @@ function rainSeries(key, model) {
 async function readIndexInputs(key, run, end, kind, parcel) {
   const pair = await getMapRun(key, run);
   const { surface, upper } = pair;
-  if (!surface?.archive.meta.times.includes(end) ||
-      !upper || !sourceBracket(upper.archive.meta.times, end, upper.interval, key === 'msm').length) return null;
+  if (!surface || !sourceBracket(surface.archive.meta.times, end, surface.interval, true).length ||
+      !upper || !sourceBracket(upper.archive.meta.times, end, upper.interval, true).length) return null;
   if (kind === 'pw') {
     if (surface.archive.pwReason) {
       if (end === run) return null;
@@ -589,7 +607,7 @@ async function readIndexInputs(key, run, end, kind, parcel) {
   const [ground, { elevation }, air] = await Promise.all([
     weatherGrid(key, surface, groundNames, end),
     modelTerrain(key, surface.archive.spec),
-    weatherGrid(key, upper, upperNames, end, key === 'msm'),
+    weatherGrid(key, upper, upperNames, end),
   ]);
   return { grid: upper.grid, groundGrid: surface.grid, ground, elevation, air, levels };
 }
@@ -607,7 +625,7 @@ async function readAirGrid(key, upper, names, end) {
 function calculateIndexRows(inputs, kind, parcel, firstRow, lastRow, signal) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const calculator = new Worker(new URL('./index-grid.js?v=coast-layer', import.meta.url), { type: 'module' });
+    const calculator = new Worker(new URL('./index-grid.js?v=lake-levels-gsm-hourly', import.meta.url), { type: 'module' });
     function finish(callback, value) {
       calculator.terminate();
       signal.removeEventListener('abort', abort);
@@ -663,7 +681,7 @@ export async function indexFrame(key, run, end, element, signal) {
       fields = await calculateIndex(inputs, kind, parcel, signal);
     } catch (error) {
       if (signal.aborted) throw signal.reason;
-      if (gridMissing(error) && (end === run || key === 'msm')) return {};
+      if (gridMissing(error)) return {};
       if (/[ぁ-ん一-龯]/.test(error.message)) throw error;
       throw new Error('指数の入力データを取得または計算できませんでした。時間をおいて選び直してください。', { cause: error });
     }
@@ -676,19 +694,19 @@ export async function indexFrame(key, run, end, element, signal) {
 function terrainElevation(key, grid) {
   return cached(terrainCache, 3, key, async () => {
     const data = await cached(terrainCache, 3, 'terrain', async () => {
-      const response = await get(new URL('./terrain.json?v=gsi-coastal-elevation', import.meta.url));
+      const response = await get(new URL('./terrain.json?v=lake-levels-gsm-hourly', import.meta.url));
       if (!response.ok) throw new Error('実標高データを取得できませんでした。');
       return response.json();
     });
     const model = data.models?.[key];
     if (data.schema !== 1 || model?.grid?.length !== 6 || !grid.every((value, i) => value === model.grid[i]) ||
         !Array.isArray(model.cells) || model.cells.length % 2) throw new Error('実標高の格子が一致しません。');
-    const values = new Int16Array(grid[4] * grid[5]);
+    const values = new Float32Array(grid[4] * grid[5]);
     let start = 0;
     for (let i = 0; i < model.cells.length; i += 2) {
       const end = model.cells[i];
       const height = model.cells[i + 1];
-      if (!Number.isInteger(end) || end <= start || end > values.length || !Number.isInteger(height) ||
+      if (!Number.isInteger(end) || end <= start || end > values.length || !Number.isFinite(height) ||
           (height !== MISSING && (height < -500 || height > 9000))) throw new Error('実標高の格子が不正です。');
       values.fill(height, start, end);
       start = end;
@@ -700,7 +718,7 @@ function terrainElevation(key, grid) {
 
 function calculateSnowFields(input) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./upper-snow.js?v=combined-snow-presets', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./upper-snow.js?v=lake-levels-gsm-hourly', import.meta.url), { type: 'module' });
     function finish(callback, result) {
       clearTimeout(timeout);
       worker.terminate();
@@ -719,7 +737,7 @@ export function upperSnowFrame(key, run, end) {
     if (end === run) return {};
     const { surface, upper } = await getMapRun(key, run);
     if (!surface?.archive.meta.times.includes(end) || !upper ||
-        !sourceBracket(upper.archive.meta.times, end, upper.interval, key === 'msm').length) {
+        !sourceBracket(upper.archive.meta.times, end, upper.interval, true).length) {
       throw new Error('同じ初期値・予報時刻の地上と上層のデータがそろっていません。');
     }
     const namesAt = (p) => [variable('upper_temperature', p), variable('height', p)];
@@ -729,7 +747,7 @@ export function upperSnowFrame(key, run, end) {
     if (!groundNames.includes('precipitation')) throw new Error('この予報時刻に降水量がありません。');
     const [ground, air, elevation] = await Promise.all([
       weatherGrid(key, surface, groundNames, end),
-      weatherGrid(key, upper, levels.flatMap(namesAt), end, key === 'msm'),
+      weatherGrid(key, upper, levels.flatMap(namesAt), end),
       terrainElevation(key, surface.grid),
     ]);
     const rain = quantize(ground.precipitation, SURFACE.rain);
@@ -743,10 +761,11 @@ export function upperSnowFrame(key, run, end) {
 export async function crossSectionFields(key, run, end, signal) {
   const { surface, upper } = await getMapRun(key, run);
   signal.throwIfAborted();
-  if (!surface?.archive.meta.times.includes(end) || !upper) {
+  const groundTimes = surface && sourceBracket(surface.archive.meta.times, end, surface.interval, true);
+  if (!groundTimes?.length || !upper) {
     throw new Error('この時刻には、同じ初期値の地上・上層データがそろっていません。');
   }
-  const times = sourceBracket(upper.archive.meta.times, end, upper.interval, key === 'msm');
+  const times = sourceBracket(upper.archive.meta.times, end, upper.interval, true);
   if (!times.length) throw new Error('この時刻には上層データがありません。');
   const groundNames = ['temperature_2m', 'relative_humidity_2m', 'pressure_msl'];
   if (groundNames.some((name) => !surface.archive.meta.variables.has(name))) {
@@ -761,15 +780,17 @@ export async function crossSectionFields(key, run, end, signal) {
   const airNames = levels.flatMap((p) => [...names(p), ...['u', 'v', 'omega', 'height'].map((field) => variable(field, p))])
     .filter((name) => airVariables.has(name));
   groundNames.push(...[SURFACE.u[0], SURFACE.v[0]].filter((name) => surface.archive.meta.variables.has(name)));
-  if (end !== run && surface.archive.meta.variables.has(SURFACE.rain[0])) groundNames.push(SURFACE.rain[0]);
+  if (end !== run && groundTimes.length === 1 && surface.archive.meta.variables.has(SURFACE.rain[0])) {
+    groundNames.push(SURFACE.rain[0]);
+  }
   const [ground, { elevation }, air] = await Promise.all([
     weatherGrid(key, surface, groundNames, end),
     modelTerrain(key, surface.archive.spec),
-    weatherGrid(key, upper, airNames, end, key === 'msm'),
+    weatherGrid(key, upper, airNames, end),
   ]);
   signal.throwIfAborted();
   return { surfaceGrid: surface.grid, upperGrid: upper.grid, levels, elevation, ground, air,
-    heightFactor: UPPER.height[4], rainHours: surface.interval, interpolated: times.length > 1 };
+    heightFactor: UPPER.height[4], rainHours: surface.interval, interpolated: times.length > 1, surfaceInterpolated: groundTimes.length > 1 };
 }
 
 function specificHumidity(pressure, temperature, humidity) {
@@ -778,16 +799,16 @@ function specificHumidity(pressure, temperature, humidity) {
 }
 
 async function water(key, { surface, upper }, end) {
-  if (!upper || !sourceBracket(upper.archive.meta.times, end, upper.interval, key === 'msm').length) return {};
+  if (!upper || !sourceBracket(upper.archive.meta.times, end, upper.interval, true).length) return {};
   const levels = Object.keys(upper.levels).map(Number).filter((level) => level >= 300).sort((a, b) => b - a);
   const [west, south, dx, dy, width, height] = upper.grid;
   const [sw, ss, sdx, sdy, sWidth, sHeight] = surface.grid;
   const { spec } = surface.archive;
   const names = ['temperature_2m', 'relative_humidity_2m', 'pressure_msl'];
   const profileNames = levels.flatMap((level) => ['temperature_' + level + 'hPa', 'relative_humidity_' + level + 'hPa']);
-  const ground = sourceGrid(key, surface, names, [end]);
+  const ground = weatherGrid(key, surface, names, end);
   const terrain = modelTerrain(key, spec);
-  const profile = weatherGrid(key, upper, profileNames, end, key === 'msm');
+  const profile = weatherGrid(key, upper, profileNames, end);
   const [{ temperature_2m: t, relative_humidity_2m: rh, pressure_msl: msl }, { elevation }, air] =
     await Promise.all([ground, terrain, profile]);
   const pw = new Int16Array(width * height).fill(MISSING);

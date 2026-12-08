@@ -1,8 +1,8 @@
-import { WeatherMap } from './map.js?v=combined-snow-presets';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=legend-from-selection';
-import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-omega';
-import { createCrossSection, sectionRoute } from './cross-section.js?v=combined-snow-presets';
-import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, usesUpperSnow } from './layers.js?v=combined-snow-presets';
+import { WeatherMap } from './map.js?v=lake-levels-gsm-hourly';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=lake-levels-gsm-hourly';
+import { createPointProfile, municipalityAt } from './point-profile.js?v=lake-levels-gsm-hourly';
+import { createCrossSection, sectionRoute } from './cross-section.js?v=lake-levels-gsm-hourly';
+import { cellIndex, colorFor, combinedSnowField, elementFrame, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, usesUpperSnow } from './layers.js?v=lake-levels-gsm-hourly';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');
@@ -43,7 +43,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=gsi-coastal-elevation');
+const archiveModule = () => import('./archive.js?v=lake-levels-gsm-hourly');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation'];
@@ -375,8 +375,8 @@ function renderStatus(pane) {
   status.classList.toggle('warn', pane.statusWarning);
 }
 
-function forecastFrames(domains, modelKey) {
-  return [...new Map(domains.flatMap((forecast) => mapFrames(forecast, modelKey))
+function forecastFrames(domains) {
+  return [...new Map(domains.flatMap((forecast) => mapFrames(forecast))
     .map((frame) => [frame.end, frame])).values()].sort((first, second) => first.end.localeCompare(second.end));
 }
 
@@ -389,7 +389,7 @@ function reconcileModel(pane, preferred = pane.requestedEnd) {
   const remembered = selectedRuns[modelKey];
   pane.model = remembered ? available.find((run) => run.run === remembered) : available[0];
   const domains = pane.model ? ['surface', 'upper'].map((domain) => overlayForecast(pane, domain)).filter(Boolean) : [];
-  pane.timeFrames = forecastFrames(domains, modelKey);
+  pane.timeFrames = forecastFrames(domains);
   pane.timeMatchNotice = '';
   const ready = pane.timeFrames.length > 0;
   pane.get('weather-presets').disabled = !ready;
@@ -571,8 +571,11 @@ function renderPaneTimeNote(pane) {
   const frame = pane.timeFrames[pane.index];
   if (!frame) return;
   const target = timeSyncTarget(pane);
-  const note = pane.timeMatchNotice || (target && Date.parse(frame.end) !== Date.parse(target)
+  const syncNote = pane.timeMatchNotice || (target && Date.parse(frame.end) !== Date.parse(target)
     ? '同期時刻 ' + jst(target) + ' JSTの予報なし' : '');
+  const interpolated = pane.modelKey === 'gsm' && frame.end !== pane.model.run &&
+    !pane.model.frames.some(({ end }) => end === frame.end);
+  const note = [syncNote, interpolated ? '時間内挿 · 降水は6時間ごと' : ''].filter(Boolean).join(' ／ ');
   const status = pane.get('map-time-note');
   if (status.textContent !== note) status.textContent = note;
   status.hidden = !note;
@@ -762,8 +765,18 @@ async function loadMapFields(request, key, signal) {
   if (end === model.run && needsElapsedTime(element)) return {};
   if (domain === 'indices') return loadIndexFields(request, key, signal);
   if (usesUpperSnow(element)) {
-    const { upperSnowFrame } = await archiveModule();
-    return upperSnowFrame(key, model.run, end);
+    const { upperSnowFrame, mapFrame } = await archiveModule();
+    try {
+      return await upperSnowFrame(key, model.run, end);
+    } catch (error) {
+      if (!combinedSnowField(element)) throw error;
+      const position = model.frames.findIndex((frame) => frame.end === end);
+      const fields = position >= 0 && !model.archive
+        ? elementFrame(model, position, 'rain', emptyFields)
+        : await mapFrame(key, domain, model.run, level, 'rain', end);
+      if (!fields.rain) throw error;
+      return { ...fields, snowUnavailable: true };
+    }
   }
   if (model.archive) return model.archive.frame(level, element, end);
   const { mapFrame } = await archiveModule();
@@ -874,7 +887,8 @@ function selectPoint(pane, point) {
     profileMapSession?.controller?.abort();
     profileMapSession = { label: MODEL[modelKey].label, frame: pane.stack.captureMap(layerState(pane)) };
     profile.open({ point, key: modelKey, run: model.run, interval: overlayForecast(pane, 'surface')?.interval ?? model.interval,
-      label: MODEL[modelKey].label, coordinates: coords(point), hour: ft(timeFrames[index], model) });
+      label: MODEL[modelKey].label, coordinates: coords(point), hour: ft(timeFrames[index], model),
+      lastHour: modelKey === 'gsm' ? ft(timeFrames.at(-1), model) : 39 });
     return;
   }
   if (!get('inspect').checked || !pane.views.length) return;
@@ -893,7 +907,7 @@ function updateProfileMapTime(end, hour) {
   session.controller = new AbortController();
   session.frame(end, session.controller.signal, (layers, loading, failed) => {
     profileMap.setLayers(layers);
-    const context = session.label + ' · FT' + hour + (layers.some((layer) => layer.interpolated) ? ' · 上層内挿' : '') +
+    const context = session.label + ' · FT' + hour + (layers.some((layer) => layer.interpolated) ? ' · 時間内挿' : '') +
       ' · ' + jst(end) + ' JST';
     const status = loading ? ' · 読み込み中' : failed ? ' · 一部の地図データを取得できません' : '';
     byId('profile-map-context').textContent = context + status;
