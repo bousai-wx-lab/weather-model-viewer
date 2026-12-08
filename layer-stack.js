@@ -641,7 +641,13 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const isIndex = entry.domain === 'indices';
     const position = forecast.frames.findIndex((frame) => frame.end === state.end);
     if (isPeriod && !forecast.rain_series) return { reason: '同じ初期値の積算データなし' };
-    if (!isPeriod && !isForecastTime(forecast, state.key, state.end)) return { reason: '同じ対象時刻のデータなし' };
+    if (!isPeriod && !isForecastTime(forecast, state.key, state.end)) {
+      // Published GSM Surface frames are samples. For other times on the same run's
+      // Upper timeline, request the exact time; the source reader verifies availability.
+      const hasSourceTime = state.key === 'gsm' && entry.domain === 'surface' && !forecast.archive &&
+        state.upper?.run === forecast.run && isForecastTime(state.upper, state.key, state.end);
+      if (!hasSourceTime) return { reason: '同じ対象時刻のデータなし' };
+    }
     if (entry.field === 'shortwave' && position < 0) return { reason: forecast.interval + '時間ごとの配信時刻に表示' };
     const end = !isPeriod && (isIndex || entry.field === 'weather' || usesUpperSnow(entry.field) || forecast.archive || position < 0)
       ? state.end : undefined;
