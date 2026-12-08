@@ -1,5 +1,5 @@
 import { RASTER_ROOT, RASTER_STYLES, visibleTiles, drawRasterTile, xIndex, yIndex } from './basemap.js?v=volume-ground-2';
-import { gridContours, ISOBAR_INTERVAL } from './overlays.js?v=gsm-native-times';
+import { drawContour, pressureFeatures } from './overlays.js?v=volume-horizon';
 import { clamp, KM_LAT } from './volume-data.js?v=volume-ground-2';
 
 export function groundMap(grid,size) {
@@ -30,7 +30,9 @@ export async function fetchTile(url,signal) {
 
 export async function paintImagery(map,style,ctx,signal,changed) {
   if (!RASTER_STYLES[style]) return;
-  const source=RASTER_STYLES[style];
+  let source=RASTER_STYLES[style];
+  // At world scale relief tiles begin well above the required zoom.
+  if (style==='terrain' && map.zoom<4) source=RASTER_STYLES.shade;
   const tiles=visibleTiles(map,clamp(Math.floor(map.zoom),source.min,source.max));
   await visitTiles(tiles,signal,async tile=>{
     const response=await fetchTile(RASTER_ROOT+source.path+'/'+tile.key+'.'+source.format,signal);
@@ -59,6 +61,7 @@ export async function loadElevation(map,signal) {
     } finally { image.close(); }
   });
   function pixel(x,y) {
+    if (x<0 || y<0 || x>=count*256 || y>=count*256) return NaN;
     const data=images.get(Math.floor(y/256)*count+Math.floor(x/256));
     if (!data) return NaN;
     const i=((y%256)*256+x%256)*4;
@@ -81,7 +84,8 @@ const pressureCache=new WeakMap();
 export function pressureOverlay(map,fields) {
   let bands=pressureCache.get(fields);
   if (!bands) {
-    bands=gridContours(fields.surfaceGrid,fields.ground.pressure_msl,ISOBAR_INTERVAL);
+    const packed=Int16Array.from(fields.ground.pressure_msl,p=>Number.isFinite(p) ? Math.round(p*10) : -32768);
+    bands=pressureFeatures(fields.surfaceGrid,packed).bands;
     pressureCache.set(fields,bands);
   }
   const overlay=document.createElement('canvas');
@@ -93,22 +97,17 @@ export function pressureOverlay(map,fields) {
   for (const [level,paths] of bands) {
     ctx.beginPath();
     for (const {points,closed} of paths) {
-      let anchor, prev=points[0];
-      for (let i=1;i<=points.length;i++) {
-        const next=points[i] ?? (closed ? points[0] : null);
-        if (!next) break;
-        if (Math.max(prev[0],next[0])>=west && Math.min(prev[0],next[0])<=east &&
-            Math.max(prev[1],next[1])>=south && Math.min(prev[1],next[1])<=north) {
-          const a=map.pixel(prev), b=map.pixel(next);
-          ctx.moveTo(...a); ctx.lineTo(...b);
-          if (!anchor && b.every(n=>n>35 && n<map.width-35)) anchor=b;
-        }
-        prev=next;
-      }
-      if (anchor && labels.every(l=>Math.hypot(l[0]-anchor[0],l[1]-anchor[1])>90)) labels.push([...anchor,level]);
+      if (points.every(p=>p[0]<west) || points.every(p=>p[0]>east) ||
+          points.every(p=>p[1]<south) || points.every(p=>p[1]>north)) continue;
+      const pixels=points.map(map.pixel);
+      drawContour(ctx,pixels,closed);
+      const anchor=pixels.find(([x,y])=>x>40 && x<map.width-40 && y>40 && y<map.height-40);
+      if (anchor && labels.every(l=>Math.hypot(l[0]-anchor[0],l[1]-anchor[1])>110)) labels.push([...anchor,level/10]);
     }
-    ctx.strokeStyle='#23303c'; ctx.lineWidth=5; ctx.stroke();
-    ctx.strokeStyle='#f5f6ec'; ctx.lineWidth=2.6; ctx.stroke();
+    const major=level%200===0;
+    ctx.lineCap='round';
+    ctx.strokeStyle='#172330'; ctx.lineWidth=major ? 12 : 9; ctx.stroke();
+    ctx.strokeStyle=major ? '#ffe5aa' : '#f9fbff'; ctx.lineWidth=major ? 7 : 5; ctx.stroke();
   }
   ctx.font='bold 23px sans-serif'; ctx.lineWidth=4; ctx.strokeStyle='#17222c'; ctx.fillStyle='#fff';
   for (const [x,y,level] of labels) { ctx.strokeText(String(level),x,y); ctx.fillText(String(level),x,y); }

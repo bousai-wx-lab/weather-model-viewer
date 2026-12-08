@@ -96,8 +96,8 @@ export function rainSource(column) {
   return { ceiling, phases };
 }
 
-export function volumeGrid(fields, lon, lat, radius) {
-  const nx = 35, ny = 33;
+export function volumeGrid(fields, lon, lat, radius, ny=33) {
+  const nx = ny+2;
   const step = radius * 2 / (ny - 1);
   const kx = kmLongitude(lat);
   const rows = Array.from({ length: nx * ny }, (_, i) => {
@@ -142,12 +142,12 @@ export function traceWind(grid,start,spacing) {
     const zonalScale=grid.kx/kmLongitude(grid.lat+y/KM_LAT);
     return [x+wind[0]*dt*zonalScale/1000, y+wind[1]*dt/1000, z+wind[2]*dt];
   }
-  for (let i=0;i<44;i++) {
+  for (let i=0;i<96;i++) {
     const wind=grid.wind(...point);
     if (!wind) break;
     const speed=Math.hypot(...wind);
     if (speed<.01) break;
-    path.push({point,speed,time});
+    path.push({point,speed,time,vertical:wind[2]});
     const dt=Math.min(900, 1000*Math.min(spacing,grid.nativeStep*.45)/speed, 100/Math.max(.001,Math.abs(wind[2])));
     const middle=grid.wind(...advance(point,wind,dt/2));
     if (!middle) break;
@@ -185,4 +185,34 @@ export function sunDirection(utcMs,lon,lat) {
   const p=lat*rad, h=Math.cos(dec)*Math.cos(hour);
   return [-Math.cos(dec)*Math.sin(hour), Math.cos(p)*Math.sin(dec)-Math.sin(p)*h,
     Math.sin(p)*Math.sin(dec)+Math.cos(p)*h];
+}
+
+export const earthRadius=KM_LAT*180/Math.PI;
+
+// Both the ground pick and the renderer use the same spherical Earth and
+// east/north/up tangent frame. An upward ray may still hit a mountain.
+export function groundIntersection(view,h,v,elevation) {
+  const rad=Math.PI/180, sp=Math.sin(view.pitch), cp=Math.cos(view.pitch);
+  const sy=Math.sin(view.yaw), cy=Math.cos(view.yaw), distance=view.radius*2.15;
+  const lat=view.lat*rad, sl=Math.sin(lat), cl=Math.cos(lat);
+  const eyeE=distance*cp*sy, eyeN=-distance*cp*cy;
+  const eyeU=distance*sp+view.focusHeight*view.exaggeration/1000;
+  const forward=cp+v*sp, e=h*cy-forward*sy,n=h*sy+forward*cy,u=v*cp-sp;
+  const a=e*e+n*n+u*u, b=eyeE*e+eyeN*n+(earthRadius+eyeU)*u;
+  let height=elevation([view.lon,view.lat]) || 0, point;
+  for (let i=0;i<5;i++) {
+    const surface=height*view.exaggeration/1000;
+    const c=eyeE*eyeE+eyeN*eyeN+(eyeU-surface)*(2*earthRadius+eyeU+surface);
+    const d=b*b-a*c;
+    if (d<0 || b>=0) return null;
+    const t=c/(-b+Math.sqrt(d));
+    if (!(t>=0)) return null;
+    const east=eyeE+t*e,north=eyeN+t*n,up=earthRadius+eyeU+t*u;
+    const equator=cl*up-sl*north;
+    point=[view.lon+Math.atan2(east,equator)/rad,Math.atan2(sl*up+cl*north,Math.hypot(east,equator))/rad];
+    const next=elevation(point);
+    if (!Number.isFinite(next) || Math.abs(next-height)<.2) break;
+    height=next;
+  }
+  return point;
 }

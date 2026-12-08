@@ -1,39 +1,62 @@
-import { atHeight, clamp, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=volume-ground-2';
+import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=volume-horizon';
 
 const vertex = `
 attribute vec3 position, color;
 attribute vec4 extra;
-attribute float symbol;
+attribute float symbol, pace;
 uniform vec4 camera; // yaw, pitch, view radius in km, vertical exaggeration
-uniform vec2 center, lens, extent;
+uniform vec2 originDelta, radiansPerKm, meridian, lens, extent, viewport;
+varying vec2 localPoint;
 varying vec2 uv;
 uniform float kind, clock, pixels, focusHeight, solarLight;
 uniform vec3 sun;
 varying vec3 ink;
-varying float elapsed, glyph;
+varying float elapsed, glyph, distanceFade;
+// Project spherical geographic coordinates in the camera's local tangent frame.
+vec4 project(vec3 p) {
+  vec2 d = originDelta + p.xy * radiansPerKm;
+  float cosLat = meridian.y*cos(d.y) - meridian.x*sin(d.y);
+  vec2 halfSin = sin(.5*d);
+  float longitudeDrop = 2.*halfSin.x*halfSin.x;
+  float radius = ${earthRadius.toFixed(7)} + p.z*camera.w/1000.;
+  float east = radius*cosLat*sin(d.x);
+  float north = radius*(sin(d.y) + meridian.x*cosLat*longitudeDrop);
+  float drop = 2.*halfSin.y*halfSin.y + meridian.y*cosLat*longitudeDrop;
+  float height = (p.z-focusHeight)*camera.w/1000. - radius*drop;
+  float right = cos(camera.x)*east + sin(camera.x)*north;
+  float ahead = -sin(camera.x)*east + cos(camera.x)*north;
+  float up = ahead*sin(camera.y) + height*cos(camera.y);
+  float dist = camera.z*2.15 + ahead*cos(camera.y) - height*sin(camera.y);
+  return vec4(vec2(right,up)*lens, dist-camera.z*.08, dist);
+}
 void main() {
   vec3 p = position;
   uv = vec2(.5) + position.xy / extent * vec2(1., -1.);
   glyph = symbol;
   if (kind == 6.) {
-    float f = fract(clock*.34 - extra.w);
+    float f = fract(clock*pace - extra.w);
     if (f >= symbol) { gl_Position = vec4(2.,2.,2.,1.); return; }
-    p += extra.xyz * f / max(.00001, symbol);
+    p += extra.xyz * f / symbol;
   }
   if (kind == 4.) {
     float f = fract(p.z - clock * 160. / max(100., extra.y - extra.x));
     if (f < extra.z || f >= extra.w) { gl_Position = vec4(2.,2.,2.,1.); return; }
     p.z = mix(extra.x, extra.y, f);
   }
-  vec2 xy = p.xy - center;
-  float east = cos(camera.x)*xy.x + sin(camera.x)*xy.y;
-  float north = -sin(camera.x)*xy.x + cos(camera.x)*xy.y;
-  float height = (p.z - focusHeight) * camera.w / 1000.;
-  float up = north*sin(camera.y) + height*cos(camera.y);
-  float dist = camera.z*2.15 + north*cos(camera.y) - height*sin(camera.y);
-  gl_Position = vec4(vec2(east,up)*lens, dist - camera.z*.08, dist);
-  gl_PointSize = clamp(pixels * camera.z / max(dist, camera.z*.25), 1., 100.);
+  localPoint = p.xy;
+  gl_Position = project(p);
+  gl_PointSize = clamp(pixels*camera.z/max(gl_Position.w,camera.z*.25),1.,100.);
+  distanceFade = clamp(2.15*camera.z/max(camera.z*.25,gl_Position.w),.12,1.);
   ink = color; elapsed = extra.x;
+  if (kind == 9.) {
+    vec4 other = project(extra.xyz);
+    vec2 direction = (other.xy/max(.0001,other.w) - gl_Position.xy/max(.0001,gl_Position.w))*viewport;
+    vec2 normal = vec2(-direction.y,direction.x)/max(length(direction),.0001);
+    if (abs(symbol)>1.5) normal = -normal;
+    glyph = sign(symbol);
+    elapsed = extra.w;
+    gl_Position.xy += normal*glyph*pixels*distanceFade*2./viewport*gl_Position.w;
+  }
   if ((kind == 5. || kind == 8.) && solarLight > .5) {
     float daylight = smoothstep(-.12,.15,sun.z);
     ink *= .46 + .36*daylight + .27*daylight*max(0.,dot(normalize(extra.xyz),sun));
@@ -48,17 +71,24 @@ void main() {
 }`;
 const fragment = `
 precision highp float;
-uniform sampler2D basemap;
+uniform sampler2D basemap, outerBasemap;
+uniform vec4 outerUV;
 varying vec2 uv;
-uniform float kind, clock, alpha;
+uniform float kind, alpha;
+uniform vec2 innerCenter, innerExtent;
+varying vec2 localPoint;
 varying vec3 ink;
-varying float elapsed, glyph;
+varying float elapsed, glyph, distanceFade;
 void main() {
   float a = alpha;
-  if (kind == 1.) {
-    float pulse = fract(elapsed - clock*.34);
-    a *= .32 + .68 * smoothstep(.54, .95, pulse);
+  if (all(lessThan(abs(localPoint-innerCenter),innerExtent))) discard;
+  if (kind == 9.) {
+    vec3 glow = elapsed > .01 ? vec3(1.,.38,.10) : elapsed < -.01 ? vec3(.20,.56,1.) : vec3(.28,.98,.42);
+    a *= distanceFade*(1.-smoothstep(.06,1.,abs(glyph)));
+    gl_FragColor = vec4(glow,a);
+    return;
   }
+  if (kind == 1. || kind == 6.) a *= distanceFade;
   if (kind == 2. || kind == 4. || kind == 6. || kind == 7.) {
     vec2 xy = gl_PointCoord * 2. - 1.;
     float r = length(xy);
@@ -71,7 +101,16 @@ void main() {
       if (min(abs(xy.x), min(abs(.5*xy.x+.866*xy.y),abs(.5*xy.x-.866*xy.y))) > .17) discard;
     } else if (glyph == 6. && abs(xy.x)+abs(xy.y) > 1.) discard;
   }
-  vec3 pigment = kind == 5. ? texture2D(basemap, uv).rgb * ink : ink;
+  vec3 pigment=ink;
+  if (kind == 5.) {
+    vec3 base=texture2D(basemap,uv).rgb;
+    if (outerUV.x>0.) {
+      vec2 parent=outerUV.zw+(uv-.5)*outerUV.xy;
+      float edge=max(abs(uv.x-.5),abs(uv.y-.5));
+      base=mix(base,texture2D(outerBasemap,parent).rgb,smoothstep(.38,.5,edge));
+    }
+    pigment*=base;
+  }
   gl_FragColor = vec4(pigment, a);
 }`;
 
@@ -101,12 +140,15 @@ export function volumeGraphics(canvas) {
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error('3D描画を初期化できません。');
   gl.useProgram(program);
-  const attrs = ['position','color','extra','symbol'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','center','lens','kind','clock','pixels','alpha','extent','basemap','sun','solarLight','focusHeight']
+  const attrs = ['position','color','extra','symbol','pace'].map(k => gl.getAttribLocation(program,k));
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','viewport','innerCenter','innerExtent','lens','kind','clock','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight']
     .map(k => [k,gl.getUniformLocation(program,k)]));
-  const texture = gl.createTexture();
+  const textures = new Map();
   const anisotropy=gl.getExtension('EXT_texture_filter_anisotropic');
-  function setBasemap(image) {
+  function setBasemap(image, band=0) {
+    if (!textures.has(band)) textures.set(band,gl.createTexture());
+    const texture=textures.get(band);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -120,15 +162,19 @@ export function volumeGraphics(canvas) {
   function clear() {
     for (const { buffer } of buffers.values()) gl.deleteBuffer(buffer);
     buffers.clear();
+    for (const texture of textures.values()) gl.deleteTexture(texture);
+    textures.clear();
   }
-  function upload(name, vertices, mode) {
+  function upload(layer, vertices, mode, band=0) {
+    const name=band+'/'+layer;
+    const stride=layer==='windMotion' ? 12 : 11;
     if (buffers.has(name)) gl.deleteBuffer(buffers.get(name).buffer);
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
     gl.bufferData(gl.ARRAY_BUFFER,vertices instanceof Float32Array ? vertices : new Float32Array(vertices),gl.STATIC_DRAW);
-    buffers.set(name,{ buffer, count: vertices.length / 11, mode: gl[mode] });
+    buffers.set(name,{ buffer, stride, count: vertices.length / stride, mode: gl[mode] });
   }
-  function render(view, grid, layers, clock) {
+  function render(view, grid, layers, clock, bands) {
     const ratio = Math.min(devicePixelRatio || 1, 2);
     const width = Math.max(1,Math.round(canvas.clientWidth * ratio));
     const height = Math.max(1,Math.round(canvas.clientHeight * ratio));
@@ -146,42 +192,87 @@ export function volumeGraphics(canvas) {
     gl.uniform1f(uniforms.solarLight,view.sun ? 1 : 0);
     gl.uniform1f(uniforms.focusHeight,view.focusHeight);
     gl.uniform4f(uniforms.camera,view.yaw,view.pitch,view.radius,view.exaggeration);
-    gl.uniform2f(uniforms.center,(view.lon-grid.lon)*grid.kx,(view.lat-grid.lat)*KM_LAT);
-    gl.uniform2f(uniforms.extent, grid.step*(grid.nx-1),grid.step*(grid.ny-1));
+    const rad=Math.PI/180;
+    gl.uniform2f(uniforms.viewport,width,height);
+    gl.uniform2f(uniforms.meridian,Math.sin(view.lat*rad),Math.cos(view.lat*rad));
+    let activeBand=0;
+    function selectBand(band) {
+      activeBand=band.index;
+      const g=band.grid;
+      gl.uniform2f(uniforms.originDelta,(g.lon-view.lon)*rad,(g.lat-view.lat)*rad);
+      gl.uniform2f(uniforms.radiansPerKm,rad/g.kx,rad/KM_LAT);
+      gl.uniform2f(uniforms.extent,g.step*(g.nx-1),g.step*(g.ny-1));
+      const previous=bands[band.index-1]?.grid;
+      const cutout=Boolean(previous);
+      gl.uniform2f(uniforms.innerCenter,cutout ? (previous.lon-g.lon)*g.kx : 0,cutout ? (previous.lat-g.lat)*KM_LAT : 0);
+      gl.uniform2f(uniforms.innerExtent,cutout ? previous.step*(previous.nx-1)*.5*g.kx/previous.kx : 0,
+        cutout ? previous.step*(previous.ny-1)*.5 : 0);
+    }
     gl.uniform2f(uniforms.lens,2.7*height/width,2.7);
     gl.uniform1f(uniforms.clock,clock);
     const draw = (name,kind,alpha,pixels=1) => {
-      const batch = buffers.get(name);
+      const batch = buffers.get(activeBand+'/'+name);
       if (!batch?.count || !alpha) return;
       gl.bindBuffer(gl.ARRAY_BUFFER,batch.buffer);
       [3,3,4,1].forEach((size,i) => {
         gl.enableVertexAttribArray(attrs[i]);
-        gl.vertexAttribPointer(attrs[i],size,gl.FLOAT,false,44,[0,12,24,40][i]);
+        gl.vertexAttribPointer(attrs[i],size,gl.FLOAT,false,batch.stride*4,[0,12,24,40][i]);
       });
+      if (batch.stride===12) {
+        gl.enableVertexAttribArray(attrs[4]);
+        gl.vertexAttribPointer(attrs[4],1,gl.FLOAT,false,48,44);
+      } else {
+        gl.disableVertexAttribArray(attrs[4]);
+        gl.vertexAttrib1f(attrs[4],0);
+      }
       gl.uniform1f(uniforms.kind,kind);
       gl.uniform1f(uniforms.alpha,alpha);
       gl.uniform1f(uniforms.pixels,pixels * ratio);
       gl.drawArrays(batch.mode,0,batch.count);
     };
+    if (!bands?.length) return;
+    selectBand(bands[0]);
     if (view.sun?.[2]>0) {
       gl.depthMask(false);
       draw('sun',7,1,Math.max(3,canvas.clientHeight*.0125));
       gl.depthMask(true);
     }
-    // Offset terrain only, so draped country/prefecture outlines remain visible.
     gl.enable(gl.POLYGON_OFFSET_FILL);
-    gl.polygonOffset(2,2);
-    draw('terrain',5,1);
+    // Draw progressively finer terrain. The coarse sphere closes the horizon.
+    gl.depthFunc(gl.LEQUAL);
+    for (let i=bands.length-1;i>=0;i--) {
+      selectBand(bands[i]);
+      gl.polygonOffset(2+i*2,2+i*2);
+      const g=bands[i].grid, outer=bands[i+1]?.grid;
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D,textures.get(outer ? i+1 : i));
+      gl.uniform1i(uniforms.outerBasemap,1);
+      if (outer) {
+        const width=outer.step*(outer.nx-1),height=outer.step*(outer.ny-1);
+        gl.uniform4f(uniforms.outerUV,g.step*(g.nx-1)*outer.kx/g.kx/width,g.step*(g.ny-1)/height,
+          .5+(g.lon-outer.lon)*outer.kx/width,.5-(g.lat-outer.lat)*KM_LAT/height);
+      } else gl.uniform4f(uniforms.outerUV,0,0,0,0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D,textures.get(i));
+      draw('terrain',5,1);
+    }
     gl.disable(gl.POLYGON_OFFSET_FILL);
     draw('buildings',8,1);
     gl.depthMask(false);
-    if (layers.freezing.on) draw('freezing',3,layers.freezing.opacity);
-    if (layers.wet.on) draw('wet',3,layers.wet.opacity*.72);
-    if (layers.wind.on) {
-      draw('wind',1,layers.wind.opacity);
-      draw('windMotion',6,layers.wind.opacity,7);
+    for (const layer of ['freezing','wet','halo','wind','windMotion','rain']) {
+      const style=layers[layer==='halo' || layer==='windMotion' ? 'wind' : layer];
+      if (!style.on || (layer==='halo' && !style.halo)) continue;
+      for (let i=bands.length-1;i>=0;i--) {
+        if (!bands[i].weather) continue;
+        selectBand(bands[i]);
+        if (layer==='halo') draw('halo',9,style.opacity*.65,3.5);
+        else if (layer==='wind') draw(layer,1,style.opacity);
+        else if (layer==='windMotion') draw(layer,6,style.opacity,9);
+        else if (layer==='rain') draw(layer,4,style.opacity,14);
+        else draw(layer,3,style.opacity*(layer==='wet' ? .72 : 1));
+      }
     }
-    if (layers.rain.on) draw('rain',4,layers.rain.opacity,14);
+    selectBand(bands[0]);
     draw('probe',0,.9);
   }
   return { clear, upload, render, setBasemap };
@@ -220,7 +311,9 @@ export function terrainMesh(grid,elevation,subdivisions) {
   for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
     const k=(j*n+i)*11, x=(i/subdivisions-.5)*width, y=(j/subdivisions-.5)*height;
     points[k]=x; points[k+1]=y;
-    points[k+2]=elevation([grid.lon+x/grid.kx,grid.lat+y/KM_LAT]);
+    const lat=grid.lat+y/KM_LAT;
+    points[k+2]=Math.abs(lat)<=90.00001 && Math.abs(x/grid.kx)<=180.00001
+      ? elevation([grid.lon+x/grid.kx,lat]) : NaN;
     points[k+3]=points[k+4]=points[k+5]=1;
   }
   for (let j=0;j<n;j++) for (let i=0;i<n;i++) {
@@ -234,37 +327,63 @@ export function terrainMesh(grid,elevation,subdivisions) {
     points[k+7]=slope(south*n+i,north*n+i,(north-south)*height/subdivisions*1000);
     points[k+8]=1;
   }
-  const terrain=new Float32Array(subdivisions*subdivisions*6*11);
+  const withSkirt=width/grid.kx<180;
+  const terrain=new Float32Array((subdivisions*subdivisions+(withSkirt ? 4*subdivisions : 0))*6*11);
   let at=0;
   for (let j=0;j<n-1;j++) for (let i=0;i<n-1;i++) {
     const a=j*n+i,b=a+1,c=a+n,d=c+1;
     if (![a,b,c,d].every(v=>Number.isFinite(points[v*11+2]))) continue;
     for (const v of [a,b,d,a,d,c]) { terrain.set(points.subarray(v*11,v*11+11),at); at+=11; }
   }
+  // Bridge small height differences at boundaries between terrain resolutions.
+  if (withSkirt) {
+    const skirt=(a,b)=>{
+      if (!Number.isFinite(points[a*11+2]+points[b*11+2])) return;
+      for (const [v,lower] of [[a,0],[b,0],[b,1],[a,0],[b,1],[a,1]]) {
+        terrain.set(points.subarray(v*11,v*11+11),at);
+        if (lower) terrain[at+2]-=1500;
+        at+=11;
+      }
+    };
+    for (let i=0;i<subdivisions;i++) {
+      skirt(i,i+1); skirt(n*(n-1)+i,n*(n-1)+i+1);
+      skirt(i*n,(i+1)*n); skirt(i*n+n-1,(i+1)*n+n-1);
+    }
+  }
   return terrain.subarray(0,at);
 }
 
-export function weatherGeometry(id, grid, style, levels, threshold) {
+export function weatherGeometry(id, grid, style, levels, threshold, inner) {
   const out=[], rand=randomSource(), colors=style.colors.map(rgb), { rows,nx,ny,step }=grid;
   const density=style.density;
   if (id === 'wind') {
-    const motion=[];
-    const period=Math.max(2000,step*35);
-    for (let n=0; n<320*density; n++) {
+    const motion=[], halo=[];
+    const ink=v=>mix(colors[0],colors[1],clamp(v.speed/45,0,1));
+    for (let n=0; n<(inner ? 72 : 320)*density; n++) {
       const x=(rand()-.5)*(nx-1)*step, y=(rand()-.5)*(ny-1)*step;
+      if (inner && Math.abs(x)<inner[0] && Math.abs(y)<inner[1]) continue;
       const nearby=rows[clamp(Math.round(y/step+(ny-1)/2),0,ny-1)*nx+clamp(Math.round(x/step+(nx-1)/2),0,nx-1)].column;
       if (!nearby) continue;
       const z=nearby.height+rand()*Math.min(nearby.top-nearby.height,Math.max(350,step*12000));
       const path=traceWind(grid,[x,y,z],step*.32), offset=rand();
+      if (path.length<2) continue;
+      const total=path.at(-1).time;
+      // Use one time scale per view so faster air travels faster. Short paths
+      // still take long enough to follow to their end.
+      const duration=12+total/Math.max(1,step*65);
       for (let i=1; i<path.length; i++) {
         const a=path[i-1], b=path[i];
-        const ink=v=>mix(colors[0],colors[1],clamp(v.speed/45,0,1));
-        for (const v of [a,b]) add(out,v.point,ink(v),[v.time/period+offset,0,0,0]);
+        for (const v of [a,b]) add(out,v.point,ink(v));
+        for (const side of [-1,1,2,-1,2,-2]) {
+          const [here,other]=Math.abs(side)===1 ? [a,b] : [b,a];
+          add(halo,here.point,[0,0,0],[...other.point,here.vertical],side);
+        }
         const delta=b.point.map((value,k)=>value-a.point[k]);
-        add(motion,a.point,mix(ink(a),[1,1,1],.18),[...delta,a.time/period+offset],(b.time-a.time)/period);
+        add(motion,a.point,mix(ink(a),[1,1,1],.30),[...delta,a.time/total+offset],(b.time-a.time)/total);
+        motion.push(1/duration);
       }
     }
-    return { lines:out, motion };
+    return { lines:out, motion, halo };
   }
   if (id === 'freezing' || id === 'wet') {
     const wet=id==='wet', stride=density<.7 ? 3 : density<1.3 && !wet ? 2 : 1;

@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=volume-ground-2">
-  <script src="app.js?v=volume-ground-2" type="module"></script>
+  <script src="app.js?v=volume-horizon" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -379,6 +379,7 @@
           <label>濃さ <input type="range" id="volume-opacity" min="5" max="100" step="1"><output id="volume-opacity-out"></output></label>
           <label><span id="volume-density-label">密度</span> <input type="range" id="volume-density" min="25" max="200" step="5"><output id="volume-density-out"></output></label>
           <div id="volume-colors"></div>
+          <label id="volume-halo-control"><input type="checkbox" id="volume-halo" checked> 鉛直風の光の縁</label>
           <label id="volume-wet-control" hidden>湿数の上限 <input type="number" id="volume-threshold" value="3" min="0" max="30" step="0.5"> ℃</label>
         </div>
         <h3>地表・視点</h3>
@@ -388,13 +389,13 @@
         <small id="volume-ground-info"></small>
         <label><input type="checkbox" id="volume-solar" checked> 太陽・日照</label>
         <small id="volume-sun-info"></small>
-        <label><input type="checkbox" id="volume-relief"> 高さを強調</label>
+        <label>高さの倍率 <select id="volume-relief" aria-label="高さの倍率"><option value="1">実寸（1倍）</option><option value="2">2倍</option><option value="5">5倍</option><option value="10">10倍</option><option value="20">20倍</option><option value="50">50倍</option></select></label>
         <h3>中心地点</h3>
         <label>地表からの高さ <input type="range" id="volume-height" value="1500" min="0" max="9500" step="100"></label>
         <div id="volume-key"></div>
         <details><summary>操作・データの読み方</summary>
-          <p>ドラッグで移動、Shift＋ドラッグか右ドラッグで回転・傾斜、ホイールでズーム。ダブルクリックでその地点に寄ります。タッチは2本指で拡大・回転・傾斜できます。</p>
-          <p>表示時刻の流線はモデルの東西風・南北風と、気圧面の鉛直流から換算した上昇・下降速度で計算します。成分が欠ける区間で線を止めます。光点は流れを早送りで示します。通常は縦横同じ縮尺です。湿潤域の境界は気温と相対湿度から求めた湿数の指定値、赤い面は気温0 ℃です。</p>
+          <p>ドラッグで移動、Shift・Ctrl＋ドラッグまたは右ドラッグで回転・傾斜（上へ引くと水平線、下へ引くと真上から見る視点へ）、ホイールでズーム。ダブルクリックでその地点に寄ります。タッチは2本指で拡大・回転・傾斜できます。</p>
+          <p>表示時刻の流線はモデルの東西風・南北風と、気圧面の鉛直流から換算した上昇・下降速度で計算します。成分が欠ける区間で線を止めます。光点は各流線の始点から終点まで進み、繰り返します。高さの倍率を上げると、地形や流線の高低差を強調できます。地点の高度と風速は実寸の値です。湿潤域の境界は気温と相対湿度から求めた湿数の指定値、赤い面は気温0 ℃です。</p>
           <p>地形には国土地理院の標高を使い、未提供域はモデル標高で補います。等圧線は海面更正気圧です。街区まで拡大すると建物の外形と高さを立体表示します。高さには推定値を含み、建物の周囲の風は予報モデルの解像度です。</p>
           <p>太陽の方位と高度は中心地点・予報日時から計算し、実時間と同じ速さで進みます。夜間も地図を読める明るさを保ちます。</p>
           <p>降水粒子は推定です。地上降水のある格子で厚さが最大の湿潤層（湿数3 ℃以下）の中ほどから地表までを描き、高度ごとの気温とその上の暖気・寒気から降水相を判定します。</p>

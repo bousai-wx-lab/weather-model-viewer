@@ -1,8 +1,8 @@
-import { groundMap,loadElevation,paintImagery,pressureOverlay } from './volume-ground.js?v=volume-ground-2';
+import { groundMap,loadElevation,paintImagery,pressureOverlay } from './volume-ground.js?v=volume-horizon';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-ground-2';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
-import { atHeight, clamp, columnAt, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=volume-ground-2';
-import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=volume-ground-2';
+import { atHeight, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=volume-horizon';
+import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=volume-horizon';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -37,8 +37,11 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
     get('sun-info').textContent=sun ? solarTime.format(ms)+' JST · 方位 '+Math.round((Math.atan2(sun[0],sun[1])*deg+360)%360)+'° · 高度 '+(Math.asin(sun[2])*deg).toFixed(1)+'°' : '';
   }
   function surfaceHeight(point) {
-    const h=scene?.dem?.(point);
-    return Number.isFinite(h) ? h : data ? gridSample(data.surfaceGrid,point)(data.elevation) : NaN;
+    for (const band of scene?.bands ?? []) {
+      const h=band.dem?.(point);
+      if (Number.isFinite(h)) return h;
+    }
+    return data ? gridSample(data.surfaceGrid,point)(data.elevation) : NaN;
   }
   function focusHeight() {
     const h=surfaceHeight([view.lon,view.lat]);
@@ -46,30 +49,34 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
   }
   function stopGround() {
     if (!scene) return;
-    scene.controller.abort(); scene.imagery?.abort(); scene.cityLoad?.abort();
-    clearTimeout(scene.paintTimer);
+    scene.controller.abort(); scene.cityLoad?.abort();
+    for (const band of scene.bands) {
+      band.imagery?.abort();
+      clearTimeout(band.paintTimer);
+    }
     scene=null;
   }
-  function paintGround() {
-    if (!scene) return;
-    const {map,image,composite}=scene;
+  function paintGround(band) {
+    const {map,image,composite}=band;
     const ctx=composite.getContext('2d');
     ctx.drawImage(image,0,0);
-    if (get('pressure').checked) {
-      scene.pressure ??=pressureOverlay(map,data);
-      ctx.drawImage(scene.pressure,0,0);
+    if (get('pressure').checked && band.weather) {
+      band.pressure ??=pressureOverlay(map,data);
+      ctx.drawImage(band.pressure,0,0);
     }
-    graphics.setBasemap(composite);
-    refresh();
+    graphics.setBasemap(composite,band.index);
   }
-  function queueGround(target) {
-    if (scene!==target || target.paintTimer) return;
-    target.paintTimer=setTimeout(()=>{target.paintTimer=0; if (scene===target) paintGround();},160);
+  function queueGround(band) {
+    if (band.paintTimer) return;
+    band.paintTimer=setTimeout(()=>{
+      band.paintTimer=0;
+      if (scene?.bands.includes(band)) {paintGround(band);refresh();}
+    },160);
   }
   function mapStatus() {
     if (!scene) return;
     const status=[];
-    if (scene.imageryMissing) status.push('地図タイル未取得 · 簡易地図を表示');
+    if (scene.bands[0].imageryMissing) status.push('地図タイル未取得 · 簡易地図を表示');
     if (get('buildings').checked) {
       if (view.radius>sceneBuildingLimit) status.push('拡大すると建物を表示');
       else if (scene.buildingStatus) status.push(scene.buildingStatus);
@@ -79,16 +86,21 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
   }
   function changeMap() {
     if (!scene) return;
-    const target=scene, style=get('map').value, ctx=target.image.getContext('2d');
-    target.imagery?.abort();
-    const request=new AbortController();
-    target.imagery=request; target.imageryMissing=false;
-    ctx.drawImage(target.fallback,0,0); paintGround(); mapStatus();
-    let received=false;
-    paintImagery(target.map,style,ctx,request.signal,()=>{received=true;queueGround(target);}).then(()=>{
-      if (scene!==target || request.signal.aborted) return;
-      target.imageryMissing=!received && style!=='simple'; mapStatus();
-    });
+    const style=get('map').value;
+    for (const band of scene.bands) {
+      band.imagery?.abort();
+      const request=new AbortController();
+      band.imagery=request; band.imageryMissing=false;
+      const ctx=band.image.getContext('2d');
+      ctx.drawImage(band.fallback,0,0);
+      paintGround(band);
+      let received=false;
+      paintImagery(band.map,style,ctx,request.signal,()=>{received=true;queueGround(band);}).then(()=>{
+        if (request.signal.aborted) return;
+        band.imageryMissing=!received && style!=='simple'; mapStatus();
+      });
+    }
+    refresh(); mapStatus();
   }
   function uploadBuildings() {
     if (!scene?.buildings) return;
@@ -104,7 +116,7 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
     const request=new AbortController();
     target.cityLoad=request; target.buildingStatus='建物を読み込み中…'; mapStatus();
     try {
-      const shapes=await loadBuildings(target.map,grid,request.signal);
+      const shapes=await loadBuildings(target.bands[0].map,grid,request.signal);
       if (scene!==target || request.signal.aborted) return;
       target.buildings=shapes; target.buildingStatus=shapes.length ? '建物の高さは推定を含みます' : 'この範囲の建物データなし';
       uploadBuildings();
@@ -112,7 +124,7 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
     mapStatus();
   }
   get('map').onchange=changeMap;
-  get('pressure').onchange=paintGround;
+  get('pressure').onchange=()=>{scene?.bands.forEach(paintGround);refresh();};
   get('buildings').onchange=buildings;
   get('solar').onchange=()=>{updateSun();refresh();};
   get('relief').onchange=()=>cameraChanged();
@@ -120,7 +132,7 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
   const message = value => { get('message').textContent = value; get('message').hidden = !value; };
 
   function render() {
-    if (dialog.open && graphics) graphics.render(view,grid,layers,elapsed);
+    if (dialog.open && graphics) graphics.render(view,grid,layers,elapsed,scene?.bands);
   }
   function animate(now) {
     animation = 0;
@@ -157,6 +169,15 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
       const ramp = entry('');
       ramp.className = 'volume-ramp';
       ramp.style.background = 'linear-gradient(90deg,'+layers.wind.colors.join(',')+')';
+      if (layers.wind.halo) {
+        const key=entry('');
+        key.className='volume-phase-key';
+        for (const [name,color] of [['上昇','#ff611a'],['ほぼ水平','#47fa6b'],['下降','#338fff']]) {
+          const item=document.createElement('span'),swatch=document.createElement('i');
+          swatch.style.background=color; item.append(swatch,name); key.append(item);
+        }
+        entry('光の縁 · 緑は鉛直風速 ±1 cm/s 以内');
+      }
     }
     if (layers.rain.on) {
       const list=entry('');
@@ -176,11 +197,18 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
   }
   function buildLayer(id) {
     if (!grid || !layers[id].on) return;
-    const vertices = weatherGeometry(id,grid,layers[id],data.levels,get('threshold').valueAsNumber);
-    const primary = id === 'wind' ? vertices.lines : vertices;
-    counts[id] = primary.length / 11;
-    graphics.upload(id,primary,modes[id]);
-    if (id === 'wind') graphics.upload('windMotion',vertices.motion,'POINTS');
+    counts[id]=0;
+    for (const band of scene?.bands ?? []) {
+      if (!band.weather) continue;
+      const vertices=weatherGeometry(id,band.grid,layers[id],data.levels,get('threshold').valueAsNumber,band.inner);
+      const primary=id==='wind' ? vertices.lines : vertices;
+      counts[id]+=primary.length/11;
+      graphics.upload(id,primary,modes[id],band.index);
+      if (id==='wind') {
+        graphics.upload('windMotion',vertices.motion,'POINTS',band.index);
+        graphics.upload('halo',vertices.halo,'TRIANGLES',band.index);
+      }
+    }
   }
   function showStyle() {
     const id=editor.value, style=layers[id], colors=get('colors');
@@ -193,6 +221,7 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
     get('density').value=Math.round(style.density*100);
     for (const key of ['opacity','density']) get(key+'-out').value=get(key).value+'%';
     get('wet-control').hidden=id!=='wet';
+    get('halo-control').hidden=id!=='wind';
     colors.replaceChildren();
     style.colors.forEach((value,i)=>{
       const label=document.createElement('label'), input=document.createElement('input');
@@ -217,6 +246,8 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
       readout(); legend(); refresh();
     };
   }
+  layers.wind.halo=get('halo').checked;
+  get('halo').onchange=()=>{layers.wind.halo=get('halo').checked;legend();refresh();};
   editor.onchange=showStyle;
   for (const key of ['opacity','density']) get(key).oninput=()=>{
     layers[editor.value][key]=get(key).valueAsNumber/100;
@@ -277,22 +308,45 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
   function rebuild() {
     if (!data || !dialog.open) return;
     stopGround();
-    grid=volumeGrid(data,view.lon,view.lat,view.radius*1.42);
-    const size=canvas.clientWidth*(devicePixelRatio||1)>700 ? 2048 : 1024;
-    const map=groundMap(grid,size), fallback=baseImage(grid,context.geometry,size);
-    const image=document.createElement('canvas'),composite=document.createElement('canvas');
-    image.width=image.height=composite.width=composite.height=size;
-    const target={controller:new AbortController(),map,fallback,image,composite};
+    graphics.clear();
+    const nearRadius=view.radius*1.42;
+    grid=volumeGrid(data,view.lon,view.lat,nearRadius);
+    const target={controller:new AbortController(),bands:[]};
     scene=target;
-    graphics.upload('terrain',terrainMesh(grid,surfaceHeight,64),'TRIANGLES');
+    function addBand(g,size,weather,inner,world=false) {
+      const index=target.bands.length, map=groundMap(g,size);
+      const fallback=baseImage(g,context.geometry,size);
+      const image=document.createElement('canvas'),composite=document.createElement('canvas');
+      image.width=image.height=composite.width=composite.height=size;
+      const band={grid:g,index,map,fallback,image,composite,weather,inner};
+      target.bands.push(band);
+      const elevation=world ? ()=>0 : point=>surfaceHeight(point)||0;
+      graphics.upload('terrain',terrainMesh(g,elevation,world ? 128 : 64),'TRIANGLES',index);
+      if (!world) loadElevation(map,target.controller.signal).then(dem=>{
+        if (scene!==target) return;
+        band.dem=dem;
+        graphics.upload('terrain',terrainMesh(g,elevation,index===0 ? 144 : 64),'TRIANGLES',index);
+        if (index===0) {focusHeight();uploadBuildings();readout();}
+        refresh();
+      });
+    }
+    addBand(grid,canvas.clientWidth*(devicePixelRatio||1)>700 ? 2048 : 1024,true);
+    // Concentric maps cover the near field at street resolution and the
+    // distance at regional resolution. A full sphere fills the far horizon.
+    let previous=grid;
+    for (let radius=nearRadius*4;radius<3500;radius*=4) {
+      const g=volumeGrid(data,grid.lon,grid.lat,radius,17);
+      addBand(g,1024,true,[previous.step*(previous.nx-1)/2,previous.step*(previous.ny-1)/2]);
+      previous=g;
+    }
+    // Cover the remaining model domain even when the next LOD is very broad.
+    if (previous.step*(previous.ny-1)/2<3500) {
+      const g=volumeGrid(data,grid.lon,grid.lat,4500,25);
+      addBand(g,1024,true,[previous.step*(previous.nx-1)/2,previous.step*(previous.ny-1)/2]);
+    }
+    addBand({lon:0,lat:0,kx:KM_LAT,nx:65,ny:33,step:360*KM_LAT/64},512,false,null,true);
     graphics.upload('sun',[0,0,0,1,.9,.64,0,0,0,0,0],'POINTS');
-    focusHeight(); changeMap(); buildings();
-    loadElevation(map,target.controller.signal).then(dem=>{
-      if (scene!==target) return;
-      target.dem=dem;
-      graphics.upload('terrain',terrainMesh(grid,surfaceHeight,144),'TRIANGLES');
-      focusHeight(); uploadBuildings(); readout(); refresh();
-    });
+    focusHeight();changeMap();buildings();
     for (const id of Object.keys(layers)) buildLayer(id);
     readout(); legend(); refresh();
   }
@@ -305,7 +359,7 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
     }
     view.radius=clamp(view.radius,minRadius,maxRadius);
     view.pitch=clamp(view.pitch,.13,1.54);
-    view.exaggeration=get('relief').checked ? clamp(view.radius/19,1,42) : 1;
+    view.exaggeration=Number(get('relief').value);
     focusHeight(); updateSun(); mapStatus();
     get('scale').textContent='方位 '+(Math.round((360-view.yaw*deg%360)%360)%360)+'° · 高さ ×'+view.exaggeration.toFixed(1);
     readout(); refresh();
@@ -331,25 +385,13 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
     const rect=canvas.getBoundingClientRect();
     const h=(2*(clientX-rect.left)-rect.width)/rect.height/2.7;
     const v=(1-2*(clientY-rect.top)/rect.height)/2.7;
-    const sin=Math.sin(view.pitch), cos=Math.cos(view.pitch);
-    if (sin-v*cos<.12) return null;
-    let height=surfaceHeight([view.lon,view.lat]) || 0, point;
-    for (let i=0;i<3;i++) {
-      const z=(height-view.focusHeight)*view.exaggeration/1000;
-      const north=(v*(2.15*view.radius-z*sin)-z*cos)/(sin-v*cos);
-      const east=h*(2.15*view.radius+north*cos-z*sin);
-      point=[view.lon+(east*Math.cos(view.yaw)-north*Math.sin(view.yaw))/kmLongitude(view.lat),
-        view.lat+(east*Math.sin(view.yaw)+north*Math.cos(view.yaw))/KM_LAT];
-      height=surfaceHeight(point);
-      if (!Number.isFinite(height)) return null;
-    }
-    return point;
+    return groundIntersection(view,h,v,surfaceHeight);
   }
   canvas.onwheel=e=>{
     e.preventDefault();
     const before=groundPoint(e.clientX,e.clientY);
     view.radius=clamp(view.radius*Math.exp(clamp(e.deltaY,-200,200)*.0025),minRadius,maxRadius);
-    view.exaggeration=get('relief').checked ? clamp(view.radius/19,1,42) : 1;
+    view.exaggeration=Number(get('relief').value);
     focusHeight();
     const after=groundPoint(e.clientX,e.clientY);
     if (before && after) { view.lon+=before[0]-after[0]; view.lat+=before[1]-after[1]; }
@@ -381,9 +423,9 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
       view.yaw=gesture.yaw+Math.atan2(ax*by-ay*bx,ax*bx+ay*by);
       const da=a[1]-gesture.a[1],db=b[1]-gesture.b[1];
       const tilt=da*db>0 ? Math.sign(da)*Math.min(Math.abs(da),Math.abs(db)) : 0;
-      view.pitch=gesture.pitch-tilt*.006;
-    } else if (e.shiftKey || (e.buttons & 2)) {
-      view.yaw-=dx*.007; view.pitch-=dy*.006;
+      view.pitch=gesture.pitch+tilt*.006;
+    } else if (e.shiftKey || e.ctrlKey || (e.buttons & 2)) {
+      view.yaw-=dx*.007; view.pitch+=dy*.006;
     } else {
       const from=groundPoint(...prev), to=groundPoint(x,y);
       if (from && to) { view.lon+=from[0]-to[0]; view.lat+=from[1]-to[1]; }
@@ -396,7 +438,7 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
   canvas.onkeydown=e=>{
     const motion={ArrowLeft:[50,0],ArrowRight:[-50,0],ArrowUp:[0,50],ArrowDown:[0,-50]}[e.key];
     if (motion) {
-      if (e.shiftKey) { view.yaw+=motion[0]*.003; view.pitch+=motion[1]*.003; }
+      if (e.shiftKey) { view.yaw+=motion[0]*.003; view.pitch-=motion[1]*.003; }
       else pan(...motion);
       e.preventDefault(); cameraChanged();
     } else if (['+','=','-'].includes(e.key)) { e.preventDefault(); zoom(e.key==='-'?1.3:1/1.3); }

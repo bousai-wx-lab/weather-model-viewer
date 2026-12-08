@@ -396,7 +396,7 @@ function midpoint(a, b) {
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 }
 
-function drawContour(context, pixels, closed) {
+export function drawContour(context, pixels, closed) {
   const last = pixels.length - 1;
   if (closed && last > 1) {
     context.moveTo(...midpoint(pixels[last], pixels[0]));
