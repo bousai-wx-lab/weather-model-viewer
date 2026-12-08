@@ -1,8 +1,8 @@
-import { WeatherMap } from './map.js?v=snow-indigo-plum';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=snow-indigo-plum';
+import { WeatherMap } from './map.js?v=upper-snow-phase';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=upper-snow-phase';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-omega';
-import { createCrossSection, sectionRoute } from './cross-section.js?v=snow-indigo-plum';
-import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, reading } from './layers.js?v=snow-indigo-plum';
+import { createCrossSection, sectionRoute } from './cross-section.js?v=upper-snow-phase';
+import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, usesUpperSnow } from './layers.js?v=upper-snow-phase';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');
@@ -43,7 +43,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=cross-section-layers');
+const archiveModule = () => import('./archive.js?v=upper-snow-phase');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation'];
@@ -758,6 +758,10 @@ async function loadMapFields(request, key, signal) {
   const { model, element, end, level, domain } = request;
   if (end === model.run && needsElapsedTime(element)) return {};
   if (domain === 'indices') return loadIndexFields(request, key, signal);
+  if (usesUpperSnow(element)) {
+    const { upperSnowFrame } = await archiveModule();
+    return upperSnowFrame(key, model.run, end);
+  }
   if (model.archive) return model.archive.frame(level, element, end);
   const { mapFrame } = await archiveModule();
   return mapFrame(key, domain, model.run, level, element, end);

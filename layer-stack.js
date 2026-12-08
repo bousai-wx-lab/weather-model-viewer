@@ -1,4 +1,4 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall } from './layers.js?v=snow-indigo-plum';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=upper-snow-phase';
 import {
   EDITABLE_LAYER_COLORS, heightContourInterval, hasHighlightedContours, highlightedContourLegend,
   HUMIDITY_INTERVAL, ISOBAR_INTERVAL, isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_SPEED_INTERVAL,
@@ -24,8 +24,8 @@ const windOptions = [
 ];
 const options = {
   surface: [
-    filled('rain'), { ...filled('snow'), label: '降雪量（簡易版）' },
-    filled('rain_snow'), { ...filled('temperature'), name: '気温' }, filled('humidity'),
+    filled('rain'), filled('snow'), filled('snow_upper'), filled('precipitation_phase'), filled('rain_snow'),
+    { ...filled('temperature'), name: '気温' }, filled('humidity'),
     pressure, ...['cloud_total', ...cloudLevelFields, 'shortwave', 'rain_total', 'snow_total'].map(filled),
     pressureStamps,
     ...windOptions,
@@ -203,6 +203,10 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   function unavailable({ field }, domain, level, state) {
     const forecast = state?.[domain];
     if (!forecast) return 'この初期値では配信なし';
+    if (usesUpperSnow(field)) {
+      if (!state.upper) return '同じ初期値の上層データなし';
+      return forecast.archive?.reason(undefined, 'rain') ?? '';
+    }
     if (domain === 'indices') {
       const pressure = field.match(/_p(\d+)$/)?.[1];
       if (pressure && !forecast.levels?.[pressure]) return pressure + ' hPa はこの初期値で配信されていません。';
@@ -601,14 +605,14 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const position = forecast.frames.findIndex((frame) => frame.end === state.end);
     if (isPeriod && !forecast.rain_series) return { reason: '同じ初期値の積算データなし' };
     if (!isPeriod && !isForecastTime(forecast, state.key, state.end)) return { reason: '同じ対象時刻のデータなし' };
-    const end = !isPeriod && (isIndex || forecast.archive || position < 0) ? state.end : undefined;
+    const end = !isPeriod && (isIndex || usesUpperSnow(entry.field) || forecast.archive || position < 0) ? state.end : undefined;
     return { forecast, isPeriod, isIndex, position, request: { model: forecast, element: entry.field, level, end, domain: entry.domain } };
   }
 
   function prefetchRequests(state) {
     const requests = [];
     for (const entry of layers) {
-      if (entry === coast || entry.domain === 'indices' || !layerShown(entry)) continue;
+      if (entry === coast || entry.domain === 'indices' || usesUpperSnow(entry.field) || !layerShown(entry)) continue;
       const { request, isPeriod } = layerTarget(entry, state);
       if (!request || isPeriod || readFields(request)) continue;
       if (requests.some(({ model, element, level }) =>
@@ -708,7 +712,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
         if (end === state.end) return view.fields;
         if (isPeriod || (end === state.run && needsElapsedTime(entry.field))) return null;
         const at = forecast.frames.findIndex((frame) => frame.end === end);
-        if (isIndex || forecast.archive || at < 0) return readFields({ ...request, end });
+        if (isIndex || usesUpperSnow(entry.field) || forecast.archive || at < 0) return readFields({ ...request, end });
         const series = readFields({ ...request, end: undefined });
         return series ? elementFrame(forecast, at, entry.field, series) : null;
       },
@@ -737,7 +741,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (!hasData) return null;
     const source = isPeriod ? forecast.rain_series : level ? forecast.levels[level] : forecast.layers;
     const time = isPeriod ? range.join('-') : state.end;
-    const interpolated = state.key === 'msm' && !isPeriod && entry.domain !== 'surface' &&
+    const interpolated = state.key === 'msm' && !isPeriod && (entry.domain !== 'surface' || usesUpperSnow(entry.field)) &&
       (Date.parse(state.end) - Date.parse(state.run)) % 10_800_000 !== 0;
     return {
       ...appearance, id: entry.id, kind: entry.kind, element: entry.field, level, grid: fields.grid ?? forecast.grid,
@@ -809,7 +813,8 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   function describe(entry, view, scale) {
     if (!view) return entry.status.textContent;
     if (entry.field === 'rain') return '直前' + entry.interval + '時間の降水量（mm）';
-    if (entry.field === 'snow') return '直前' + entry.interval + '時間の降雪量（cm、推定）';
+    if (entry.field === 'snow' || entry.field === 'snow_upper') return '直前' + entry.interval + '時間の降雪量（cm、推定）';
+    if (entry.field === 'precipitation_phase') return '直前' + entry.interval + '時間に降水がある格子の推定';
     if (entry.field === 'rain_snow') return '直前' + entry.interval + '時間の降水量（mm）・降雪量（cm、推定）';
     if (view.periodLabel) return view.periodLabel;
     if (entry.field === 'pw') return '地表〜300 hPa · 推定（mm）';
@@ -861,7 +866,19 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
           note.textContent = detail;
           block.append(note);
         }
-        if (scale) {
+        if (scale?.labels) {
+          const categories = document.createElement('ul');
+          categories.className = 'phase-legend';
+          scale.labels.forEach((label, index) => {
+            const item = document.createElement('li');
+            const swatch = document.createElement('i');
+            swatch.style.backgroundColor = scale.colors[index];
+            swatch.setAttribute('aria-hidden', 'true');
+            item.append(swatch, label);
+            categories.append(item);
+          });
+          block.append(categories);
+        } else if (scale) {
           const addScale = (palette, title) => {
             if (title) {
               const label = document.createElement('small');

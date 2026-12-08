@@ -411,6 +411,9 @@ h1, h2, h3, p { margin: 0; }
 .overlay-legends-list > div { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--edge); }
 .overlay-legends-list strong, .overlay-legends-list small { display: block; }
 .overlay-legends-list small { color: var(--muted); font-size: inherit; }
+.phase-legend { display: flex; flex-wrap: wrap; gap: 3px 10px; margin: 4px 0 0; padding: 0; list-style: none; }
+.phase-legend li { display: flex; align-items: center; gap: 4px; }
+.phase-legend i { width: 9px; height: 9px; flex: none; border-radius: 2px; }
 .dense-legend > .legend-ticks { font-variant-numeric: tabular-nums; }
 .dense-legend > .legend-ticks span { min-width: 0; white-space: nowrap; }
 @container (max-width: 390px) {

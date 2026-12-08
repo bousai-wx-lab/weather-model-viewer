@@ -1,6 +1,7 @@
 export const MISSING = -32768;
 export const NO_CONVECTION_LEVEL = -32766;
 export const OUTSIDE_INDEX_DOMAIN = -32765;
+export const PRECIPITATION_PHASE = { NONE: 0, RAIN: 1, SLEET: 2, SNOW: 3, FREEZING_LOW: 4, FREEZING_HIGH: 5, ICE_PELLETS: 6 };
 // A warm grid cell is outside the snow palette, but its inputs need not be missing.
 const NO_SNOW = -32767;
 export const KNOTS_PER_MPS = 3600 / 1852;
@@ -65,7 +66,7 @@ export const ELEMENTS = {
     limits: [-20, -10, 0, 5, 10, 20, 25, 30, 35], extendsBelow: true,
   },
   snow: {
-    name: '降雪量（推定）', unit: 'cm', digits: 2, accumulated: true, positiveOnly: true, snowPattern: true,
+    name: '降雪（地上雪水比）', unit: 'cm', digits: 2, accumulated: true, positiveOnly: true, snowPattern: true,
     colors: ['#4e5895', '#3973b0', '#0092b1', '#00ada9', '#3ac67e', '#d0a3ff', '#ffacf1', '#ffcfde'],
     limits: [0, .5, 1, 2, 3, 5, 7, 10],
   },
@@ -121,6 +122,14 @@ export const ELEMENTS = {
 ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温', scale: 10 };
 ELEMENTS.upper_humidity = { ...ELEMENTS.humidity, name: '相対湿度' };
 ELEMENTS.rain_snow = { ...ELEMENTS.rain, name: '降水＆降雪' };
+ELEMENTS.snow_upper = { ...ELEMENTS.snow, name: '降雪（上空考慮）' };
+ELEMENTS.precipitation_phase = {
+  name: '降水相', scale: 1,
+  labels: ['雨', 'みぞれ', '雪', '着氷性の雨（低）', '着氷性の雨（高）', '凍雨'],
+  colors: ['#439bd5', '#58cdbb', '#e4f3ff', '#ffcb72', '#f76372', '#ac81ef'],
+  limits: [1, 2, 3, 4, 5, 6],
+};
+export const usesUpperSnow = (field) => field === 'snow_upper' || field === 'precipitation_phase';
 ELEMENTS.rain_total = { ...ELEMENTS.rain, name: '期間総降水量', limits: [0.1, 5, 10, 20, 50, 100, 200, 300] };
 ELEMENTS.snow_total = { ...ELEMENTS.snow, name: '期間総降雪量（推定）', snowPattern: false,
   colors: ['#fff5c8', '#ffe698', '#ffc956', '#ff9523', '#ed7328', '#d84b32', '#b92d37', '#871535'],
@@ -215,7 +224,7 @@ export function paletteColor({ colors, limits, extendsBelow, gradientTicks, near
 }
 
 const HOUR = 3_600_000;
-const INITIAL_NO_INTERVAL = new Set(['rain', 'snow', 'rain_snow', 'rain_total', 'snow_total', 'shortwave']);
+const INITIAL_NO_INTERVAL = new Set(['rain', 'snow', 'snow_upper', 'precipitation_phase', 'rain_snow', 'rain_total', 'snow_total', 'shortwave']);
 
 export function needsElapsedTime(element) {
   return INITIAL_NO_INTERVAL.has(element);
@@ -245,6 +254,21 @@ export function cellIndex(grid, [lon, lat]) {
   return { index: row * width + col, coordinates: [west + col * dx, south + row * dy] };
 }
 
+export function gridSample([west, south, dx, dy, width, height], [lon, lat]) {
+  const x = (lon - west) / dx;
+  const y = (lat - south) / dy;
+  if (x < -1e-6 || y < -1e-6 || x > width - 1 + 1e-6 || y > height - 1 + 1e-6) return () => NaN;
+  const col = Math.min(width - 2, Math.max(0, Math.floor(x)));
+  const row = Math.min(height - 2, Math.max(0, Math.floor(y)));
+  const fx = Math.min(1, Math.max(0, x - col));
+  const fy = Math.min(1, Math.max(0, y - row));
+  const i = row * width + col;
+  const cells = [i, i + 1, i + width, i + width + 1];
+  const weights = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy];
+  return (values) => values ? cells.reduce((value, cell, j) =>
+    weights[j] ? value + weights[j] * values[cell] : value, 0) : NaN;
+}
+
 const rainGrids = new WeakMap();
 
 export function rainGrid(frame, grid) {
@@ -265,7 +289,7 @@ export function snowGrid(precipitation, temperature) {
   return Float32Array.from(precipitation, (rain, i) => snowfall(rain, fieldAt(temperature, i)));
 }
 
-function snowfall(rain, celsius) {
+export function snowfall(rain, celsius) {
   if (celsius >= 2) return NO_SNOW;
   if (!Number.isFinite(celsius) || !(rain >= 0)) return MISSING;
   if (rain === 0) return 0;
@@ -415,13 +439,20 @@ export function reading(element, fields, cell, level) {
     return { label, value };
   }
   const sample = fields[element]?.[cell.index];
+  if (element === 'precipitation_phase') {
+    if (sample === PRECIPITATION_PHASE.NONE) return { label: '降水なし', value: null };
+    const label = ELEMENTS[element].labels[sample - 1];
+    return label ? { label, value: sample } : { label: '判定不能', value: null };
+  }
   if (sample === NO_CONVECTION_LEVEL) return { label: 'なし', value: null };
   if (sample === OUTSIDE_INDEX_DOMAIN) return { label: '算出範囲外', value: null };
-  if (element === 'snow' && fields.snow?.[cell.index] === NO_SNOW) return { label: '-', value: null };
+  if ((element === 'snow' || element === 'snow_upper') && sample === NO_SNOW) return { label: '-', value: null };
   const { scale, digits = 1, unit } = ELEMENTS[element];
   const value = fieldAt(fields[element], cell.index, scale);
   if (element === 'wet_area' && value === Infinity) return { label: '相対湿度 0%', value };
-  if ((element === 'snow' || element === 'snow_total') && value > 0 && value < .01) return { label: '<0.01 cm', value };
+  if ((element === 'snow' || element === 'snow_upper' || element === 'snow_total') && value > 0 && value < .01) {
+    return { label: '<0.01 cm', value };
+  }
   return { label: Number.isFinite(value) ? value.toFixed(digits) + ' ' + unit : '欠測', value };
 }
 

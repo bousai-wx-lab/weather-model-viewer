@@ -27,6 +27,7 @@
     "profile-thermodynamics.js",
     "release-allowlist.json",
     "release-manifest.json",
+    "scripts/build_terrain.py",
     "scripts/forecast.py",
     "scripts/package_pages.py",
     "scripts/privacy_gate.py",
@@ -35,7 +36,9 @@
     "section-geography.js",
     "section-geography.json",
     "sounding-cursor.png",
-    "style.css"
+    "style.css",
+    "terrain.json",
+    "upper-snow.js"
   ],
   "allowed_external_hosts": [
     "bousai-wx-lab.github.io",

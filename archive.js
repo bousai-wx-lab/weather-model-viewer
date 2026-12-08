@@ -47,6 +47,8 @@ const rainSeriesCache = new Map();
 const temperatureSeriesCache = new Map();
 const indexInputsCache = new Map();
 const indexFieldsCache = new Map();
+const upperSnowCache = new Map();
+const terrainCache = new Map();
 let worker;
 let requestId = 0;
 const requests = new Map();
@@ -669,6 +671,72 @@ export async function indexFrame(key, run, end, element, signal) {
     if (indexFieldsCache.size > 8) indexFieldsCache.delete(indexFieldsCache.keys().next().value);
   }
   return { [element]: fields[field] };
+}
+
+function terrainElevation(key, grid) {
+  return cached(terrainCache, 3, key, async () => {
+    const data = await cached(terrainCache, 3, 'terrain', async () => {
+      const response = await get(new URL('./terrain.json?v=gsi-demgm-8', import.meta.url));
+      if (!response.ok) throw new Error('実標高データを取得できませんでした。');
+      return response.json();
+    });
+    const model = data.models?.[key];
+    if (data.schema !== 1 || model?.grid?.length !== 6 || !grid.every((value, i) => value === model.grid[i]) ||
+        !Array.isArray(model.cells) || model.cells.length % 2) throw new Error('実標高の格子が一致しません。');
+    const values = new Int16Array(grid[4] * grid[5]);
+    let start = 0;
+    for (let i = 0; i < model.cells.length; i += 2) {
+      const end = model.cells[i];
+      const height = model.cells[i + 1];
+      if (!Number.isInteger(end) || end <= start || end > values.length || !Number.isInteger(height) ||
+          (height !== MISSING && (height < -500 || height > 9000))) throw new Error('実標高の格子が不正です。');
+      values.fill(height, start, end);
+      start = end;
+    }
+    if (start !== values.length) throw new Error('実標高の格子が途中で途切れています。');
+    return values;
+  });
+}
+
+function calculateSnowFields(input) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./upper-snow.js?v=upper-snow-phase', import.meta.url), { type: 'module' });
+    function finish(callback, result) {
+      clearTimeout(timeout);
+      worker.terminate();
+      callback(result);
+    }
+    const fail = () => finish(reject, new Error('降雪（上空考慮）と降水相を計算できませんでした。'));
+    const timeout = setTimeout(fail, 15000);
+    worker.onmessage = ({ data }) => finish(resolve, data);
+    worker.onerror = worker.onmessageerror = fail;
+    worker.postMessage(input);
+  });
+}
+
+export function upperSnowFrame(key, run, end) {
+  return cached(upperSnowCache, 5, [key, run, end].join('/'), async () => {
+    if (end === run) return {};
+    const { surface, upper } = await getMapRun(key, run);
+    if (!surface?.archive.meta.times.includes(end) || !upper ||
+        !sourceBracket(upper.archive.meta.times, end, upper.interval, key === 'msm').length) {
+      throw new Error('同じ初期値・予報時刻の地上と上層のデータがそろっていません。');
+    }
+    const namesAt = (p) => [variable('upper_temperature', p), variable('height', p)];
+    const levels = upper.archive.spec.levels.filter((p) => namesAt(p).every((name) => upper.archive.meta.variables.has(name)));
+    if (!LEVELS.every((p) => levels.includes(p))) throw new Error('上層の気温と高度がそろっていません。');
+    const groundNames = ['precipitation', 'temperature_2m'].filter((name) => surface.archive.meta.variables.has(name));
+    if (!groundNames.includes('precipitation')) throw new Error('この予報時刻に降水量がありません。');
+    const [ground, air, elevation] = await Promise.all([
+      weatherGrid(key, surface, groundNames, end),
+      weatherGrid(key, upper, levels.flatMap(namesAt), end, key === 'msm'),
+      terrainElevation(key, surface.grid),
+    ]);
+    const fields = await calculateSnowFields({ grid: surface.grid, upperGrid: upper.grid, air, levels, elevation,
+      heightFactor: UPPER.height[4], rain: quantize(ground.precipitation, SURFACE.rain),
+      temperature: ground.temperature_2m ? quantize(ground.temperature_2m, SURFACE.temperature) : null });
+    return { ...fields, grid: surface.grid };
+  });
 }
 
 export async function crossSectionFields(key, run, end, signal) {

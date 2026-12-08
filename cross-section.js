@@ -1,5 +1,5 @@
 import { gridContours, paintUpperContours } from './overlays.js?v=cross-section-layers';
-import { cellIndex, elementScale, paletteColor } from './layers.js?v=snow-indigo-plum';
+import { cellIndex, elementScale, gridSample, paletteColor } from './layers.js?v=upper-snow-phase';
 import { dewPoint, potentialTemperature, pressureAtElevation } from './profile-thermodynamics.js?v=cross-section-wind';
 import { sectionGeography } from './section-geography.js?v=cross-section-layers';
 
@@ -66,21 +66,6 @@ function localCourse(normal, [lon, lat]) {
   const north = [-Math.sin(y) * Math.cos(x), -Math.sin(y) * Math.sin(x), Math.cos(y)];
   // For a unit path normal, the forward tangent is normal × the local vertical.
   return [dot(normal, north), -dot(normal, east)];
-}
-
-function gridSample([west, south, dx, dy, width, height], [lon, lat]) {
-  const x = (lon - west) / dx;
-  const y = (lat - south) / dy;
-  if (x < -1e-6 || y < -1e-6 || x > width - 1 + 1e-6 || y > height - 1 + 1e-6) return () => NaN;
-  const col = Math.min(width - 2, Math.max(0, Math.floor(x)));
-  const row = Math.min(height - 2, Math.max(0, Math.floor(y)));
-  const fx = Math.min(1, Math.max(0, x - col));
-  const fy = Math.min(1, Math.max(0, y - row));
-  const i = row * width + col;
-  const cells = [i, i + 1, i + width, i + width + 1];
-  const weights = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy];
-  return (values) => values ? cells.reduce((value, cell, j) =>
-    weights[j] ? value + weights[j] * values[cell] : value, 0) : NaN;
 }
 
 function pressureBlend(above, below, pressure, logarithm = Math.log(pressure)) {

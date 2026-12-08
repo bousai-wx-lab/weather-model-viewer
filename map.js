@@ -1,5 +1,5 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=marine-sounding';
-import { elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=snow-indigo-plum';
+import { elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=upper-snow-phase';
 import {
   EDITABLE_LAYER_COLORS, fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
   isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
@@ -98,7 +98,7 @@ function rasterize(grid, element, fields, spec, thermal, hideMissing) {
       pixels.data[target + 1] = (rgb >> 8) & 255;
       pixels.data[target + 2] = rgb & 255;
       pixels.data[target + 3] = Number.isFinite(value) ? 255 : 163;
-      if (field === 'snow' && Number.isFinite(value)) {
+      if ((field === 'snow' || field === 'snow_upper') && Number.isFinite(value)) {
         snowPixels ??= context.createImageData(width, height);
         snowPixels.data[target + 3] = 255;
       }
