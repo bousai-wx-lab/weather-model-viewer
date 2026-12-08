@@ -42,7 +42,10 @@
     "sounding-cursor.png",
     "style.css",
     "terrain.json",
-    "upper-snow.js"
+    "upper-snow.js",
+    "volume-data.js",
+    "volume-render.js",
+    "volume-viewer.js"
   ],
   "allowed_external_hosts": [
     "bousai-wx-lab.github.io",

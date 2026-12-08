@@ -1131,6 +1131,7 @@ function renderSectionControls() {
 }
 
 function renderAnalysisModes() {
+  if (byId('volume-mode')) byId('volume-mode').disabled = !activePane().timeFrames.length;
   const unavailable = !shownPanes().some((pane) => pane.timeFrames.length > 0);
   for (const button of [soundingButton, sectionButton]) {
     button.disabled = unavailable;
@@ -1830,6 +1831,21 @@ toolsButton.addEventListener('click', (event) => {
   if (event.detail === 0) mapCountControl.focus();
 });
 window.addEventListener('resize', () => { if (toolsOpen()) positionToolsPanel(); });
+
+let volumeViewer;
+byId('volume-mode')?.addEventListener('click', async () => {
+  const pane = activePane();
+  if (!pane.timeFrames[pane.index]) return;
+  if (toolsOpen()) toolsPanel.hidePopover();
+  stopPlayback();
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=volume-1');
+  volumeViewer ??= createVolumeViewer(byId('volume-dialog'), async (key, run, end, signal) =>
+    (await archiveModule()).crossSectionFields(key, run, end, signal), municipalityAt);
+  const { lon, lat } = pane.map.view;
+  volumeViewer.open({ key: pane.modelKey, run: pane.model.run, index: pane.index,
+    frames: pane.timeFrames, label: MODEL[pane.modelKey].label, formatTime: jst,
+    point: pane.map.pin ?? [lon, lat], geometry: mapGeometry });
+});
 
 curveButton.addEventListener('click', () => {
   if (toolsOpen()) toolsPanel.hidePopover();

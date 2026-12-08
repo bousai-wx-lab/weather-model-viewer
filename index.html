@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=draw-symbols-arrows">
-  <script src="app.js?v=draw-symbols-arrows" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=volume-1">
+  <script src="app.js?v=volume-1" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -65,6 +65,7 @@
         </div>
         <button id="sounding-mode" class="header-sounding" type="button" aria-pressed="false" aria-controls="profile-dialog" title="地図上で鉛直分布を見る地点を選択" disabled>Sounding <span>鉛直分布</span></button>
         <button id="section-mode" class="header-section" type="button" aria-pressed="false" aria-controls="section-dialog" title="地図上で断面の始点と終点を選択" disabled>Cross section <span>鉛直断面</span></button>
+        <button id="volume-mode" class="header-section" type="button" aria-haspopup="dialog" aria-controls="volume-dialog" disabled>3D Viewer <span>立体表示</span></button>
         <button id="curve-mode" class="header-section" type="button" aria-pressed="false" aria-controls="curve-toolbar">Draw <span>作図</span></button>
       </div>
       <button id="help-open" type="button" aria-haspopup="dialog">使い方・出典</button>
@@ -354,6 +355,42 @@
       </section>
     </section>
   </main>
+  <dialog id="volume-dialog" aria-labelledby="volume-title">
+    <header class="volume-head">
+      <h2 id="volume-title">3D Viewer</h2><strong id="volume-model"></strong>
+      <select id="volume-time" aria-label="3D予報時刻"></select>
+      <button id="volume-close" type="button" aria-label="3D Viewerを閉じる">×</button>
+    </header>
+    <div class="volume-body">
+      <div class="volume-stage">
+        <canvas id="volume-canvas" tabindex="0" aria-label="気象の立体地図。矢印キーで移動、Shiftと矢印キーで回転、プラスとマイナスでズーム"></canvas>
+        <div class="volume-site"><strong id="volume-location"></strong><span id="volume-reading"></span></div>
+        <div id="volume-message" role="status" hidden></div>
+        <div class="volume-nav">
+          <button id="volume-in" aria-label="拡大">＋</button><button id="volume-out" aria-label="縮小">−</button>
+          <button id="volume-north" title="北を上に戻す">北↑</button><button id="volume-home">初期視点</button>
+        </div>
+        <div id="volume-scale"></div>
+      </div>
+      <aside class="volume-controls" aria-label="3D表示の設定">
+        <h3>表示する要素</h3><div id="volume-layers"></div>
+        <div id="volume-format"><label>調整する要素 <select id="volume-edit"></select></label>
+          <label>濃さ <input type="range" id="volume-opacity" min="5" max="100" step="1"><output id="volume-opacity-out"></output></label>
+          <label><span id="volume-density-label">密度</span> <input type="range" id="volume-density" min="25" max="200" step="5"><output id="volume-density-out"></output></label>
+          <div id="volume-colors"></div>
+          <label id="volume-wet-control" hidden>湿数の上限 <input type="number" id="volume-threshold" value="3" min="0" max="30" step="0.5"> ℃</label>
+        </div>
+        <h3>中心地点</h3>
+        <label>地表からの高さ <input type="range" id="volume-height" value="1500" min="0" max="9500" step="100"></label>
+        <div id="volume-key"></div>
+        <details><summary>操作・データの読み方</summary>
+          <p>ドラッグで移動、Shift＋ドラッグか右ドラッグで回転・傾斜、ホイールでズーム。ダブルクリックでその地点に寄ります。タッチは2本指で拡大・回転・傾斜できます。</p>
+          <p>流線は表示時刻の風をたどります。鉛直流が欠測の区間は水平風を表示します。湿数は気温と露点の差、赤い面は気温0 ℃の面です。高度は気圧面の高度から補間し、地表はモデル標高を使います。</p>
+          <p>降水粒子は推定です。地上降水のある格子で厚さが最大の湿潤層（湿数3 ℃以下）の中ほどから地表までを描き、高度ごとの気温とその上の暖気・寒気から降水相を判定します。</p>
+        </details>
+      </aside>
+    </div>
+  </dialog>
   <dialog id="profile-dialog" aria-labelledby="profile-title">
     <div class="profile-header">
       <h2 id="profile-title">Sounding</h2>
