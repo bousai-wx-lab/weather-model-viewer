@@ -1,5 +1,5 @@
 import { WeatherMap } from './map.js?v=combined-snow-presets';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=combined-snow-presets';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=comparison-tooltips';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-omega';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=combined-snow-presets';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, usesUpperSnow } from './layers.js?v=combined-snow-presets';
@@ -82,7 +82,7 @@ const panelTemplate = byId('map-panel').cloneNode(true);
 const panes = [];
 let mapCount = 1;
 let panelIndex = 0;
-let cursorPane;
+let mapCursor;
 const shownPanes = () => panes.slice(0, mapCount);
 const activePane = () => panes[panelIndex];
 const timeSyncEnabled = () => mapCount > 1 && timeSync.getAttribute('aria-pressed') === 'true';
@@ -197,10 +197,7 @@ function createMapPane(number) {
     drawVersion: 0, runProblem: '', statusMessage: 'データを読み込み中', statusWarning: false,
   };
   pane.map = new WeatherMap(canvas, get('map-annotations'), get('scale'), {
-    hover: (point, pixels) => {
-      syncMapCursor(pane, point);
-      showHover(pane, point, pixels);
-    },
+    hover: (point) => syncMapCursor(pane, point),
     select: (point) => selectPoint(pane, point),
     immediateSelection: () => selectingSection(pane),
     reset: () => pane.map.resetView(),
@@ -257,9 +254,8 @@ function createMapPane(number) {
   get('terrain-style').addEventListener('change', () => updateBasemapLayers(pane));
   get('place-labels').addEventListener('change', (event) => pane.map.setPlaceLabels(event.currentTarget.checked));
   get('inspect').addEventListener('change', (event) => {
-    if (event.currentTarget.checked) return;
-    if (pointPane === pane) clearPoint(false);
-    showHover(pane, null);
+    if (!event.currentTarget.checked && pointPane === pane) clearPoint(false);
+    showHover(pane);
   });
   if (mapGeometry) pane.map.setGeometry(mapGeometry);
   if (number) pane.map.followView(panes[0].map);
@@ -566,7 +562,6 @@ function changeTime(pane, position) {
   pane.requestedEnd = frame.end;
   if (pane === activePane()) renderTimeSelection(pane);
   renderForecastSteps();
-  showHover(pane, null);
   paintSelectedFrame(pane);
   queueAdjacentFrames(pane);
 }
@@ -690,6 +685,13 @@ function paintSelectedFrame(pane) {
     get('map-message').textContent = forecasts ? '配信データなし' : '予報データを読み込み中';
   }
   get('map-message').hidden = Boolean(frame);
+  const layerSummary = get('map-layer-summary');
+  layerSummary.hidden = mapCount === 1;
+  if (!layerSummary.hidden) {
+    const names = stack.activeLayerNames().join('、') || '表示レイヤーなし';
+    if (layerSummary.textContent !== names) layerSummary.textContent = names;
+  }
+  showHover(pane);
   if (selectedPoint && pointPane === pane) renderPoint();
 }
 
@@ -808,7 +810,6 @@ function clearWeatherLayers(pane) {
   if (pane === activePane()) clearTimeout(seekTimeout);
   ++pane.drawVersion;
   if (pointPane === pane) clearPoint(false);
-  showHover(pane, null);
   pane.stack.clearLayers();
   paintSelectedFrame(pane);
   queueAdjacentFrames(pane);
@@ -816,23 +817,25 @@ function clearWeatherLayers(pane) {
 }
 
 function syncMapCursor(pane, point) {
-  if (mapCount < 2 || (!point && pane && cursorPane !== pane)) return;
-  cursorPane = point ? pane : undefined;
+  if (!point && pane && mapCursor?.pane !== pane) return;
+  mapCursor = point ? { pane, point } : undefined;
   for (const other of shownPanes()) {
     const { map, cursorMarker } = other;
-    if (!point || other === pane) {
-      cursorMarker.hidden = true;
-      continue;
+    const pixels = point && map.pixel(point);
+    cursorMarker.hidden = !pixels || other === pane ||
+      pixels[0] < 0 || pixels[1] < 0 || pixels[0] >= map.width || pixels[1] >= map.height;
+    if (!cursorMarker.hidden) {
+      cursorMarker.style.transform = 'translate(' + pixels[0] + 'px, ' + pixels[1] + 'px)';
     }
-    const [x, y] = map.pixel(point);
-    cursorMarker.hidden = x < 0 || y < 0 || x >= map.width || y >= map.height;
-    if (!cursorMarker.hidden) cursorMarker.style.transform = 'translate(' + x + 'px, ' + y + 'px)';
+    showHover(other, pixels);
   }
 }
 
-function showHover(pane, point, pixels) {
-  const { get, hover, canvas, views } = pane;
-  if (!point || !get('inspect').checked || selectingSounding(pane) || selectingSection(pane)) {
+function showHover(pane, pixels) {
+  const { get, hover, map, views } = pane;
+  const point = mapCursor?.point;
+  if (!point || pane.number >= mapCount || !get('inspect').checked ||
+    selectingSounding(pane) || selectingSection(pane)) {
     hover.hidden = true;
     return;
   }
@@ -844,9 +847,11 @@ function showHover(pane, point, pixels) {
   });
   hover.hidden = !values.length;
   if (!values.length) return;
-  hover.textContent = values.join('\n');
-  const x = Math.max(4, Math.min(pixels[0] + 15, canvas.clientWidth - hover.offsetWidth - 4));
-  const y = Math.max(4, Math.min(pixels[1] + 17, canvas.clientHeight - hover.offsetHeight - 4));
+  const text = values.join('\n');
+  if (hover.textContent !== text) hover.textContent = text;
+  const [anchorX, anchorY] = pixels ?? map.pixel(point);
+  const x = Math.max(4, Math.min(anchorX + 15, map.width - hover.offsetWidth - 4));
+  const y = Math.max(4, Math.min(anchorY + 17, map.height - hover.offsetHeight - 4));
   hover.style.transform = 'translate(' + x + 'px, ' + y + 'px)';
 }
 
@@ -931,7 +936,7 @@ function renderAnalysisModes() {
   for (const pane of panes) {
     const sounding = selectingSounding(pane);
     pane.canvas.classList.toggle('sounding-select', sounding);
-    if (sounding || selectingSection(pane)) pane.hover.hidden = true;
+    showHover(pane);
   }
 }
 

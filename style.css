@@ -351,6 +351,12 @@ h1, h2, h3, p { margin: 0; }
   box-shadow: 0 2px 6px #0004; font-variant-numeric: tabular-nums; white-space: nowrap;
   font-size: 17px; line-height: 1.2; font-weight: 700;
 }
+.map-layer-summary {
+  grid-column: 1 / -1; justify-self: start; max-width: 100%;
+  margin: 0; padding: 3px 6px; border: 1px solid #3a4857; border-radius: 5px;
+  background: #10161eef; color: #e4edf5;
+  font-size: 11px; line-height: 1.4; overflow-wrap: anywhere;
+}
 .map-period { font-weight: inherit; }
 .caption-model { color: var(--accent); }
 .map-time-note {

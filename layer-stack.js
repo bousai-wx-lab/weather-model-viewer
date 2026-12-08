@@ -923,6 +923,12 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     return views.filter(Boolean).reverse();
   }
 
+  function activeLayerNames() {
+    return layers.filter((entry) => entry !== coast && layerShown(entry)).map((entry) =>
+      entry.domain === 'upper' ? entry.level + ' hPa ' + entry.name : entry.name);
+  }
+
   updateOrder();
-  return { prepare, captureMap, prefetchRequests, isWaiting, clearLayers, replaceOverlays, matchesPreset, hasWeatherLayers: () => layers.length > 1 };
+  return { prepare, captureMap, prefetchRequests, isWaiting, clearLayers, replaceOverlays, matchesPreset,
+    activeLayerNames, hasWeatherLayers: () => layers.length > 1 };
 }

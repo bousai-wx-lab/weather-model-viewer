@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=upper-snow-phase">
-  <script src="app.js?v=combined-snow-presets" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=comparison-tooltips">
+  <script src="app.js?v=comparison-tooltips" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -223,6 +223,7 @@
               </div>
               <button id="reset" type="button" aria-label="全国表示" title="全国表示">全国</button>
             </div>
+            <p id="map-layer-summary" class="map-layer-summary" hidden></p>
           </div>
           <div id="map-message" class="map-message" role="status">予報データを読み込み中</div>
           <div id="hover" class="map-hover" hidden aria-hidden="true"></div>
@@ -493,7 +494,7 @@
   <dialog id="help" aria-labelledby="help-title">
     <div class="dialog-heading"><h2 id="help-title">使い方とデータの出典</h2><button type="button" id="help-close" aria-label="閉じる">×</button></div>
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。ヘッダーの |&lt; と &gt;| は最初・最後の予報時刻、3h&lt; と &gt;3h は予報がある場合に3時間前・後へ移動します。スライダーや左右キーでも時刻を切り替えられます。地図をクリックまたはタップすると、表示中の気象レイヤーを、最も近い格子の時系列で表示します。</p>
-    <p>「Tools」のマルチビューで最大3枚の地図を並べられます。左の操作パネル上部の細い線で対象を選ぶと、その地図のモデルと初期値を設定できます。「Sync」がオンの間は、全画面の予報対象時刻が連動します。同じ時刻の配信がない地図には、最も近い予報と同期先の時刻を表示します。ヘッダーの前・次、再生・停止は常に全画面に適用されます。「Sync」をオフにすると、各地図がそれぞれの時刻から進みます。地図内の矢印と再生・停止は、その地図だけを操作します。「Match」は、同じ初期値とFTの予報がある地図を1枚目に揃えます。地図の位置と拡大率は連動します。マウスを地図に置くと、ほかの地図の同じ地点に青灰色の目印が出ます。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
+    <p>「Tools」のマルチビューで最大3枚の地図を並べられます。左の操作パネル上部の細い線で対象を選ぶと、その地図のモデルと初期値を設定できます。「Sync」がオンの間は、全画面の予報対象時刻が連動します。同じ時刻の配信がない地図には、最も近い予報と同期先の時刻を表示します。ヘッダーの前・次、再生・停止は常に全画面に適用されます。「Sync」をオフにすると、各地図がそれぞれの時刻から進みます。地図内の矢印と再生・停止は、その地図だけを操作します。「Match」は、同じ初期値とFTの予報がある地図を1枚目に揃えます。地図の位置と拡大率は連動します。比較表示では各地図の上部に有効な気象レイヤーが並びます。マウスを地図に置くと、各地図が表示している予報の値を同じ地点で確認できます。ほかの地図には青灰色の目印も出ます。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
     <p>FT0はモデルの計算開始時刻です。直前の時間幅が必要な降水量・降雪量・短波日射量などはFT0で着色しません。MSMの地図は1時間ごとに選べます。高層データの間は前後3時間値から時間内挿し、片側が欠ける格子は欠測とします。</p>
     <p>Surfaceの「降雪（地上雪水比）」はモデルの地上2 m気温を、「降雪（上空考慮）」は実標高に補間した上層気温と、それより上で最も高い気温のうち高い方を使います。どちらも同じ雪水比の式による推定です。「降水相」は上下の気温分布と地上2 m気温から雨・雪・みぞれ・着氷性の雨（低／高）・凍雨を推定します。着氷性の雨と凍雨を分ける寒気層の面積は暫定基準です。降水なしの格子と判定に必要なデータが欠ける格子は着色しません。実標高は<a href="https://maps.gsi.go.jp/development/hyokochi.html">国土地理院の標高タイル（DEMGM）</a>を予報格子に加工し、Natural Earthの海域では海面を0 mとしています。</p>
     <p>「Tools」の「Cross section」で同じ地図上の始点 A と終点 B を選ぶと、モデルの地表から300 hPaまでの鉛直断面が開きます。上の時刻を変えると、断面図と右下の地図が同じ予報時刻に切り替わります。断面図はホイールで拡大・縮小し、拡大後はドラッグで移動できます。「×」で地図へ戻り、「断面を表示」で同じ断面を開けます。「地点リセット」で A と B を選び直せます。</p>
