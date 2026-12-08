@@ -220,6 +220,7 @@ export function createCurveEditor(panel, menu, changed) {
       : state.selected ? '右クリックで編集・削除。Deleteキーでも削除できます。'
       : '地図上の曲線をクリックすると選べます。';
     if (status.textContent !== message) status.textContent = message;
+    updateCursor(map, state);
     map.draw();
   }
 
@@ -305,6 +306,7 @@ export function createCurveEditor(panel, menu, changed) {
     closeMenu();
     opened = false;
     panel.hidden = true;
+    updateCursor(map, state);
     map.draw();
     changed(opened);
   }
@@ -312,6 +314,12 @@ export function createCurveEditor(panel, menu, changed) {
   function lineAt(owner, point, radius = 12) {
     return states.get(owner)?.lines.findLast((line) => nearestOnCurve(projectCurve(owner, line).segments,
       point, Math.max(radius, line.width / 2 + 5)));
+  }
+
+  function updateCursor(owner, state) {
+    const editing = opened && (state.editing || state.addingVertex);
+    const selectable = state.hoverPixel && !state.draft && !editing && lineAt(owner, state.hoverPixel);
+    owner.canvas.classList.toggle('curve-selectable', Boolean(selectable));
   }
 
   function insertVertex(owner, state, pixel) {
@@ -507,10 +515,12 @@ export function createCurveEditor(panel, menu, changed) {
     };
   }
 
-  function preview(owner, point) {
-    if (!active(owner)) return;
-    const state = stateFor(owner);
-    if (!state.draft?.points.length || state.preview === point) return;
+  function hover(owner, point, pixel) {
+    const state = states.get(owner);
+    if (!state) return;
+    state.hoverPixel = pixel;
+    updateCursor(owner, state);
+    if (!active(owner) || !state.draft?.points.length || state.preview === point) return;
     state.preview = point;
     owner.draw();
   }
@@ -629,6 +639,6 @@ export function createCurveEditor(panel, menu, changed) {
     });
   }
 
-  return { close, contextMenu, doubleSelect, escape, key, paint, pointDrag, preview, selectPoint, setMap, toggle,
+  return { close, contextMenu, doubleSelect, escape, hover, key, paint, pointDrag, selectPoint, setMap, toggle,
     get opened() { return opened; } };
 }

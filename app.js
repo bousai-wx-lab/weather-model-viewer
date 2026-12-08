@@ -1,5 +1,5 @@
 import { WeatherMap } from './map.js?v=pane-swap-curve-edit';
-import { createCurveEditor } from './curve-editor.js?v=curve-direct-selection';
+import { createCurveEditor } from './curve-editor.js?v=curve-hover-cursor';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=gsm-native-times';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=gsm-native-times';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=gsm-native-times';
@@ -205,9 +205,10 @@ function createMapPane(number) {
     drawVersion: 0, runProblem: '', statusMessage: 'データを読み込み中', statusWarning: false,
   };
   pane.map = new WeatherMap(canvas, get('map-annotations'), get('scale'), {
-    hover: (point) => {
-      if (curveEditor.opened) curveEditor.preview(pane.map, point);
-      else syncMapCursor(pane, point);
+    hover: (point, pixel) => {
+      const pickingLocation = selectingSounding(pane) || selectingSection(pane);
+      curveEditor.hover(pane.map, point, pickingLocation ? undefined : pixel);
+      if (!curveEditor.opened) syncMapCursor(pane, point);
     },
     select: (point, event) => selectPoint(pane, point, event),
     immediateSelection: () => curveEditor.opened || selectingSection(pane),
@@ -1059,6 +1060,7 @@ function renderAnalysisModes() {
     button.getAttribute('aria-pressed') === 'true'));
   for (const pane of panes) {
     const sounding = selectingSounding(pane);
+    if (sounding || selectingSection(pane)) curveEditor.hover(pane.map, null);
     pane.canvas.classList.toggle('sounding-select', sounding);
     showHover(pane);
   }
