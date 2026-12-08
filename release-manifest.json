@@ -183,8 +183,8 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 5396,
-      "sha256": "242745f81da0a7a4aa7ded98b35b9fd5641f3333affb5722e691513092790f0e",
+      "bytes": 5655,
+      "sha256": "8d163d0eae52f77cbc03a360027c0ed8e55165bf3a143ffe947741c6da610e2c",
       "mime_type": "text/x-python"
     },
     {
@@ -201,8 +201,8 @@
     },
     {
       "path": "scripts/test_release.py",
-      "bytes": 14114,
-      "sha256": "217bf1aee48b413d29f1e404bdf44df49cce1082c71153f9a50c31765fd497b3",
+      "bytes": 15132,
+      "sha256": "c09daaf9cea41bed0b6f11808343a41c98caf9c20d4db971912d5cb15cfc0c9c",
       "mime_type": "text/x-python"
     },
     {

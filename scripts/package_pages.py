@@ -30,6 +30,12 @@ def package(forecast, output, commit):
     manifest = json.loads((ROOT / 'release-manifest.json').read_text())
     approved = {item['path']: item for item in manifest['files']}
     binaries = {item['path']: item for item in rules['allowed_binary_assets']}
+    hosts = set(rules['allowed_external_hosts'])
+    static_urls = {
+        name: {'external_url': fragments['external_url']}
+        for name, fragments in rules.get('allowed_browser_api_fragments', {}).items()
+        if name in STATIC and 'external_url' in fragments
+    }
     files = {}
     for name in STATIC:
         if name not in rules['allowed_files'] or (ROOT / name).is_symlink():
@@ -93,7 +99,7 @@ def package(forecast, output, commit):
             if name in binaries:
                 findings = validate_binary_asset(name, content, binaries[name])
             else:
-                findings = scan_text(name, content.decode(), set(), set(rules['allowed_external_hosts']))
+                findings = scan_text(name, content.decode(), set(), hosts, static_urls)
             if content != files[name] or findings:
                 raise ValueError('Archive asset verification failed')
 

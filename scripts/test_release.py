@@ -1,9 +1,12 @@
 import base64
 import json
+import tarfile
 import unittest
 import zlib
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import call, patch
 
 from forecast import (
@@ -11,7 +14,7 @@ from forecast import (
     refresh_history, refresh_model, refresh_msm, refresh_upper, stamp, surface_fields,
     upper_fields, upper_hours, validate_bundle, validate_model, validate_payload, validate_upper,
 )
-from package_pages import STATIC
+from package_pages import STATIC, package
 from privacy_gate import ROOT, scan_text
 
 
@@ -20,6 +23,24 @@ class PagesTests(unittest.TestCase):
         rules = json.loads((ROOT / 'release-allowlist.json').read_text())
         expected = {name for name in rules['allowed_files'] if name.endswith('.js')}
         self.assertEqual({name for name in STATIC if name.endswith('.js')}, expected)
+
+    def test_archive_keeps_the_approved_license_with_its_source_links(self):
+        # Exercise static asset verification without fetching forecast bundles.
+        with (
+            TemporaryDirectory() as work,
+            patch('package_pages.validate_payload'),
+            patch('package_pages.bundle_references', return_value=()),
+        ):
+            forecast_file = Path(work) / 'forecast.json'
+            forecast_file.write_text(json.dumps({
+                'schema': 4, 'models': {'gsm': {'layers': {'revision': BUNDLE_REVISION}}},
+                'upper': {'gsm': [{}]},
+            }))
+            archive_file = Path(work) / 'pages.tar'
+            package(forecast_file, archive_file, '0' * 40)
+            with tarfile.open(archive_file) as archive:
+                name = 'draw-arrow-presets-LICENSE.txt'
+                self.assertEqual(archive.extractfile('./' + name).read(), (ROOT / name).read_bytes())
 
 
 class ForecastTests(unittest.TestCase):
