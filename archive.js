@@ -676,7 +676,7 @@ export async function indexFrame(key, run, end, element, signal) {
 function terrainElevation(key, grid) {
   return cached(terrainCache, 3, key, async () => {
     const data = await cached(terrainCache, 3, 'terrain', async () => {
-      const response = await get(new URL('./terrain.json?v=gsi-demgm-8', import.meta.url));
+      const response = await get(new URL('./terrain.json?v=gsi-coastal-elevation', import.meta.url));
       if (!response.ok) throw new Error('実標高データを取得できませんでした。');
       return response.json();
     });

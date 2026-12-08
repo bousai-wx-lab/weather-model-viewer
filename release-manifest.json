@@ -28,13 +28,13 @@
     {
       "path": "app.js",
       "bytes": 69041,
-      "sha256": "1125f2701abadfa54d708d253321515d669bde7ae73c23b9d4c9429ae8ca5a20",
+      "sha256": "c38164c364a9b9542e3d7a5fe6fa5721578b364c4dadd8d45401889dc4065882",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
-      "bytes": 39405,
-      "sha256": "d73632f9151802b963c54b2b73ee65112ca32007aec673616af38f4965147b62",
+      "bytes": 39415,
+      "sha256": "0717353121318709e67bb154847534dff7cefa156baf7cebdb0e410edcf265c4",
       "mime_type": "text/javascript"
     },
     {
@@ -69,8 +69,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 53862,
-      "sha256": "1b890c3d4856166297c6463b76de9418a199cb41d81f345c4c591e3013edee92",
+      "bytes": 54026,
+      "sha256": "03583933738edeb1a2c142a9b69ddec73bd2735a30ef0a47706cec70bf161053",
       "mime_type": "text/html"
     },
     {
@@ -147,8 +147,8 @@
     },
     {
       "path": "scripts/build_terrain.py",
-      "bytes": 3313,
-      "sha256": "823f8d91e729c1e987e65581f7be51b8f8284c4834a3418af972cfadd6f61313",
+      "bytes": 9329,
+      "sha256": "d716871d279ed958d2f7053cb87bf4e5eee81c873c78eb6ab14d728556f651db",
       "mime_type": "text/x-python"
     },
     {
@@ -207,8 +207,8 @@
     },
     {
       "path": "terrain.json",
-      "bytes": 524892,
-      "sha256": "09406a9f31100d1156c083deb3ea78e85317efe0220b463bf9ff65699122a0c2",
+      "bytes": 506469,
+      "sha256": "541776471f18ef3977f19ab58bf275413438416585f17ec8551ff3db564d50cf",
       "mime_type": "application/json"
     },
     {
