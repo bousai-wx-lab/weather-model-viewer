@@ -1,5 +1,64 @@
 const DEFAULT_LINE = { color: '#ff3737', width: 4, pattern: 'solid' };
 const DASHES = { solid: [], dashed: [3, 2], dotted: [.1, 2.3] };
+const SHAPE_NAMES = { ellipse: '楕円', rectangle: '四角' };
+const RESIZE_AXES = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
+const RESIZE_CURSORS = ['nwse-resize', 'ns-resize', 'nesw-resize', 'ew-resize',
+  'nwse-resize', 'ns-resize', 'nesw-resize', 'ew-resize'];
+const COLD = { color: '#00b8ed', side: 1, triangle: true };
+const WARM = { color: '#ff3737', side: -1, triangle: false };
+const OCCLUDED = '#e63de9';
+const FRONTS = {
+  cold: [COLD],
+  warm: [WARM],
+  occluded: [{ ...WARM, color: OCCLUDED }, { ...COLD, color: OCCLUDED, side: -1 }],
+  stationary: [WARM, COLD],
+};
+
+function pixelBox(first, last) {
+  return { min: first.map((value, axis) => Math.min(value, last[axis])),
+    max: first.map((value, axis) => Math.max(value, last[axis])) };
+}
+
+function shapeBox(owner, shape) {
+  return pixelBox(...shape.corners.map((point) => owner.pixel(point)));
+}
+
+function boxCenter(box) {
+  return box.min.map((value, axis) => (value + box.max[axis]) / 2);
+}
+
+function resizeHandles(box) {
+  const center = boxCenter(box);
+  return RESIZE_AXES.map((axes) => axes.map((direction, axis) =>
+    direction < 0 ? box.min[axis] : direction > 0 ? box.max[axis] : center[axis]));
+}
+
+function dragBox(anchor, end, { ratio, fromCenter, axes = [1, 1], original } = {}) {
+  const delta = end.map((value, axis) => value - anchor[axis]);
+  if (ratio) {
+    const width = Math.max(Math.abs(delta[0]), Math.abs(delta[1]) * ratio);
+    delta[0] = (Math.sign(delta[0]) || axes[0]) * width;
+    delta[1] = (Math.sign(delta[1]) || axes[1]) * width / ratio;
+  }
+  const first = [], last = [];
+  for (let axis = 0; axis < 2; axis += 1) {
+    if (axes[axis] === 0) {
+      first.push(original.min[axis]);
+      last.push(original.max[axis]);
+      continue;
+    }
+    const length = original && Math.abs(delta[axis]) < 3 ? (Math.sign(delta[axis]) || axes[axis]) * 3 : delta[axis];
+    first.push(anchor[axis] - (fromCenter ? length : 0));
+    last.push(anchor[axis] + length);
+  }
+  return pixelBox(first, last);
+}
+
+function hitsShape(box, shape, point, radius) {
+  const center = boxCenter(box);
+  const [x, y] = point.map((value, axis) => (value - center[axis]) / ((box.max[axis] - box.min[axis]) / 2 + radius));
+  return shape.shape === 'ellipse' ? x * x + y * y <= 1 : Math.abs(x) <= 1 && Math.abs(y) <= 1;
+}
 
 function distance(a, b) {
   return Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -92,19 +151,133 @@ function nearestOnCurve(segments, target, radius) {
   return hit;
 }
 
-function paintStroke(context, { segments, closed }, line, preview) {
-  if (!segments.length) return;
+function traceCurve(context, { segments, closed }) {
+  context.beginPath();
+  context.moveTo(...segments[0][0]);
+  for (const [, first, second, end] of segments) context.bezierCurveTo(...first, ...second, ...end);
+  if (closed) context.closePath();
+}
+
+function sampleCurve(segments) {
+  let previous = segments[0][0];
+  let length = 0;
+  const samples = [{ point: previous, length }];
+  for (const segment of segments) {
+    const [a, b, c, d] = segment;
+    const steps = Math.min(256, Math.max(8, Math.ceil((distance(a, b) + distance(b, c) + distance(c, d)) / 5)));
+    for (let step = 1; step <= steps; step += 1) {
+      const point = pointOnSegment(segment, step / steps);
+      const advance = distance(previous, point);
+      if (!advance) continue;
+      length += advance;
+      samples.push({ point, length });
+      previous = point;
+    }
+  }
+  return samples;
+}
+
+function paintFront(context, geometry, line) {
+  const symbols = FRONTS[line.front];
+  const samples = sampleCurve(geometry.segments);
+  const length = samples.at(-1).length;
+  if (!length) return;
+  const count = Math.max(1, Math.round(length / Math.max(23, line.width * 7)));
+  const spacing = length / count;
+  const stationary = line.front === 'stationary';
+  context.lineCap = 'butt';
+  if (stationary) context.setLineDash([spacing, spacing]);
+  traceCurve(context, geometry);
+  context.strokeStyle = symbols[0].color;
+  context.stroke();
+  if (stationary) {
+    context.strokeStyle = symbols[1].color;
+    context.lineDashOffset = spacing;
+    context.stroke();
+  }
+  if (length < 8) return;
+
+  const size = Math.min(5 + line.width, spacing * .37);
+  let at = 1;
+  for (let index = 0; index < count; index += 1) {
+    const along = spacing * (index + .5);
+    while (samples[at].length < along) at += 1;
+    const before = samples[at - 1];
+    const after = samples[at];
+    const [dx, dy] = after.point.map((value, axis) => value - before.point[axis]);
+    const fraction = (along - before.length) / (after.length - before.length);
+    const mark = symbols[index % symbols.length];
+    context.save();
+    context.translate(before.point[0] + dx * fraction, before.point[1] + dy * fraction);
+    context.rotate(Math.atan2(dy, dx));
+    context.scale(1, mark.side * (line.flipped ? -1 : 1));
+    context.fillStyle = mark.color;
+    context.beginPath();
+    if (mark.triangle) {
+      context.moveTo(-size, 0);
+      context.lineTo(size, 0);
+      context.lineTo(0, size * 1.18);
+    } else {
+      context.arc(0, 0, size, 0, Math.PI);
+    }
+    context.closePath();
+    context.fill();
+    context.restore();
+  }
+}
+
+function paintStroke(context, geometry, line, preview) {
+  if (!geometry.segments.length) return;
   context.save();
   context.globalAlpha = preview ? .6 : 1;
   context.strokeStyle = line.color;
   context.lineWidth = line.width;
   context.lineCap = context.lineJoin = 'round';
-  context.setLineDash(DASHES[line.pattern].map((length) => length * line.width));
+  if (line.front) {
+    paintFront(context, geometry, line);
+  } else {
+    context.setLineDash(DASHES[line.pattern].map((length) => length * line.width));
+    traceCurve(context, geometry);
+    context.stroke();
+  }
+  context.restore();
+}
+
+function paintShape(context, box, shape, preview) {
+  const [x, y] = box.min;
+  const [width, height] = box.max.map((value, axis) => value - box.min[axis]);
+  if (!width || !height) return;
+  context.save();
   context.beginPath();
-  context.moveTo(...segments[0][0]);
-  for (const [, first, second, end] of segments) context.bezierCurveTo(...first, ...second, ...end);
-  if (closed) context.closePath();
+  if (shape.shape === 'ellipse') context.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
+  else context.rect(x, y, width, height);
+  if (shape.fill) {
+    context.fillStyle = shape.fillColor;
+    context.globalAlpha = .25;
+    context.fill();
+  }
+  context.globalAlpha = preview ? .6 : 1;
+  context.strokeStyle = shape.color;
+  context.lineWidth = shape.width;
+  context.setLineDash(DASHES[shape.pattern].map((length) => length * shape.width));
   context.stroke();
+  context.restore();
+}
+
+function paintShapeSelection(context, box) {
+  const [x, y] = box.min;
+  context.save();
+  context.strokeStyle = '#90e4df';
+  context.lineWidth = 1;
+  context.setLineDash([4, 3]);
+  context.strokeRect(x, y, box.max[0] - x, box.max[1] - y);
+  context.setLineDash([]);
+  context.fillStyle = '#131921';
+  context.strokeStyle = '#fff';
+  for (const [hx, hy] of resizeHandles(box)) {
+    context.fillRect(hx - 3.5, hy - 3.5, 7, 7);
+    context.strokeRect(hx - 3.5, hy - 3.5, 7, 7);
+  }
   context.restore();
 }
 
@@ -137,7 +310,7 @@ function paintVertices(context, geometry, selected) {
   context.restore();
 }
 
-function paintSelection(context, { segments }, width) {
+function paintSelection(context, { segments }, line) {
   const min = [...segments[0][0]];
   const max = [...min];
   for (const segment of segments) {
@@ -149,7 +322,7 @@ function paintSelection(context, { segments }, width) {
       max[1] = Math.max(max[1], y);
     }
   }
-  const padding = width / 2 + 5;
+  const padding = line.front ? 13 + line.width : line.width / 2 + 5;
   context.save();
   context.strokeStyle = '#90e4df';
   context.lineWidth = 1.5;
@@ -166,10 +339,15 @@ export function createCurveEditor(panel, menu, changed) {
   const color = byId('color');
   const width = byId('width');
   const pattern = byId('pattern');
+  const fillControls = byId('fill-controls');
+  const fill = byId('fill');
+  const fillColor = byId('fill-color');
   const actions = byId('actions');
   const pointType = byId('point-type');
   const menuActions = [...menu.querySelectorAll('[data-curve-action]')];
   const add = byId('new');
+  const shapeButtons = [...panel.querySelectorAll('[data-draw-shape]')];
+  const front = byId('front');
   const finish = byId('finish');
   const cancel = byId('cancel');
   const status = byId('status');
@@ -180,8 +358,8 @@ export function createCurveEditor(panel, menu, changed) {
 
   function stateFor(owner) {
     if (!states.has(owner)) {
-      states.set(owner, { lines: [], draft: null, selected: null, vertex: -1, editing: false, addingVertex: false,
-        preview: null, lineStyle: { ...DEFAULT_LINE } });
+      states.set(owner, { drawings: [], draft: null, selected: null, vertex: -1, editing: false, addingVertex: false,
+        preview: null, shapeTool: null, shapePreview: null, lineStyle: { ...DEFAULT_LINE } });
     }
     return states.get(owner);
   }
@@ -191,7 +369,8 @@ export function createCurveEditor(panel, menu, changed) {
 
   function canRemoveVertex(state) {
     const line = target(state);
-    return state.vertex >= 0 && (Boolean(state.draft) || state.editing && line.points.length > (line.closed ? 3 : 2));
+    return state.vertex >= 0 && Boolean(line?.points) &&
+      (Boolean(state.draft) || state.editing && line.points.length > (line.closed ? 3 : 2));
   }
 
   function closeMenu() {
@@ -206,35 +385,52 @@ export function createCurveEditor(panel, menu, changed) {
       width.value = String(line.width);
       pattern.value = line.pattern;
     }
+    if (line?.shape && fillControls) {
+      fill.checked = line.fill;
+      fillColor.value = line.fillColor;
+      fillColor.disabled = !line.fill;
+    }
     style.hidden = !line;
+    color.closest('label').hidden = pattern.closest('label').hidden = Boolean(line?.front);
+    if (fillControls) fillControls.hidden = !line?.shape;
     add.hidden = Boolean(state.draft);
+    if (front) front.hidden = add.hidden;
+    for (const button of shapeButtons) {
+      button.hidden = add.hidden;
+      button.setAttribute('aria-pressed', String(state.shapeTool === button.dataset.drawShape));
+    }
     finish.hidden = !state.draft && !state.editing;
     finish.textContent = state.editing ? '編集を終了' : '確定';
     finish.disabled = Boolean(state.draft && state.draft.points.length < 2);
-    cancel.hidden = !state.draft;
+    cancel.hidden = !state.draft && !state.shapeTool;
     actions.hidden = !state.selected;
-    pointType.value = line?.handles[state.vertex]?.type ?? 'aligned';
+    pointType.value = line?.handles?.[state.vertex]?.type ?? 'aligned';
     const message = state.draft ? 'クリックで点を置き、終点でダブルクリック。始点を押すと閉じます。'
+      : state.shapeTool ? SHAPE_NAMES[state.shapeTool] + 'をドラッグで作図。Shiftで真円・正方形。'
       : state.addingVertex ? '曲線上を押すと頂点が追加されます。'
       : state.editing ? '頂点をドラッグして移動します。'
+      : state.selected?.shape ? 'ドラッグで移動し、枠のハンドルで拡大・縮小。'
       : state.selected ? '右クリックで編集・削除。Deleteキーでも削除できます。'
-      : '地図上の曲線をクリックすると選べます。';
+      : '地図上の図形や線をクリックすると選べます。';
     if (status.textContent !== message) status.textContent = message;
     updateCursor(map, state);
     map.draw();
   }
 
-  function selectLine(state, line, editing = false) {
+  function selectDrawing(state, line, editing = false) {
     state.selected = line;
+    state.shapeTool = state.shapePreview = null;
     state.editing = editing;
     state.vertex = -1;
     state.addingVertex = false;
     update(state);
   }
 
-  function newLine(state) {
+  function newLine(state, frontType) {
     state.selected = null;
     state.draft = { ...state.lineStyle, points: [], handles: [], closed: false };
+    if (frontType) state.draft.front = frontType;
+    state.shapeTool = state.shapePreview = null;
     state.editing = false;
     state.vertex = -1;
     state.addingVertex = false;
@@ -244,18 +440,19 @@ export function createCurveEditor(panel, menu, changed) {
 
   function finishLine(state, closed = false) {
     if (!state.draft) {
-      if (state.editing) selectLine(state, null);
+      if (state.editing) selectDrawing(state, null);
       return;
     }
     if (state.draft.points.length < 2) return;
-    state.draft.closed = closed;
-    state.lines.push(state.draft);
+    const line = state.draft;
+    line.closed = closed;
+    state.drawings.push(line);
     state.draft = state.preview = null;
-    selectLine(state, null);
+    selectDrawing(state, line.front ? line : null);
   }
 
   function cancelLine(state) {
-    state.draft = state.preview = null;
+    state.draft = state.preview = state.shapeTool = state.shapePreview = null;
     state.vertex = -1;
     update(state);
   }
@@ -272,11 +469,13 @@ export function createCurveEditor(panel, menu, changed) {
   function setMap(owner) {
     if (!opened || owner === map) return;
     closeMenu();
-    const previous = stateFor(map);
-    previous.preview = null;
+    const previousMap = map;
+    const previous = stateFor(previousMap);
+    previous.preview = previous.shapePreview = null;
     previous.addingVertex = false;
-    map.draw();
     map = owner;
+    updateCursor(previousMap, previous);
+    previousMap.draw();
     update();
   }
 
@@ -299,7 +498,7 @@ export function createCurveEditor(panel, menu, changed) {
   function close() {
     if (!opened) return;
     const state = stateFor(map);
-    state.draft = state.preview = state.selected = null;
+    state.draft = state.preview = state.selected = state.shapeTool = state.shapePreview = null;
     state.editing = false;
     state.vertex = -1;
     state.addingVertex = false;
@@ -311,15 +510,26 @@ export function createCurveEditor(panel, menu, changed) {
     changed(opened);
   }
 
-  function lineAt(owner, point, radius = 12) {
-    return states.get(owner)?.lines.findLast((line) => nearestOnCurve(projectCurve(owner, line).segments,
-      point, Math.max(radius, line.width / 2 + 5)));
+  function drawingAt(owner, point, radius = 12) {
+    return states.get(owner)?.drawings.findLast((line) => line.shape
+      ? hitsShape(shapeBox(owner, line), line, point, Math.max(4, radius / 3))
+      : nearestOnCurve(projectCurve(owner, line).segments, point, Math.max(radius, line.width / 2 + 5)));
   }
 
   function updateCursor(owner, state) {
-    const editing = opened && (state.editing || state.addingVertex);
-    const selectable = state.hoverPixel && !state.draft && !editing && lineAt(owner, state.hoverPixel);
-    owner.canvas.classList.toggle('curve-selectable', Boolean(selectable));
+    const hover = state.hoverPixel;
+    const editing = state.editing || state.addingVertex;
+    const hit = hover && !state.draft && !editing && drawingAt(owner, hover);
+    const handle = active(owner) && hover && state.selected?.shape
+      ? nearestVertex(resizeHandles(shapeBox(owner, state.selected)), hover, 9) : -1;
+    let cursor = '';
+    if (active(owner)) {
+      if (state.shapeTool) cursor = 'crosshair';
+      else if (handle >= 0) cursor = RESIZE_CURSORS[handle];
+      else if (hit?.shape) cursor = 'move';
+    }
+    owner.canvas.style.cursor = cursor;
+    owner.canvas.classList.toggle('curve-selectable', Boolean(hit));
   }
 
   function insertVertex(owner, state, pixel) {
@@ -345,21 +555,92 @@ export function createCurveEditor(panel, menu, changed) {
     update(state);
   }
 
+  function storeBox(owner, shape, box) {
+    shape.corners = [owner.coordinates(box.min), owner.coordinates(box.max)];
+  }
+
+  function createShape(owner, state, position) {
+    const shape = { ...state.lineStyle, shape: state.shapeTool, fill: false, fillColor: state.lineStyle.color,
+      corners: [owner.coordinates(position), owner.coordinates(position)] };
+    state.shapePreview = shape;
+    let dragged = false;
+    return {
+      move(pixel, event) {
+        if (state.shapePreview !== shape) return;
+        dragged ||= distance(position, pixel) >= 5;
+        storeBox(owner, shape, dragBox(position, pixel, {
+          ratio: event.shiftKey ? 1 : undefined,
+          fromCenter: event.altKey || event.ctrlKey,
+        }));
+        owner.draw();
+      },
+      end(commit) {
+        if (state.shapePreview !== shape) return;
+        state.shapePreview = null;
+        if (commit) {
+          if (!dragged) storeBox(owner, shape, pixelBox(position, [position[0] + 84, position[1] + 56]));
+          const box = shapeBox(owner, shape);
+          if (box.max.every((value, axis) => value - box.min[axis] >= 3)) {
+            state.drawings.push(shape);
+            selectDrawing(state, shape);
+            return;
+          }
+        }
+        update(state);
+      },
+    };
+  }
+
+  function dragShape(owner, state, position, shape, handle) {
+    if (state.selected !== shape) selectDrawing(state, shape);
+    const original = shape.corners;
+    const box = shapeBox(owner, shape);
+    const center = boxCenter(box);
+    const start = resizeHandles(box)[handle];
+    const axes = RESIZE_AXES[handle];
+    return {
+      move(pixel, event) {
+        const offset = pixel.map((value, axis) => value - position[axis]);
+        if (handle < 0) {
+          storeBox(owner, shape, pixelBox(box.min.map((value, axis) => value + offset[axis]),
+            box.max.map((value, axis) => value + offset[axis])));
+        } else {
+          const fromCenter = event.altKey || event.ctrlKey;
+          const anchor = axes.map((direction, axis) => fromCenter || direction === 0
+            ? center[axis] : direction > 0 ? box.min[axis] : box.max[axis]);
+          const ratio = event.shiftKey && axes.every(Boolean)
+            ? (box.max[0] - box.min[0]) / (box.max[1] - box.min[1]) : undefined;
+          storeBox(owner, shape, dragBox(anchor, start.map((value, axis) => value + offset[axis]),
+            { ratio, axes, fromCenter, original: box }));
+        }
+        owner.draw();
+      },
+      end(commit) {
+        if (!commit) shape.corners = original;
+        owner.draw();
+      },
+    };
+  }
+
   function selectPoint(owner, point, event) {
     const pixel = owner.pixel(point);
     const radius = event?.pointerType === 'touch' ? 18 : 12;
     if (!opened) {
       const state = states.get(owner);
       if (state?.draft) return false;
-      const line = lineAt(owner, pixel, radius);
+      const line = drawingAt(owner, pixel, radius);
       if (!line) return false;
       open(owner);
-      selectLine(state, line);
+      selectDrawing(state, line);
       focusMap();
       return true;
     }
     setMap(owner);
     const state = stateFor(owner);
+    if (state.shapeTool) {
+      createShape(owner, state, pixel).end(true);
+      return true;
+    }
     if (state.draft) {
       const { points, handles } = state.draft;
       if (points.length >= 3 && distance(owner.pixel(points[0]), pixel) <= 9) {
@@ -379,8 +660,8 @@ export function createCurveEditor(panel, menu, changed) {
       insertVertex(owner, state, pixel);
       return true;
     }
-    const line = lineAt(owner, pixel, radius);
-    if (line !== state.selected) selectLine(state, line ?? null);
+    const line = drawingAt(owner, pixel, radius);
+    if (line !== state.selected) selectDrawing(state, line ?? null);
     if (line) focusMap();
     return true;
   }
@@ -388,22 +669,22 @@ export function createCurveEditor(panel, menu, changed) {
   function doubleSelect(owner) {
     if (!active(owner)) return false;
     const state = stateFor(owner);
-    if (!state.draft) return false;
+    if (!state.draft) return Boolean(state.selected?.shape);
     finishLine(state);
     return true;
   }
 
   function contextMenu(owner, position, event) {
     const state = states.get(owner);
-    if (state?.draft) return false;
-    const line = lineAt(owner, position);
+    if (state?.draft || state?.shapeTool) return false;
+    const line = drawingAt(owner, position);
     if (!line) return false;
     if (!opened) {
       open(owner);
-      selectLine(state, line);
+      selectDrawing(state, line);
     } else {
       setMap(owner);
-      if (line !== state.selected) selectLine(state, line);
+      if (line !== state.selected) selectDrawing(state, line);
     }
     const vertex = state.editing ? nearestVertex(projectCurve(owner, line).pixels, position, 9) : -1;
     if (state.editing) {
@@ -419,11 +700,15 @@ export function createCurveEditor(panel, menu, changed) {
     menuPoint = onVertex ? undefined : position;
     for (const button of menuActions) {
       const { curveAction } = button.dataset;
-      button.hidden = (curveAction === 'edit' && state.editing) ||
+      button.hidden = (curveAction === 'edit' && (state.editing || Boolean(state.selected?.shape))) ||
         (curveAction === 'insert' && (!state.editing || onVertex && Boolean(position))) ||
-        (curveAction === 'remove' && !onVertex);
+        (curveAction === 'remove' && !onVertex) ||
+        (curveAction === 'flip' && !state.selected?.front);
       button.disabled = curveAction === 'remove' && !canRemoveVertex(state);
       if (curveAction === 'insert') button.textContent = position ? 'ここに頂点を追加' : '頂点を追加';
+      if (curveAction === 'delete') {
+        button.textContent = (state.selected?.shape ? '図形' : state.selected?.front ? '前線' : '曲線') + 'を削除';
+      }
     }
     pointType.closest('label').hidden = !onVertex;
     menu.style.left = '0px';
@@ -445,10 +730,19 @@ export function createCurveEditor(panel, menu, changed) {
 
   function pointDrag(owner, position, event) {
     const state = stateFor(owner);
-    const line = state.selected;
-    if (!line || state.draft || state.addingVertex) return null;
-    const geometry = projectCurve(owner, line);
     const radius = event.pointerType === 'touch' ? 20 : 10;
+    if (state.shapeTool) return createShape(owner, state, position);
+    if (state.draft || state.addingVertex) return null;
+    const line = state.selected;
+    if (!state.editing) {
+      const handle = line?.shape ? nearestVertex(resizeHandles(shapeBox(owner, line)), position, radius) : -1;
+      if (handle >= 0) return dragShape(owner, state, position, line, handle);
+      const drawing = drawingAt(owner, position, radius);
+      if (drawing?.shape) return dragShape(owner, state, position, drawing, -1);
+      if (drawing && drawing !== line) return null;
+    }
+    if (!line || line.shape) return null;
+    const geometry = projectCurve(owner, line);
     const offset = (target, original) => target.map((value, axis) => value + original[axis] - position[axis]);
     if (!state.editing) {
       if (!nearestOnCurve(geometry.segments, position, radius)) return null;
@@ -529,17 +823,24 @@ export function createCurveEditor(panel, menu, changed) {
     if (!active(owner)) return false;
     const state = stateFor(owner);
     if (event.key === 'Delete' || event.key === 'Backspace') {
-      if (!state.draft && state.selected && !state.editing) removeCurve(state);
+      if (!state.draft && state.selected && !state.editing) removeDrawing(state);
       else if (canRemoveVertex(state)) removeVertex(state);
       else return false;
       return true;
     }
     const offsets = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const offset = offsets[event.key];
-    const point = (state.draft || state.editing) && target(state)?.points[state.vertex];
-    if (!offset || !point || event.altKey || event.ctrlKey || event.metaKey) return false;
+    if (!offset || event.altKey || event.ctrlKey || event.metaKey) return false;
     const size = event.shiftKey ? 12 : 3;
-    target(state).points[state.vertex] = owner.coordinates(owner.pixel(point).map((value, i) => value + offset[i] * size));
+    const translate = (pixel) => pixel.map((value, i) => value + offset[i] * size);
+    if (state.selected?.shape) {
+      const box = shapeBox(owner, state.selected);
+      storeBox(owner, state.selected, pixelBox(translate(box.min), translate(box.max)));
+    } else {
+      const point = (state.draft || state.editing) && target(state)?.points[state.vertex];
+      if (!point) return false;
+      target(state).points[state.vertex] = owner.coordinates(translate(owner.pixel(point)));
+    }
     owner.draw();
     return true;
   }
@@ -548,11 +849,11 @@ export function createCurveEditor(panel, menu, changed) {
     if (!opened) return false;
     const state = stateFor(map);
     if (menu.matches(':popover-open')) closeMenu();
-    else if (state.draft) cancelLine(state);
+    else if (state.draft || state.shapeTool) cancelLine(state);
     else if (state.addingVertex) {
       state.addingVertex = false;
       update(state);
-    } else if (state.selected) selectLine(state, null);
+    } else if (state.selected) selectDrawing(state, null);
     else close();
     focusMap();
     return true;
@@ -562,30 +863,35 @@ export function createCurveEditor(panel, menu, changed) {
     const state = states.get(owner);
     if (!state) return;
     let selected;
-    for (const line of state.lines) {
-      const geometry = projectCurve(owner, line);
-      paintStroke(context, geometry, line, false);
+    for (const line of state.drawings) {
+      const geometry = line.shape ? shapeBox(owner, line) : projectCurve(owner, line);
+      if (line.shape) paintShape(context, geometry, line, false);
+      else paintStroke(context, geometry, line, false);
       if (line === state.selected) selected = geometry;
     }
     if (!active(owner)) return;
-    if (state.draft) {
+    if (state.shapePreview) {
+      paintShape(context, shapeBox(owner, state.shapePreview), state.shapePreview, true);
+    } else if (state.draft) {
       const { points } = state.draft;
       const preview = state.preview && points.length;
       const closes = preview && points.length >= 3 && distance(owner.pixel(points[0]), owner.pixel(state.preview)) <= 9;
       const geometry = projectCurve(owner, state.draft, preview && !closes ? [...points, state.preview] : points, closes);
       paintStroke(context, geometry, state.draft, Boolean(preview));
       paintVertices(context, { ...geometry, pixels: geometry.pixels.slice(0, points.length) }, -1);
+    } else if (selected && state.selected.shape) {
+      paintShapeSelection(context, selected);
     } else if (state.editing && selected) {
       paintVertices(context, selected, state.vertex);
     } else if (selected) {
-      paintSelection(context, selected, state.selected.width);
+      paintSelection(context, selected, state.selected);
     }
   }
 
   const focusMap = () => map.canvas.focus({ preventScroll: true });
-  function removeCurve(state) {
-    state.lines = state.lines.filter((line) => line !== state.selected);
-    selectLine(state, null);
+  function removeDrawing(state) {
+    state.drawings = state.drawings.filter((line) => line !== state.selected);
+    selectDrawing(state, null);
   }
 
   actions.addEventListener('click', () => {
@@ -601,8 +907,12 @@ export function createCurveEditor(panel, menu, changed) {
     const action = event.target.dataset.curveAction;
     if (!action) return;
     const state = stateFor(map);
-    if (action === 'edit') selectLine(state, state.selected, true);
-    if (action === 'delete') removeCurve(state);
+    if (action === 'edit') selectDrawing(state, state.selected, true);
+    if (action === 'delete') removeDrawing(state);
+    if (action === 'flip') {
+      state.selected.flipped = !state.selected.flipped;
+      map.draw();
+    }
     if (action === 'insert') {
       if (menuPoint) insertVertex(map, state, menuPoint);
       else {
@@ -626,6 +936,37 @@ export function createCurveEditor(panel, menu, changed) {
     map.draw();
   });
   add.addEventListener('click', () => { newLine(stateFor(map)); focusMap(); });
+  front?.addEventListener('change', () => {
+    if (!FRONTS[front.value]) return;
+    newLine(stateFor(map), front.value);
+    front.value = '';
+    focusMap();
+  });
+  for (const button of shapeButtons) {
+    button.addEventListener('click', () => {
+      const state = stateFor(map);
+      const shape = state.shapeTool === button.dataset.drawShape ? null : button.dataset.drawShape;
+      closeMenu();
+      state.selected = state.shapePreview = null;
+      state.editing = state.addingVertex = false;
+      state.vertex = -1;
+      state.shapeTool = shape;
+      update(state);
+      focusMap();
+    });
+  }
+  fill?.addEventListener('change', () => {
+    const state = stateFor(map);
+    if (!state.selected?.shape) return;
+    state.selected.fill = fill.checked;
+    update(state);
+  });
+  fillColor?.addEventListener('input', () => {
+    const state = stateFor(map);
+    if (!state.selected?.shape) return;
+    state.selected.fillColor = fillColor.value;
+    map.draw();
+  });
   finish.addEventListener('click', () => { finishLine(stateFor(map)); focusMap(); });
   cancel.addEventListener('click', () => { cancelLine(stateFor(map)); focusMap(); });
   byId('close').addEventListener('click', () => { close(); focusMap(); });

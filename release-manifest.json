@@ -28,7 +28,7 @@
     {
       "path": "app.js",
       "bytes": 81425,
-      "sha256": "13fd9fb9f815c689d25d840420a4888a22b5e1d30f171a790af16c5b10ce32de",
+      "sha256": "5101c73a0da040b513f0a2ac437349a658ff9e4661152ca4e7d089293d63a5c7",
       "mime_type": "text/javascript"
     },
     {
@@ -63,8 +63,8 @@
     },
     {
       "path": "curve-editor.js",
-      "bytes": 24136,
-      "sha256": "7b85b14074b198eae0c1b0e990fce6d05f16a2ca53a157220bbc65b9d6593171",
+      "bytes": 37489,
+      "sha256": "daad23fb12991d9021c40e00f644568745f99b40f9ed5302402fa5fd3d0495e1",
       "mime_type": "text/javascript"
     },
     {
@@ -75,8 +75,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 59066,
-      "sha256": "d86f7a1503a89559520826133bb266f02109302dd1ef967a3f531bbb91238cfc",
+      "bytes": 60159,
+      "sha256": "f599876d547bf7aac1917d2895dbc2456aa37b31f8fc094c4b74dd05f67e8bad",
       "mime_type": "text/html"
     },
     {
@@ -207,8 +207,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 55190,
-      "sha256": "7babf1b6381b26c86395bcc90ae76253dc2579db8c532a1ad1064d2a3a298be1",
+      "bytes": 55407,
+      "sha256": "59388bcfac1e9daed8a1e0965019341301c240e359f3d63a38061d980bd8db7a",
       "mime_type": "text/css"
     },
     {
