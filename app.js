@@ -2,7 +2,7 @@ import { WeatherMap } from './map.js?v=surface-weather';
 import { createCurveEditor } from './curve-editor.js?v=curve-hover-cursor';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=surface-weather';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=surface-weather';
-import { createCrossSection, sectionRoute } from './cross-section.js?v=section-precipitation-height';
+import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-defaults';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=surface-weather';
 
 const byId = (id) => document.getElementById(id);

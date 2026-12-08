@@ -1,5 +1,5 @@
 import { gridContours, paintUpperContours } from './overlays.js?v=gsm-native-times';
-import { cellIndex, elementScale, fieldAt, gridSample, paletteColor, PRECIPITATION_PHASE as PHASE } from './layers.js?v=gsm-native-times';
+import { cellIndex, elementScale, fieldAt, gridSample, PRECIPITATION_PHASE as PHASE } from './layers.js?v=gsm-native-times';
 import { dewPoint, potentialTemperature, pressureAtElevation } from './profile-thermodynamics.js?v=cross-section-wind';
 import { sectionGeography } from './section-geography.js?v=section-landmarks';
 import { precipitationFromProfile, precipitationProfileAtElevation } from './upper-snow.js?v=section-precipitation-height';
@@ -26,22 +26,21 @@ const SEA_COLOR = '#225876';
 const COAST_MARK_COLOR = '#edb485';
 const OFFSHORE_MARK_COLOR = '#91ccec';
 const HUMIDITY_STOPS = ['#243346', '#2a475e', '#2c6477', '#3d8a9b', '#77b9ba'];
-const RAIN_SCALE = elementScale('rain');
 const PHASE_SCALE = elementScale('precipitation_phase');
 const LAYER_DEFAULTS = [
   ['rain', '降水・降雪', [], []],
   ['along', '断面内の風', WIND_COLORS, WIND_LABELS],
   ['freezing', 'フリージングレベル', ['#ff414b'], ['0℃線の色']],
-  ['temperature', '等温線', ['#d1d9e4'], ['線の色']],
+  ['temperature', '等温線', ['#ad001a'], ['線の色']],
   ['across', '直交風', ['#8ff5f2', '#e8b2ff'], ['＋の線', '−の線']],
   ['theta', '温位', ['#ffe3a6'], ['線の色']],
-  ['wet', '湿数', ['#ffffff'], ['塗りと線の色']],
   ['humidity', '相対湿度', [HUMIDITY_STOPS.at(-1)], ['高湿度の色']],
+  ['wet', '湿数', ['#ffffff'], ['塗りと線の色'], .35],
 ];
 const LAYER_NUMBERS = {
-  rain: [['size', 'マークの大きさ', '%', 65, 35, 125, 5],
-    ['density', 'マークの密度', '%', 100, 25, 200, 5], ['speed', '落下速度', '倍', 1, .25, 3, .25]],
-  temperature: [['interval', '間隔', '℃', 5, 1, 30, 1]],
+  rain: [['size', 'マークの大きさ', '%', 125, 35, 125, 5],
+    ['density', 'マークの密度', '%', 100, 25, 200, 5], ['speed', '落下速度', '倍', .5, .25, 3, .25]],
+  temperature: [['interval', '間隔', '℃', 2, 1, 30, 1]],
   theta: [['interval', '間隔', 'K', 5, 1, 30, 1]],
   across: [['interval', '間隔', 'm/s', 10, 1, 50, 1]],
   wet: [['interval', '間隔', '℃', 1, .5, 10, .5], ['wetLimit', '塗りの上限', '℃', 3, .5, 20, .5]],
@@ -277,30 +276,6 @@ function paintSurface(context, data, plot) {
   context.fill();
 }
 
-function paintRain(canvas, opacity, data, plot) {
-  const { x, terrain, stepX } = plot;
-  const c = plotContext(canvas, plot);
-  if (!opacity) return;
-  clipToPlot(c, plot);
-  c.lineWidth = 4;
-  c.lineCap = 'butt';
-  c.globalAlpha = opacity;
-  data.rain.forEach((amount, i) => {
-    if (!Number.isFinite(amount) || !Number.isFinite(terrain[i])) return;
-    const color = paletteColor(RAIN_SCALE, amount);
-    if (!color) return;
-    const center = x(i / (data.width - 1));
-    c.strokeStyle = color;
-    c.beginPath();
-    c.moveTo(center - (i ? stepX / 2 : 0), Number.isFinite(terrain[i - 1]) ? (terrain[i - 1] + terrain[i]) / 2 : terrain[i]);
-    c.lineTo(center, terrain[i]);
-    c.lineTo(center + (i < data.width - 1 ? stepX / 2 : 0),
-      Number.isFinite(terrain[i + 1]) ? (terrain[i] + terrain[i + 1]) / 2 : terrain[i]);
-    c.stroke();
-  });
-  c.restore();
-}
-
 function precipitationOrigins(data, route, frame) {
   return route.points.map((point, col) => {
     const cell = cellIndex(frame.grid, point);
@@ -416,9 +391,9 @@ function createSectionPrecipitation(canvas, reduced) {
   return {
     show(origins, geometry, layer) {
       canvas.style.opacity = String(layer?.opacity ?? 0);
-      const nextSize = (layer?.options.size ?? 65) / 100;
+      const nextSize = (layer?.options.size ?? 125) / 100;
       const nextDensity = Math.sqrt((layer?.options.density ?? 100) / 100);
-      const nextRate = layer?.options.speed ?? 1;
+      const nextRate = layer?.options.speed ?? .5;
       if (origins && origins === current && plot && geometry &&
           plot.view === geometry.view && plot.width === geometry.width && plot.height === geometry.height &&
           plot.ratio === geometry.ratio && nextSize === size && nextDensity === density && nextRate === playbackRate) return;
@@ -447,7 +422,7 @@ function createSectionPrecipitation(canvas, reduced) {
 }
 
 function drawCrossSection(canvases, data, layers, view) {
-  const { chart, middle, upper, annotations, rain, precipitation, particles } = canvases;
+  const { chart, middle, upper, annotations, precipitation, particles } = canvases;
   const { clientWidth: width, clientHeight: height } = chart;
   const left = 50, top = 24;
   const plotWidth = width - left - 56, plotHeight = height - top - 23;
@@ -498,17 +473,13 @@ function drawCrossSection(canvases, data, layers, view) {
   }
 
   let group = 0;
-  rain.hidden = !layers.some(({ id }) => id === 'rain');
   const labelLayers = [];
   for (const layer of [...layers].reverse()) {
     const { id, opacity } = layer;
     if (id === 'along' || id === 'rain') {
-      const motion = id === 'along' ? particles : rain;
+      const motion = id === 'along' ? particles : precipitation;
       motion.style.zIndex = String(group * 2 + 1);
-      if (id === 'rain') {
-        precipitation.style.zIndex = motion.style.zIndex;
-        paintRain(rain, opacity, data, plot);
-      } else particles.style.opacity = String(opacity);
+      if (id === 'along') particles.style.opacity = String(opacity);
       group += 1;
       continue;
     }
@@ -776,8 +747,8 @@ function createSectionLayers(get, boxes, repaint) {
   const numberFields = get('section-layer-numbers');
   const properties = get('section-layer-properties');
   const windSettings = get('section-wind-settings');
-  const layers = LAYER_DEFAULTS.map(([id, label, colors, colorLabels]) =>
-    ({ id, label, colors: [...colors], colorLabels, opacity: 1,
+  const layers = LAYER_DEFAULTS.map(([id, label, colors, colorLabels, opacity = 1]) =>
+    ({ id, label, colors: [...colors], colorLabels, opacity,
       options: Object.fromEntries((LAYER_NUMBERS[id] ?? []).map(([key, , , value]) => [key, value])) }));
   let selected;
   let drag;
@@ -985,7 +956,7 @@ export function createCrossSection(dialog, load, loadPrecipitation, municipality
   const landmarks = get('section-landmarks');
   const leaders = get('section-leaders');
   const canvases = { chart, middle: get('section-middle'), upper: get('section-upper'),
-    annotations: get('section-annotations'), rain: get('section-rain-canvas'), precipitation: get('section-precipitation'),
+    annotations: get('section-annotations'), precipitation: get('section-precipitation'),
     particles: get('section-particles') };
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const wind = createSectionWind(canvases.particles, reducedMotion);
@@ -1010,7 +981,6 @@ export function createCrossSection(dialog, load, loadPrecipitation, municipality
   const boxes = Object.fromEntries(LAYER_DEFAULTS.map(([id]) => [id, get('section-' + id)]));
   const layerSettings = createSectionLayers(get, boxes, schedulePaint);
   const values = get('section-values');
-  const rainKey = get('section-rain-key');
   const phaseKey = get('section-phase-key');
   const phaseLabels = PHASE_SCALE.labels.map((label, i) => {
     const item = document.createElement('span');
@@ -1019,12 +989,6 @@ export function createCrossSection(dialog, load, loadPrecipitation, municipality
     return item;
   });
   phaseKey.append(...phaseLabels);
-  get('section-rain-bands').replaceChildren(...RAIN_SCALE.limits.map((limit, i) => {
-    const item = document.createElement('span');
-    item.textContent = String(limit) + (i === RAIN_SCALE.limits.length - 1 ? '+' : '');
-    item.style.borderColor = RAIN_SCALE.colors[i];
-    return item;
-  }));
   let request;
   let data;
   let plot;
@@ -1128,10 +1092,8 @@ export function createCrossSection(dialog, load, loadPrecipitation, municipality
     if (humidity) humidityKey.querySelector('span').style.backgroundImage =
       'linear-gradient(to right, ' + humidityStops(humidity.colors[0]).join(', ') + ')';
     const rainLayer = byLayer.get('rain');
-    rainKey.hidden = !rainLayer;
     phaseKey.hidden = !rainLayer || !data.animatedPhases?.size;
     if (!phaseKey.hidden) phaseLabels.forEach((label, i) => { label.hidden = !data.animatedPhases.has(i + 1); });
-    if (data.rainHours) get('section-rain-period').textContent = '前' + data.rainHours + '時間の降水量（mm）';
     const theta = byLayer.get('theta');
     boxes.theta.parentElement.style.color = theta?.colors[0] ?? '';
     plot = drawCrossSection(canvases, data, shown, view);
@@ -1319,7 +1281,7 @@ export function createCrossSection(dialog, load, loadPrecipitation, municipality
     wind.show(null, null);
     precipitation.show(null, null);
     figure.hidden = controls.hidden = controlsPanel.hidden = true;
-    rainKey.hidden = phaseKey.hidden = true;
+    phaseKey.hidden = true;
     zoomIn.disabled = zoomOut.disabled = true;
     landmarks.hidden = true;
     values.textContent = '';

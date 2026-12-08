@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=section-precipitation-height">
-  <script src="app.js?v=section-precipitation-height" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=section-layer-defaults">
+  <script src="app.js?v=section-layer-defaults" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -463,7 +463,6 @@
             <canvas id="section-middle" aria-hidden="true"></canvas>
             <canvas id="section-upper" aria-hidden="true"></canvas>
             <canvas id="section-particles" aria-hidden="true" hidden></canvas>
-            <canvas id="section-rain-canvas" aria-hidden="true" hidden></canvas>
             <canvas id="section-precipitation" aria-hidden="true" hidden></canvas>
             <canvas id="section-annotations" aria-hidden="true"></canvas>
           </div>
@@ -479,10 +478,10 @@
             <label class="section-theta-key"><input type="checkbox" id="section-theta" checked> 温位</label>
             <label><input type="checkbox" id="section-along" checked> 断面内の風</label>
             <label><input type="checkbox" id="section-across" checked> 直交風</label>
-            <label><input type="checkbox" id="section-temperature"> 等温線</label>
-            <label><input type="checkbox" id="section-freezing"> フリージングレベル</label>
+            <label><input type="checkbox" id="section-temperature" checked> 等温線</label>
+            <label><input type="checkbox" id="section-freezing" checked> フリージングレベル</label>
             <label><input type="checkbox" id="section-humidity"> 相対湿度</label>
-            <label><input type="checkbox" id="section-wet"> 湿数</label>
+            <label><input type="checkbox" id="section-wet" checked> 湿数</label>
             <label><input type="checkbox" id="section-rain" checked> 降水・降雪</label>
           </div>
           <div id="section-layer-settings" class="section-layer-settings" hidden>
@@ -516,7 +515,6 @@
             </div>
           </div>
           <span id="section-humidity-key" class="section-humidity-key" hidden>相対湿度 0<span aria-hidden="true"></span>100%</span>
-          <span id="section-rain-key" class="section-rain-key" hidden><span id="section-rain-period"></span><span id="section-rain-bands"></span></span>
           <span id="section-phase-key" class="section-phase-key" hidden>断面の降水相</span>
           <div class="section-zoom-tools" aria-label="断面の拡大と縮小" role="group">
             <button type="button" id="section-zoom-in" aria-label="断面図を拡大">＋</button>
