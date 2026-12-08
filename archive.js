@@ -1,5 +1,5 @@
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=surface-weather';
-import { calculateUpperSnow } from './upper-snow.js?v=gsm-native-times';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=surface-weather';
+import { calculateUpperSnow } from './upper-snow.js?v=section-precipitation-height';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -731,7 +731,7 @@ function terrainElevation(key, grid) {
 
 function calculateSnowFields(input) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./upper-snow.js?v=gsm-native-times', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./upper-snow.js?v=section-precipitation-height', import.meta.url), { type: 'module' });
     function finish(callback, result) {
       clearTimeout(timeout);
       worker.terminate();
@@ -745,9 +745,10 @@ function calculateSnowFields(input) {
   });
 }
 
+const snowInputNames = (p) => [variable('upper_temperature', p), variable('height', p)];
+
 function snowLevels(upper) {
-  const namesAt = (p) => [variable('upper_temperature', p), variable('height', p)];
-  return upper.archive.spec.levels.filter((p) => namesAt(p).every((name) => upper.archive.meta.variables.has(name)));
+  return upper.archive.spec.levels.filter((p) => snowInputNames(p).every((name) => upper.archive.meta.variables.has(name)));
 }
 
 export function upperSnowFrame(key, run, end) {
@@ -757,14 +758,13 @@ export function upperSnowFrame(key, run, end) {
     if (!weatherTimes(key, surface, end).length || !weatherTimes(key, upper, end).length) {
       throw new Error('同じ初期値・予報時刻の地上と上層のデータがそろっていません。');
     }
-    const namesAt = (p) => [variable('upper_temperature', p), variable('height', p)];
     const levels = snowLevels(upper);
     if (!LEVELS.every((p) => levels.includes(p))) throw new Error('上層の気温と高度がそろっていません。');
     const groundNames = ['precipitation', 'temperature_2m'].filter((name) => surface.archive.meta.variables.has(name));
     if (!groundNames.includes('precipitation')) throw new Error('この予報時刻に降水量がありません。');
     const [ground, air, elevation] = await Promise.all([
       weatherGrid(key, surface, groundNames, end),
-      weatherGrid(key, upper, levels.flatMap(namesAt), end),
+      weatherGrid(key, upper, levels.flatMap(snowInputNames), end),
       terrainElevation(key, surface.grid),
     ]);
     const rain = quantize(ground.precipitation, SURFACE.rain);
@@ -773,6 +773,26 @@ export function upperSnowFrame(key, run, end) {
       temperature: ground.temperature_2m ? quantize(ground.temperature_2m, SURFACE.temperature) : null });
     return { ...fields, rain, grid: surface.grid };
   });
+}
+
+export async function sectionPrecipitationFrame(key, run, end, points, signal) {
+  const { upper } = await getMapRun(key, run);
+  signal.throwIfAborted();
+  if (!upper) throw new Error('降水相に必要な高層データがありません。');
+  const levels = snowLevels(upper);
+  const [frame, air] = await Promise.all([
+    upperSnowFrame(key, run, end),
+    weatherGrid(key, upper, levels.flatMap(snowInputNames), end),
+  ]);
+  signal.throwIfAborted();
+  const profiles = points.map((point) => {
+    const sample = gridSample(upper.grid, point);
+    return levels.map((pressure) => {
+      const [temperature, height] = snowInputNames(pressure);
+      return { pressure, temperature: sample(air[temperature]), height: sample(air[height]) * UPPER.height[4] };
+    });
+  });
+  return { ...frame, profiles };
 }
 
 function pointAirWindow({ grid, start }, [lon, lat]) {
@@ -836,7 +856,7 @@ async function completePointSnow(key, run, cell, fields, times, signal) {
   // The OM reader takes a contiguous time range. Fetch only the four cells used by the map's interpolation.
   const ordered = [...needed].sort();
   const nativeTimes = upper.archive.meta.times.filter((time) => time >= ordered[0] && time <= ordered.at(-1));
-  const names = levels.flatMap((p) => [variable('upper_temperature', p), variable('height', p)]);
+  const names = levels.flatMap(snowInputNames);
   const [elevation, air] = await Promise.all([
     terrainElevation(key, surface.grid),
     readPointAir(upper, nativeTimes, names, window.ranges, signal),

@@ -6,7 +6,7 @@ const ICE_PELLET_AREA = 1000;
 
 // Read from the top down so pressure surfaces beneath the terrain cannot contribute
 // to the warm maximum or to the cold-layer area. Keep the first lower surface for interpolation.
-function atElevation(elevation, sample, levels) {
+export function precipitationProfileAtElevation(elevation, sample, levels) {
   const above = [];
   for (let i = levels.length - 1; i >= 0; i -= 1) {
     const point = sample(levels[i]);
@@ -80,7 +80,7 @@ export function calculateUpperSnow({ grid, upperGrid, levels, air, elevation, he
     let profile;
     if (amount > 0 && elevation[i] !== MISSING) {
       const at = gridSample(upperGrid, [west + i % width * dx, south + Math.floor(i / width) * dy]);
-      profile = atElevation(elevation[i], (level) => ({ height: at(level.height) * heightFactor,
+      profile = precipitationProfileAtElevation(elevation[i], (level) => ({ height: at(level.height) * heightFactor,
         temperature: at(level.temperature) }), fields);
     }
     const result = precipitationFromProfile(amount, fieldAt(temperature, i), profile);

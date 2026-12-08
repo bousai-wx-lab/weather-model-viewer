@@ -2,7 +2,7 @@ import { WeatherMap } from './map.js?v=surface-weather';
 import { createCurveEditor } from './curve-editor.js?v=curve-hover-cursor';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=surface-weather';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=surface-weather';
-import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-order';
+import { createCrossSection, sectionRoute } from './cross-section.js?v=section-precipitation-height';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=surface-weather';
 
 const byId = (id) => document.getElementById(id);
@@ -51,7 +51,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=surface-weather');
+const archiveModule = () => import('./archive.js?v=section-precipitation-height');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation'];
@@ -111,10 +111,10 @@ const profile = createPointProfile(byId('profile-dialog'), archiveModule, jstPro
 const crossSection = createCrossSection(sectionDialog, async ({ key, run, end }, signal) => {
   const { crossSectionFields } = await archiveModule();
   return crossSectionFields(key, run, end, signal);
-}, async ({ key, run, end }) => {
-  const { upperSnowFrame } = await archiveModule();
-  return upperSnowFrame(key, run, end);
-}, municipalityAt, () => sectionNames ??= loadJson('section-geography.json?v=cross-section-trails').catch(() => {
+}, async ({ key, run, end }, points, signal) => {
+  const { sectionPrecipitationFrame } = await archiveModule();
+  return sectionPrecipitationFrame(key, run, end, points, signal);
+}, municipalityAt, () => sectionNames ??= loadJson('section-geography.json?v=section-landmarks').catch(() => {
   sectionNames = undefined;
   return null;
 }));

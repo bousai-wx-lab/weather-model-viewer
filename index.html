@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=section-layer-order">
-  <script src="app.js?v=section-layer-order" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=section-precipitation-height">
+  <script src="app.js?v=section-precipitation-height" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -476,14 +476,14 @@
       <aside class="section-side" aria-label="断面の設定と地図">
         <div class="section-side-controls">
           <div id="section-options" class="section-options" role="group" aria-label="断面に表示する要素" hidden>
-            <label class="section-theta-key"><input type="checkbox" id="section-theta" checked> 温位（5 K）</label>
+            <label class="section-theta-key"><input type="checkbox" id="section-theta" checked> 温位</label>
             <label><input type="checkbox" id="section-along" checked> 断面内の風</label>
-            <label><input type="checkbox" id="section-across" checked> 直交風（10 m/s）</label>
-            <label><input type="checkbox" id="section-temperature"> 等温線（5℃）</label>
-            <label><input type="checkbox" id="section-freezing"> フリージングレベル（0℃）</label>
+            <label><input type="checkbox" id="section-across" checked> 直交風</label>
+            <label><input type="checkbox" id="section-temperature"> 等温線</label>
+            <label><input type="checkbox" id="section-freezing"> フリージングレベル</label>
             <label><input type="checkbox" id="section-humidity"> 相対湿度</label>
-            <label><input type="checkbox" id="section-wet"> 湿数3℃以下</label>
-            <label><input type="checkbox" id="section-rain" checked> 地表の降水量</label>
+            <label><input type="checkbox" id="section-wet"> 湿数</label>
+            <label><input type="checkbox" id="section-rain" checked> 降水・降雪</label>
           </div>
           <div id="section-layer-settings" class="section-layer-settings" hidden>
             <div class="section-control-heading">
@@ -493,28 +493,31 @@
             </div>
             <p>上ほど手前。左のつまみで並べ替え</p>
             <div id="section-layer-order" role="group" aria-label="レイヤーの順番。上ほど手前"></div>
-            <div class="section-slider">
-              <label for="section-layer-opacity">濃さ</label>
-              <input type="range" id="section-layer-opacity" min="0" max="100" value="100" aria-valuetext="100%">
-              <output id="section-layer-opacity-value" for="section-layer-opacity" aria-hidden="true">100%</output>
-            </div>
-            <div id="section-layer-colors" class="section-layer-colors"></div>
-          </div>
-          <div id="section-wind-settings" class="section-wind-settings" role="group" aria-label="断面内の風の表示設定" hidden>
-            <div class="section-slider">
-              <label for="section-wind-density">風の線の密度</label>
-              <input type="range" id="section-wind-density" min="25" max="200" step="5" value="100" aria-valuetext="100%">
-              <output id="section-wind-density-value" for="section-wind-density" aria-hidden="true">100%</output>
-            </div>
-            <div class="section-slider">
-              <label for="section-wind-speed">アニメーション速度</label>
-              <input type="range" id="section-wind-speed" min="0.5" max="3" step="0.1" value="1" aria-valuetext="1.0倍">
-              <output id="section-wind-speed-value" for="section-wind-speed" aria-hidden="true">1.0倍</output>
+            <div id="section-layer-properties" class="section-layer-properties" hidden>
+              <div class="section-slider">
+                <label for="section-layer-opacity">濃さ</label>
+                <input type="range" id="section-layer-opacity" min="0" max="100" value="100" aria-valuetext="100%">
+                <output id="section-layer-opacity-value" for="section-layer-opacity" aria-hidden="true">100%</output>
+              </div>
+              <div id="section-layer-numbers" class="section-layer-numbers"></div>
+              <div id="section-layer-colors" class="section-layer-colors"></div>
+              <div id="section-wind-settings" role="group" aria-label="断面内の風の表示設定" hidden>
+                <div class="section-slider">
+                  <label for="section-wind-density">風の線の密度</label>
+                  <input type="range" id="section-wind-density" min="25" max="200" step="5" value="100" aria-valuetext="100%">
+                  <output id="section-wind-density-value" for="section-wind-density" aria-hidden="true">100%</output>
+                </div>
+                <div class="section-slider">
+                  <label for="section-wind-speed">アニメーション速度</label>
+                  <input type="range" id="section-wind-speed" min="0.5" max="3" step="0.1" value="1" aria-valuetext="1.0倍">
+                  <output id="section-wind-speed-value" for="section-wind-speed" aria-hidden="true">1.0倍</output>
+                </div>
+              </div>
             </div>
           </div>
           <span id="section-humidity-key" class="section-humidity-key" hidden>相対湿度 0<span aria-hidden="true"></span>100%</span>
           <span id="section-rain-key" class="section-rain-key" hidden><span id="section-rain-period"></span><span id="section-rain-bands"></span></span>
-          <span id="section-phase-key" class="section-phase-key" hidden>降水相</span>
+          <span id="section-phase-key" class="section-phase-key" hidden>断面の降水相</span>
           <div class="section-zoom-tools" aria-label="断面の拡大と縮小" role="group">
             <button type="button" id="section-zoom-in" aria-label="断面図を拡大">＋</button>
             <button type="button" id="section-zoom-out" aria-label="断面図を縮小">−</button>
@@ -539,9 +542,9 @@
     <p>Surfaceの「降雪（地上雪水比）」はモデルの地上2 m気温を、「降雪（上空考慮）」は実標高に補間した上層気温と、それより上で最も高い気温のうち高い方を使います。どちらも同じ雪水比の式による推定です。「降水相」は上下の気温分布と地上2 m気温から雨・雪・みぞれ・着氷性の雨（低／高）・凍雨を推定します。着氷性の雨と凍雨を分ける寒気層の面積は暫定基準です。降水なしの格子と判定に必要なデータが欠ける格子は着色しません。実標高は<a href="https://maps.gsi.go.jp/development/hyokochi.html">国土地理院の標高タイル（DEMGM）</a>を予報格子に加工しています。標高が欠ける格子のうち、<a href="https://maps.gsi.go.jp/development/vt.html">国土地理院最適化ベクトルタイル</a>またはNatural Earthで海域と判定した格子は0 mとします。</p>
     <p>「Tools」から「作図」を開き、「曲線を描く」を押して地図に点を置きます。終点をダブルクリックするか「確定」を押すと線が残ります。始点をクリックすると閉じた曲線になります。線をクリックすると選択でき、色・太さ・線種を変更できます。右クリックまたは「操作」から「頂点の編集」を選ぶと、頂点の移動・追加・削除や、白いハンドルによる調整ができます。「編集を終了」で頂点を隠せます。選択した曲線はDeleteキーまたは「曲線を削除」で消せます。曲線は画面ごとに保持され、ページを再読み込みすると消えます。</p>
     <p>「Tools」の「Cross section」で同じ地図上の始点 A と終点 B を選ぶと、モデルの地表から300 hPaまでの鉛直断面が開きます。上の時刻を変えると、断面図と右下の地図が同じ予報時刻に切り替わります。断面図はホイールで拡大・縮小し、拡大後はドラッグで移動できます。「×」で地図へ戻り、「断面を表示」で同じ断面を開けます。「地点リセット」で A と B を選び直せます。</p>
-    <p>右の「レイヤー調整」では上にある要素ほど手前に描き、濃さや色を選べます。地表の降水量は地図と同じ色で明滅します。湿数は気温と露点の差で、3℃以下を塗り、0・1・2・3℃の線を描きます。温位線は5 K間隔で、10 Kごとに数値が付きます。断面内の風は沿断面の水平風と鉛直流を合成し、直交風の正は画面の奥から手前へ、負は手前から奥への風です。右の高度は断面中央のモデル値です。下端は茶色が陸、青が海です。引き出し線は海岸の通過地点と、断面から50 km以内にある海上区間の目印を示します。市区町村名は国土地理院、海外の地域名や近海の地名は主にNatural Earthを使います。</p>
+    <p>右の「レイヤー調整」では上にある要素ほど手前に描き、選んだ要素の濃さや色、等値線の間隔などを調整できます。湿数は気温と露点の差で、指定した値以下を塗ります。断面内の風は沿断面の水平風と鉛直流を合成し、直交風の正は画面の奥から手前へ、負は手前から奥への風です。右の高度は断面中央のモデル値です。下端は茶色が陸、青が海です。山頂・谷底・麓、海岸や近海、通過する主な都市に引き出し線を付けます。山名と座標は<a href="https://web1.gsi.go.jp/kihonjohochousa/kihonjohochousa41139.html">国土地理院「日本の主な山岳標高」</a>を加工し、都市と人口の目安には<a href="https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-populated-places/">Natural Earth</a>を使っています。</p>
     <p>断面内の風は、線の密度とアニメーションの速度を調整できます。線のない場所には、粒子が通っていない場所や欠測も含まれます。風の値はカーソルを置くと確認できます。</p>
-    <p>「地表の降水量」では、地表に達する降水相に応じて雫や雪の結晶を描きます。湿数3℃以下の最も厚い層の中央付近から降らせる模式表示です。「フリージングレベル」は気温0℃の太い赤点線です。</p>
+    <p>「降水・降雪」のアニメーションは、湿数3℃以下の最も厚い層の中央付近から降らせる模式表示です。雫や雪の結晶は、その高度より上の気温分布に「降水相」と同じ判定を適用して描きます。「フリージングレベル」は気温0℃の太い赤点線です。</p>
     <p>初期値はモデル計算の開始時刻です。右の「最新」で、選択中のモデルと地上・上層の最新の初期値に戻れます。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
     <p>「期間総降雪量」は、指定した期間の各時刻の降水量と地上気温から推定した降雪量を積算します。単位はcmです。途中に降雪量を推定できない時間帯がある格子は灰色で表示します。</p>

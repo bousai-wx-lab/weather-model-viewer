@@ -520,6 +520,11 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .section-options input { margin: 0; }
 .section-theta-key { color: #ffe3a6; }
 .section-layer-settings { display: grid; gap: 4px; border-block: 1px solid #354452; padding-block: 4px; }
+.section-layer-properties { display: grid; gap: 4px; }
+.section-layer-numbers { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; }
+.section-layer-numbers:empty { display: none; }
+.section-layer-numbers label { display: flex; align-items: center; gap: 4px; }
+.section-layer-numbers input { width: 5.2em; padding: 3px 5px; font-size: 12px; }
 .section-control-heading { display: flex; align-items: center; gap: 4px; }
 .section-control-heading h3 { flex: 1; font-size: 12px; }
 #section-layer-order { max-height: 126px; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain;
@@ -569,9 +574,6 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 #section-middle { z-index: 2; }
 #section-upper { z-index: 4; }
 #section-annotations { z-index: 6; }
-#section-rain-canvas { animation: section-rain-pulse 2.6s ease-in-out infinite; }
-@keyframes section-rain-pulse { 0%, 100% { opacity: .22; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { #section-rain-canvas { animation: none; } }
 #section-places { position: relative; z-index: 2; display: grid; list-style: none; padding: 0; margin: 0;
   font-size: 11px; line-height: 1.2; text-align: center; color: #e4edf5; pointer-events: none; }
 #section-places li { justify-self: center; min-width: 0; padding-inline: 2px; background: #161c23; }
@@ -581,7 +583,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 #section-landmarks li { position: absolute; display: flex; align-items: baseline; gap: 4px; width: max-content; max-width: calc(100% - 6px);
   padding-inline: 2px; overflow-wrap: anywhere; background: #161c23; }
 #section-landmarks li span:first-child { color: #91ccec; white-space: nowrap; font-variant-numeric: tabular-nums; }
-#section-landmarks li:is([data-kind="coast"], [data-kind="land"]) span:first-child { color: #edb485; }
+#section-landmarks li:not([data-kind="offshore"]) span:first-child { color: #edb485; }
 #section-values { min-height: 1.4em; font-size: 11px; line-height: 1.35; font-variant-numeric: tabular-nums; }
 @media (max-width: 720px) {
   .section-workspace { display: flex; flex-direction: column; overflow-y: auto; }
