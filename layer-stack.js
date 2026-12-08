@@ -1,4 +1,4 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=upper-snow-phase';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=combined-snow-presets';
 import {
   EDITABLE_LAYER_COLORS, heightContourInterval, hasHighlightedContours, highlightedContourLegend,
   HUMIDITY_INTERVAL, ISOBAR_INTERVAL, isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_SPEED_INTERVAL,
@@ -24,7 +24,7 @@ const windOptions = [
 ];
 const options = {
   surface: [
-    filled('rain'), filled('snow'), filled('snow_upper'), filled('precipitation_phase'), filled('rain_snow'),
+    filled('rain'), filled('snow'), filled('snow_upper'), filled('precipitation_phase'), filled('rain_snow'), filled('rain_snow_upper'),
     { ...filled('temperature'), name: '気温' }, filled('humidity'),
     pressure, ...['cloud_total', ...cloudLevelFields, 'shortwave', 'rain_total', 'snow_total'].map(filled),
     pressureStamps,
@@ -51,20 +51,39 @@ const layerChoice = (domain, field, kind = 'raster') =>
   options[domain].find((option) => option.field === field && option.kind === kind);
 const cold850 = { domain: 'upper', level: 850, choice: layerChoice('upper', 'upper_temperature', 'cold-isotherms') };
 
-export const WEATHER_PRESETS = {
-  'surface-precipitation': {
+const surfacePressureAndCold850 = [
+  {
     domain: 'surface',
-    description: '等圧線と高・低気圧、降水＆降雪、全雲量、850 hPaの寒気、地上風を表示します。',
+    choice: { ...layerChoice('surface', 'wind', 'animation'), initialOpacity: 100, initialWindColor: '#fdff2e' },
+  },
+  cold850,
+  { domain: 'surface', choice: pressureStamps },
+  { domain: 'surface', choice: pressure },
+];
+
+function surfacePrecipitationPreset(field) {
+  const precipitation = filled(field);
+  return {
+    domain: 'surface',
+    description: '等圧線と高・低気圧、' + precipitation.name + '、全雲量、850 hPaの寒気、地上風を表示します。',
     layers: [
-      {
-        domain: 'surface',
-        choice: { ...layerChoice('surface', 'wind', 'animation'), initialOpacity: 100, initialWindColor: '#fdff2e' },
-      },
-      cold850,
-      { domain: 'surface', choice: pressureStamps },
-      { domain: 'surface', choice: pressure },
-      { domain: 'surface', choice: { ...filled('rain_snow'), initialOpacity: 70 } },
+      ...surfacePressureAndCold850,
+      { domain: 'surface', choice: { ...precipitation, initialOpacity: 70 } },
       { domain: 'surface', choice: { ...filled('cloud_total'), initialOpacity: 20 } },
+    ],
+  };
+}
+
+export const WEATHER_PRESETS = {
+  'surface-precipitation': surfacePrecipitationPreset('rain_snow'),
+  'surface-precipitation-upper': surfacePrecipitationPreset('rain_snow_upper'),
+  'surface-precipitation-phase': {
+    domain: 'surface',
+    description: '等圧線と高・低気圧、降水相、海岸線、850 hPaの寒気、地上風を表示します。',
+    coastlineIndex: surfacePressureAndCold850.length,
+    layers: [
+      ...surfacePressureAndCold850,
+      { domain: 'surface', choice: filled('precipitation_phase') },
     ],
   },
   'cold-air-three-levels': {
@@ -736,8 +755,9 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const { forecast, position, isPeriod, request } = target;
     const level = request.level;
     const fields = isPeriod || request.end ? data : elementFrame(forecast, position, entry.field, data);
+    const snowField = combinedSnowField(entry.field);
     const hasData = entry.field === 'wind' ? fields.u && fields.v
-      : entry.field === 'rain_snow' ? fields.rain && fields.snow : fields[entry.field];
+      : snowField ? fields.rain && fields[snowField] : fields[entry.field];
     if (!hasData) return null;
     const source = isPeriod ? forecast.rain_series : level ? forecast.levels[level] : forecast.layers;
     const time = isPeriod ? range.join('-') : state.end;
@@ -815,7 +835,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (entry.field === 'rain') return '直前' + entry.interval + '時間の降水量（mm）';
     if (entry.field === 'snow' || entry.field === 'snow_upper') return '直前' + entry.interval + '時間の降雪量（cm、推定）';
     if (entry.field === 'precipitation_phase') return '直前' + entry.interval + '時間に降水がある格子の推定';
-    if (entry.field === 'rain_snow') return '直前' + entry.interval + '時間の降水量（mm）・降雪量（cm、推定）';
+    if (combinedSnowField(entry.field)) return '直前' + entry.interval + '時間の降水量（mm）・降雪量（cm、推定）';
     if (view.periodLabel) return view.periodLabel;
     if (entry.field === 'pw') return '地表〜300 hPa · 推定（mm）';
     if (entry.kind === 'pressure') return ISOBAR_INTERVAL + ' hPa間隔';
@@ -893,8 +913,9 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
             renderScale(palette, bar, ticks, entry.field.endsWith('vorticity'));
           };
           block.classList.toggle('gradient-legend', Boolean(scale.gradientTicks));
-          addScale(scale, entry.field === 'rain_snow' ? '降水量（mm）' : '');
-          if (entry.field === 'rain_snow') addScale(elementScale('snow'), '降雪量（cm、推定）');
+          const snowField = combinedSnowField(entry.field);
+          addScale(scale, snowField ? '降水量（mm）' : '');
+          if (snowField) addScale(elementScale(snowField), '降雪量（cm、推定）');
         }
         return block;
       }));

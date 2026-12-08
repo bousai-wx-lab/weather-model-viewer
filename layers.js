@@ -121,7 +121,8 @@ export const ELEMENTS = {
 
 ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温', scale: 10 };
 ELEMENTS.upper_humidity = { ...ELEMENTS.humidity, name: '相対湿度' };
-ELEMENTS.rain_snow = { ...ELEMENTS.rain, name: '降水＆降雪' };
+ELEMENTS.rain_snow = { ...ELEMENTS.rain, name: '降水＆降雪（地上雪水比）', combinedSnow: 'snow' };
+ELEMENTS.rain_snow_upper = { ...ELEMENTS.rain, name: '降水＆降雪（上空考慮）', combinedSnow: 'snow_upper' };
 ELEMENTS.snow_upper = { ...ELEMENTS.snow, name: '降雪（上空考慮）' };
 ELEMENTS.precipitation_phase = {
   name: '降水相', scale: 1,
@@ -129,7 +130,8 @@ ELEMENTS.precipitation_phase = {
   colors: ['#439bd5', '#58cdbb', '#e4f3ff', '#ffcb72', '#f76372', '#ac81ef'],
   limits: [1, 2, 3, 4, 5, 6],
 };
-export const usesUpperSnow = (field) => field === 'snow_upper' || field === 'precipitation_phase';
+export const combinedSnowField = (element) => ELEMENTS[element]?.combinedSnow;
+export const usesUpperSnow = (field) => field === 'snow_upper' || field === 'precipitation_phase' || combinedSnowField(field) === 'snow_upper';
 ELEMENTS.rain_total = { ...ELEMENTS.rain, name: '期間総降水量', limits: [0.1, 5, 10, 20, 50, 100, 200, 300] };
 ELEMENTS.snow_total = { ...ELEMENTS.snow, name: '期間総降雪量（推定）', snowPattern: false,
   colors: ['#fff5c8', '#ffe698', '#ffc956', '#ff9523', '#ed7328', '#d84b32', '#b92d37', '#871535'],
@@ -224,7 +226,7 @@ export function paletteColor({ colors, limits, extendsBelow, gradientTicks, near
 }
 
 const HOUR = 3_600_000;
-const INITIAL_NO_INTERVAL = new Set(['rain', 'snow', 'snow_upper', 'precipitation_phase', 'rain_snow', 'rain_total', 'snow_total', 'shortwave']);
+const INITIAL_NO_INTERVAL = new Set(['rain', 'snow', 'snow_upper', 'precipitation_phase', 'rain_snow', 'rain_snow_upper', 'rain_total', 'snow_total', 'shortwave']);
 
 export function needsElapsedTime(element) {
   return INITIAL_NO_INTERVAL.has(element);
@@ -321,9 +323,9 @@ export function totalSnowfall({ gridSize, times, rain, temperature }, start, end
   return totals;
 }
 
-export function rainSnowField(fields, index) {
-  const snow = fields.snow?.[index];
-  if (snow > 0) return 'snow';
+export function rainSnowField(fields, index, snowField) {
+  const snow = fields[snowField]?.[index];
+  if (snow > 0) return snowField;
   if (snow === 0 || snow === NO_SNOW || fields.rain?.[index] === 0) return 'rain';
   return null;
 }
@@ -419,12 +421,14 @@ export function relativeVorticity(grid, u, v, component = 'vorticity') {
 
 export function reading(element, fields, cell, level) {
   if (!cell) return { label: '範囲外', value: null };
-  if (element === 'rain_snow') {
-    const phase = rainSnowField(fields, cell.index);
+  const snowField = combinedSnowField(element);
+  if (snowField) {
+    const phase = rainSnowField(fields, cell.index, snowField);
     if (!phase) return { label: '欠測', value: null };
     const { label, value } = reading(phase, fields, cell, level);
     if (!Number.isFinite(value)) return { label, value };
-    return { label: (phase === 'snow' ? '降雪 ' : '降水 ') + label, value, colorElement: phase === 'snow' ? phase : element };
+    const isSnow = phase === snowField;
+    return { label: (isSnow ? '降雪 ' : '降水 ') + label, value, colorElement: isSnow ? snowField : element };
   }
   if (element === 'wind') {
     const u = fieldAt(fields.u, cell.index);

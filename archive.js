@@ -700,7 +700,7 @@ function terrainElevation(key, grid) {
 
 function calculateSnowFields(input) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./upper-snow.js?v=upper-snow-phase', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./upper-snow.js?v=combined-snow-presets', import.meta.url), { type: 'module' });
     function finish(callback, result) {
       clearTimeout(timeout);
       worker.terminate();
@@ -732,10 +732,11 @@ export function upperSnowFrame(key, run, end) {
       weatherGrid(key, upper, levels.flatMap(namesAt), end, key === 'msm'),
       terrainElevation(key, surface.grid),
     ]);
+    const rain = quantize(ground.precipitation, SURFACE.rain);
     const fields = await calculateSnowFields({ grid: surface.grid, upperGrid: upper.grid, air, levels, elevation,
-      heightFactor: UPPER.height[4], rain: quantize(ground.precipitation, SURFACE.rain),
+      heightFactor: UPPER.height[4], rain,
       temperature: ground.temperature_2m ? quantize(ground.temperature_2m, SURFACE.temperature) : null });
-    return { ...fields, grid: surface.grid };
+    return { ...fields, rain, grid: surface.grid };
   });
 }
 

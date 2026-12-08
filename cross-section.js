@@ -1,5 +1,5 @@
 import { gridContours, paintUpperContours } from './overlays.js?v=cross-section-layers';
-import { cellIndex, elementScale, gridSample, paletteColor } from './layers.js?v=upper-snow-phase';
+import { cellIndex, elementScale, gridSample, paletteColor } from './layers.js?v=combined-snow-presets';
 import { dewPoint, potentialTemperature, pressureAtElevation } from './profile-thermodynamics.js?v=cross-section-wind';
 import { sectionGeography } from './section-geography.js?v=cross-section-layers';
 

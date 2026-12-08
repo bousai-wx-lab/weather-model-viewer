@@ -27,14 +27,14 @@
     },
     {
       "path": "app.js",
-      "bytes": 68708,
-      "sha256": "1a63c7adcec2a422cf99ae5d1716dcd898a88a5833d7a6849e23ac1653f8be20",
+      "bytes": 68733,
+      "sha256": "44680d83da329d36dbd8722fb7d65277b3d9eb8b2f259d4735f75a73d7e57a27",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
-      "bytes": 39377,
-      "sha256": "91a3c30a01d942beec432ed63a06c313a1cbcd96c90ad1e0e9c4cd4a61901039",
+      "bytes": 39405,
+      "sha256": "d73632f9151802b963c54b2b73ee65112ca32007aec673616af38f4965147b62",
       "mime_type": "text/javascript"
     },
     {
@@ -57,8 +57,8 @@
     },
     {
       "path": "cross-section.js",
-      "bytes": 43946,
-      "sha256": "9f852b84149c8756c53f486b8841098db03a4f9c72970ab9c055abb0f3f57d5e",
+      "bytes": 43951,
+      "sha256": "82096e456bab24c205a06f47ce1ba754f9ea11e3da3d803587f291a4156781a1",
       "mime_type": "text/javascript"
     },
     {
@@ -69,26 +69,26 @@
     },
     {
       "path": "index.html",
-      "bytes": 53096,
-      "sha256": "447463fd59131d41b5639f153b28e82638b86aeb3eb20e4ece8966df6bdcdd9d",
+      "bytes": 53632,
+      "sha256": "e7e2fc9ff0d178f951b4522dde11cdfa8c010b840e150a201ddb4cb149644a0e",
       "mime_type": "text/html"
     },
     {
       "path": "layer-stack.js",
-      "bytes": 41073,
-      "sha256": "2a179f1422d637e96db69eb649f7ca7d471e7c483ab48ffd7792af31df8add46",
+      "bytes": 41832,
+      "sha256": "5b5a5eb703f69bc7e767a04ddc466a030744c92adbe5ceec3716f6e1ac28280a",
       "mime_type": "text/javascript"
     },
     {
       "path": "layers.js",
-      "bytes": 30255,
-      "sha256": "5aef60468574e61856989b7729762595eabd16869e0a99b52a7cdd708ae82c1b",
+      "bytes": 30650,
+      "sha256": "90b2ae0c3e41610d4db26e107a48358950b801c548c0766b7de2f08fd5850761",
       "mime_type": "text/javascript"
     },
     {
       "path": "map.js",
-      "bytes": 36828,
-      "sha256": "9fb685d313d1a94ef2bdb1ffcacc7d29f052ac6237fed1e340d94c1cdbbe4564",
+      "bytes": 36947,
+      "sha256": "7d1cce85d60ebe181df8a2e4e680ee7335bfef751be9548a5119db1f560332ec",
       "mime_type": "text/javascript"
     },
     {
@@ -213,8 +213,8 @@
     },
     {
       "path": "upper-snow.js",
-      "bytes": 4564,
-      "sha256": "58a222c1a71f9b4085c8a04b5894d639da4b2af20159eeff3c538bd366a6bcce",
+      "bytes": 4569,
+      "sha256": "e2b9bdff12ba971b1a2328e21820725873e49e1234f472e689698984261eb9bc",
       "mime_type": "text/javascript"
     }
   ]

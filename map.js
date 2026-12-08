@@ -1,5 +1,5 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=marine-sounding';
-import { elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=upper-snow-phase';
+import { combinedSnowField, elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=combined-snow-presets';
 import {
   EDITABLE_LAYER_COLORS, fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
   isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
@@ -65,14 +65,15 @@ function rasterize(grid, element, fields, spec, thermal, hideMissing) {
   const context = raster.getContext('2d');
   const pixels = context.createImageData(width, height);
   const palette = new Map();
-  const snowSpec = element === 'rain_snow' ? elementScale('snow') : null;
+  const snowField = combinedSnowField(element);
+  const snowSpec = snowField ? elementScale(snowField) : null;
   const snowPalette = snowSpec && new Map();
   let snowPixels;
   for (let y = 0; y < height; y += 1) {
     const rowOffset = (height - 1 - y) * width;
     for (let x = 0; x < width; x += 1) {
       const source = rowOffset + x;
-      const field = snowSpec ? rainSnowField(fields, source) : element;
+      const field = snowField ? rainSnowField(fields, source, snowField) : element;
       const sample = fields[field]?.[source];
       if (sample === NO_CONVECTION_LEVEL || sample === OUTSIDE_INDEX_DOMAIN) continue;
       const value = element === 'wind' ? Math.round(Math.hypot(fieldAt(fields.u, source), fieldAt(fields.v, source)) * 10) / 10
@@ -85,7 +86,7 @@ function rasterize(grid, element, fields, spec, thermal, hideMissing) {
         continue;
       }
       if (hideMissing && !Number.isFinite(value)) continue;
-      const snowCell = snowSpec && field === 'snow';
+      const snowCell = snowField && field === snowField;
       const cellPalette = snowCell ? snowPalette : palette;
       if (!cellPalette.has(value)) {
         const color = paletteColor(snowCell ? snowSpec : spec, value);
@@ -726,8 +727,9 @@ export class WeatherMap {
   }
 
   paintField({ fields, element, grid, frame, level, hideMissing = false }, opacity) {
+    const snowField = combinedSnowField(element);
     if (element === 'wind' ? !fields.u || !fields.v
-      : element === 'rain_snow' ? !fields.rain || !fields.snow : !fields[element]) return;
+      : snowField ? !fields.rain || !fields[snowField] : !fields[element]) return;
     const c = this.context;
     const [west, south, dx, dy, nx, ny] = grid;
     const [x1, y1] = this.pixel([west - dx / 2, south + (ny - .5) * dy]);
