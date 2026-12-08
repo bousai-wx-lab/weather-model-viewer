@@ -193,7 +193,7 @@ export class WeatherMap {
     }, { passive: false });
     canvas.addEventListener('dblclick', (event) => {
       clearTimeout(this.selectDelay);
-      this.zoomAt(this.position(event), 1.55);
+      if (!this.callbacks.doubleSelect?.()) this.zoomAt(this.position(event), 1.55);
     });
     canvas.addEventListener('pointerdown', (event) => this.startGesture(event));
     canvas.addEventListener('pointermove', (event) => this.moveGesture(event));
@@ -343,10 +343,17 @@ export class WeatherMap {
   }
 
   startGesture(event) {
-    if (event.button !== 0 || this.pointers.size >= 2) return;
+    if (event.button !== 0 || this.pointers.size >= 2 || this.pointDrag) return;
     const position = this.position(event);
     this.canvas.setPointerCapture(event.pointerId);
     if (!this.pointers.size) {
+      const drag = this.callbacks.pointDrag?.(position, event.pointerType);
+      if (drag) {
+        clearTimeout(this.selectDelay);
+        this.pointDrag = { ...drag, pointerId: event.pointerId };
+        this.callbacks.hover(null);
+        return;
+      }
       this.origin = position;
       this.moved = false;
     } else {
@@ -359,6 +366,10 @@ export class WeatherMap {
   moveGesture(event) {
     const previous = this.pointers.get(event.pointerId);
     const position = this.position(event);
+    if (this.pointDrag) {
+      if (event.pointerId === this.pointDrag.pointerId) this.pointDrag.move(position);
+      return;
+    }
     if (!previous) {
       if (!this.pointers.size && event.pointerType === 'mouse') this.callbacks.hover(this.coordinates(position), position);
       return;
@@ -376,6 +387,13 @@ export class WeatherMap {
   }
 
   endGesture(event, maySelect) {
+    if (this.pointDrag?.pointerId === event.pointerId) {
+      const drag = this.pointDrag;
+      this.pointDrag = null;
+      if (maySelect) drag.move(this.position(event));
+      drag.end(maySelect);
+      return;
+    }
     if (!this.pointers.delete(event.pointerId)) return;
     if (!maySelect || this.moved || this.pointers.size) return;
     const point = this.coordinates(this.position(event));
@@ -388,6 +406,10 @@ export class WeatherMap {
   }
 
   key(event) {
+    if (this.callbacks.actionKey?.(event)) {
+      event.preventDefault();
+      return;
+    }
     const center = [this.width / 2, this.height / 2];
     if (event.key === '+' || event.key === '=') {
       this.zoom(1.45);
@@ -443,6 +465,7 @@ export class WeatherMap {
       this.paintDetail(tiles, false, this.annotationContext);
     }
     if (this.land && this.showPlaceLabels) this.paintPlaces(centers, detailTiles);
+    this.callbacks.paintAnnotations?.(this.annotationContext);
     if (this.sectionRoute) this.paintSectionRoute();
     if (this.pin) this.paintPin();
     this.paintScale();

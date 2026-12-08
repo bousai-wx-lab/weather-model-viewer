@@ -1,4 +1,5 @@
-import { WeatherMap } from './map.js?v=gsm-native-times';
+import { WeatherMap } from './map.js?v=curve-drawing';
+import { createCurveEditor } from './curve-editor.js?v=curve-drawing';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=gsm-native-times';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=gsm-native-times';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=gsm-native-times';
@@ -23,6 +24,13 @@ const toolsButton = byId('tools-button');
 const toolsPanel = byId('tools-panel');
 const soundingButton = byId('sounding-mode');
 const sectionButton = byId('section-mode');
+const curveButton = byId('curve-mode');
+const curveToolbar = byId('curve-toolbar');
+const curveEditor = createCurveEditor(curveToolbar, (opened) => {
+  curveButton.setAttribute('aria-pressed', String(opened));
+  syncMapCursor();
+  renderAnalysisModes();
+});
 const sectionHint = byId('section-instruction');
 const sectionDialog = byId('section-dialog');
 const sectionToolbar = byId('section-toolbar');
@@ -197,9 +205,20 @@ function createMapPane(number) {
     drawVersion: 0, runProblem: '', statusMessage: 'データを読み込み中', statusWarning: false,
   };
   pane.map = new WeatherMap(canvas, get('map-annotations'), get('scale'), {
-    hover: (point) => syncMapCursor(pane, point),
+    hover: (point) => {
+      if (curveEditor.opened) curveEditor.preview(pane.map, point);
+      else syncMapCursor(pane, point);
+    },
     select: (point) => selectPoint(pane, point),
-    immediateSelection: () => selectingSection(pane),
+    immediateSelection: () => curveEditor.opened || selectingSection(pane),
+    doubleSelect: () => curveEditor.doubleSelect(pane.map),
+    pointDrag: (position, pointerType) => {
+      if (!curveEditor.opened) return null;
+      if (pane !== activePane()) selectMapPanel(pane.number, false);
+      return curveEditor.pointDrag(pane.map, position, pointerType);
+    },
+    actionKey: (event) => curveEditor.key(pane.map, event),
+    paintAnnotations: (context) => curveEditor.paint(pane.map, context),
     reset: () => pane.map.resetView(),
     viewChange: () => {
       for (const other of shownPanes()) if (other !== pane) other.map.followView(pane.map);
@@ -276,6 +295,7 @@ function selectMapPanel(number, reveal = true) {
     if (runMenu.matches(':popover-open')) runMenu.hidePopover();
     panelIndex = number;
   }
+  curveEditor.setMap(panes[number].map);
   for (const pane of panes) {
     pane.panel.hidden = pane.number !== number;
     pane.area.toggleAttribute('data-selected', mapCount > 1 && pane.number === number);
@@ -867,6 +887,11 @@ function showHover(pane, pixels) {
 }
 
 function selectPoint(pane, point) {
+  if (curveEditor.opened) {
+    if (pane !== activePane()) selectMapPanel(pane.number, false);
+    curveEditor.selectPoint(pane.map, point);
+    return;
+  }
   const { get, map, model, modelKey, timeFrames, index } = pane;
   if (!model || !timeFrames[index]) return;
   if (selectingSection(pane)) {
@@ -929,7 +954,7 @@ function selectingSection(pane) {
 
 function renderSectionControls() {
   const complete = Boolean(sectionSelection?.route);
-  sectionToolbar.hidden = !complete && sectionButton.getAttribute('aria-pressed') !== 'true';
+  sectionToolbar.hidden = curveEditor.opened || (!complete && sectionButton.getAttribute('aria-pressed') !== 'true');
   sectionReopen.hidden = !complete;
   sectionReset.hidden = !sectionSelection;
   sectionHint.hidden = complete;
@@ -943,7 +968,7 @@ function renderAnalysisModes() {
   }
   if (unavailable && sectionSelection && !sectionSelection.route) resetSectionSelection();
   renderSectionControls();
-  toolsButton.classList.toggle('tool-selected', [soundingButton, sectionButton].some((button) =>
+  toolsButton.classList.toggle('tool-selected', [soundingButton, sectionButton, curveButton].some((button) =>
     button.getAttribute('aria-pressed') === 'true'));
   for (const pane of panes) {
     const sounding = selectingSounding(pane);
@@ -1197,7 +1222,7 @@ narrowLayout.addEventListener('change', (event) => toggleControls(!event.matches
 byId('controls-open').addEventListener('click', () => toggleControls(true));
 byId('controls-close').addEventListener('click', () => toggleControls(false));
 document.addEventListener('keydown', (event) => {
-  if (help.open || runMenu.matches(':popover-open') || toolsOpen()) return;
+  if (event.defaultPrevented || help.open || runMenu.matches(':popover-open') || toolsOpen()) return;
   const pane = event.target === document.body ? activePane() : shownPanes().find((map) => map.canvas === event.target);
   if (pane?.timeFrames.length > 1 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
       (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
@@ -1207,6 +1232,10 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (event.key !== 'Escape') return;
+  if (curveEditor.escape()) {
+    event.preventDefault();
+    return;
+  }
   if (controls.classList.contains('open') && (narrowLayout.matches || controls.contains(event.target))) toggleControls(false);
   else clearPoint(true);
 });
@@ -1574,8 +1603,20 @@ toolsButton.addEventListener('click', (event) => {
 });
 window.addEventListener('resize', () => { if (toolsOpen()) positionToolsPanel(); });
 
+curveButton.addEventListener('click', () => {
+  if (toolsOpen()) toolsPanel.hidePopover();
+  if (!curveEditor.opened) {
+    stopPlayback();
+    clearPoint(false);
+    soundingButton.setAttribute('aria-pressed', 'false');
+    sectionButton.setAttribute('aria-pressed', 'false');
+    if (!sectionSelection?.route) resetSectionSelection();
+  }
+  curveEditor.toggle(activePane().map);
+});
 soundingButton.addEventListener('click', (event) => {
   if (toolsOpen()) toolsPanel.hidePopover();
+  curveEditor.close();
   const enabled = soundingButton.getAttribute('aria-pressed') !== 'true';
   soundingButton.setAttribute('aria-pressed', String(enabled));
   if (enabled) {
@@ -1590,6 +1631,7 @@ soundingButton.addEventListener('click', (event) => {
 });
 sectionButton.addEventListener('click', () => {
   if (toolsOpen()) toolsPanel.hidePopover();
+  curveEditor.close();
   const enabled = sectionButton.getAttribute('aria-pressed') !== 'true';
   sectionButton.setAttribute('aria-pressed', String(enabled));
   if (enabled) soundingButton.setAttribute('aria-pressed', 'false');

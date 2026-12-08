@@ -11,7 +11,7 @@ import tarfile
 from forecast import BUNDLE_REVISION, JSON_LIMIT, bundle_limit, bundle_references, validate_bundle, validate_payload
 from privacy_gate import ROOT, scan_text, validate_binary_asset
 
-STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js', 'layers.js', 'layer-stack.js',
+STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js', 'layers.js', 'layer-stack.js', 'curve-editor.js',
           'overlays.js', 'index-grid.js', 'point-profile.js', 'cross-section.js', 'profile-thermodynamics.js', 'sounding-cursor.png',
           'boundaries.json', 'section-geography.js', 'section-geography.json', 'bousai-wx-lab-icon.png', '.nojekyll', 'archive.js',
           'upper-snow.js', 'terrain.json',
