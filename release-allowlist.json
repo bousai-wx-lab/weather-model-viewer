@@ -13,6 +13,9 @@
     "bousai-wx-lab-icon.png",
     "cross-section.js",
     "curve-editor.js",
+    "draw-arrow-presets-LICENSE.txt",
+    "draw-arrow-presets.js",
+    "draw-arrows.js",
     "index-grid.js",
     "index.html",
     "layer-stack.js",
@@ -60,7 +63,28 @@
     "www.naturalearthdata.com",
     "www.openstreetmap.org"
   ],
-  "allowed_browser_api_fragments": {},
+  "allowed_browser_api_fragments": {
+    "draw-arrow-presets-LICENSE.txt": {
+      "external_url": [
+        "http://www.apache.org/licenses/",
+        "https://www.apache.org/",
+        "https://www.ecma-international.org/memento/Ecmabylaws.htm",
+        "https://www.ecma-international.org/publications/files/ECMA-ST/Ecma%20PATENT/",
+        "https://www.ecma-international.org/publications/standards/Ecma-376.htm",
+        "https://www.microsoft.com/openspecifications/en/us/programs/osp/default.aspx"
+      ]
+    },
+    "release-allowlist.json": {
+      "external_url": [
+        "http://www.apache.org/licenses/",
+        "https://www.apache.org/",
+        "https://www.ecma-international.org/memento/Ecmabylaws.htm",
+        "https://www.ecma-international.org/publications/files/ECMA-ST/Ecma%20PATENT/",
+        "https://www.ecma-international.org/publications/standards/Ecma-376.htm",
+        "https://www.microsoft.com/openspecifications/en/us/programs/osp/default.aspx"
+      ]
+    }
+  },
   "allowed_binary_assets": [
     {
       "path": "bousai-wx-lab-icon.png",

@@ -1,5 +1,5 @@
 import { WeatherMap } from './map.js?v=surface-weather';
-import { createCurveEditor } from './curve-editor.js?v=draw-toolbar';
+import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=gsm-surface-source-times';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=surface-weather';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-defaults';

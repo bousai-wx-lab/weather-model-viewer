@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=draw-toolbar">
-  <script src="app.js?v=draw-toolbar" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=draw-symbols-arrows">
+  <script src="app.js?v=draw-symbols-arrows" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -203,6 +203,9 @@
           <button type="button" data-draw-shape="ellipse" aria-pressed="false" hidden>楕円</button>
           <button type="button" data-draw-shape="rectangle" aria-pressed="false" hidden>四角</button>
           <button id="curve-front" type="button" aria-controls="curve-front-menu" aria-expanded="false" hidden>前線 <span aria-hidden="true">▾</span></button>
+          <button id="curve-axis" type="button" aria-controls="curve-axis-menu" aria-expanded="false" hidden>解析軸 <span aria-hidden="true">▾</span></button>
+          <button id="curve-weather" type="button" aria-controls="curve-weather-menu" aria-expanded="false" hidden>天気 <span aria-hidden="true">▾</span></button>
+          <button id="curve-arrow" type="button" aria-controls="curve-arrow-menu" aria-expanded="false" hidden>矢印 <span aria-hidden="true">▾</span></button>
           <button id="curve-finish" type="button">確定</button>
           <button id="curve-cancel" type="button">取消</button>
           <div id="curve-style" role="group" aria-label="線の書式">
@@ -220,6 +223,24 @@
               <input id="curve-fill-color" type="color" aria-label="塗りの色" value="#ff3737">
             </span>
           </div>
+          <div class="draw-format" id="curve-arrow-style" role="group" aria-label="線矢印の書式" hidden>
+            <label>始点 <select data-arrow-option="startStyle" aria-label="始点の矢じり"></select></label>
+            <label>幅 <select data-arrow-option="startWidth" aria-label="始点の矢じりの幅"></select></label>
+            <label>長さ <select data-arrow-option="startLength" aria-label="始点の矢じりの長さ"></select></label>
+            <label>終点 <select data-arrow-option="endStyle" aria-label="終点の矢じり"></select></label>
+            <label>幅 <select data-arrow-option="endWidth" aria-label="終点の矢じりの幅"></select></label>
+            <label>長さ <select data-arrow-option="endLength" aria-label="終点の矢じりの長さ"></select></label>
+          </div>
+          <div class="draw-format" id="curve-repeat-style" role="group" aria-label="連続矢印の書式" hidden>
+            <label>間隔 <input type="number" min="12" max="180" step="1" data-arrow-option="repeatSpacing"> px</label>
+            <label>大きさ <input type="number" min="4" max="36" step="1" data-arrow-option="repeatSize"> px</label>
+          </div>
+          <div class="draw-format" id="curve-block-style" role="group" aria-label="ブロック矢印の書式" hidden>
+            <label>回転 <input type="number" min="0" max="359" step="1" data-arrow-option="rotation"> °</label>
+            <button type="button" data-block-flip="flipX" aria-pressed="false">左右反転</button>
+            <button type="button" data-block-flip="flipY" aria-pressed="false">上下反転</button>
+          </div>
+          <label id="curve-stamp-style" hidden>大きさ <input type="number" min="16" max="64" step="2" data-arrow-option="size"> px</label>
           <button type="button" data-draw-action="edit" hidden>頂点を編集</button>
           <button type="button" data-draw-action="insert" hidden>頂点を追加</button>
           <button type="button" data-draw-action="remove" hidden>頂点を削除</button>
@@ -236,6 +257,28 @@
           <button type="button" data-draw-front="warm">温暖前線</button>
           <button type="button" data-draw-front="occluded">閉塞前線</button>
           <button type="button" data-draw-front="stationary">停滞前線</button>
+        </div>
+        <div id="curve-axis-menu" class="curve-menu" popover="auto" role="group" aria-label="解析軸の種類">
+          <button type="button" data-draw-axis="trough">トラフ</button>
+          <button type="button" data-draw-axis="ridge">リッジ</button>
+        </div>
+        <div id="curve-weather-menu" class="curve-menu" popover="auto" role="group" aria-label="天気マークの種類">
+          <button type="button" data-draw-stamp="sun">☀️ 晴れ</button>
+          <button type="button" data-draw-stamp="cloud">☁️ 曇り</button>
+          <button type="button" data-draw-stamp="rain">☂️ 雨</button>
+          <button type="button" data-draw-stamp="thunder">⚡️ 雷</button>
+          <button type="button" data-draw-stamp="snow">❄️ 雪</button>
+          <button type="button" data-draw-stamp="fog">🌫️ 霧</button>
+        </div>
+        <div id="curve-arrow-menu" class="curve-menu arrow-menu" popover="auto" role="group" aria-label="矢印の種類">
+          <p>線矢印</p>
+          <button type="button" data-draw-arrow="straight">直線矢印</button>
+          <button type="button" data-draw-arrow="elbow">直角矢印</button>
+          <button type="button" data-draw-arrow="curve">曲線矢印</button>
+          <button type="button" data-draw-arrow="repeat">連続矢印</button>
+          <label>ブロック矢印 <select id="curve-block-arrow" aria-label="ブロック矢印の種類">
+            <option value="" disabled hidden selected>種類を選ぶ</option>
+          </select></label>
         </div>
         <div id="curve-menu" class="curve-menu" popover="auto" role="group" aria-label="作図の操作">
           <button type="button" data-curve-action="edit">頂点の編集</button>
@@ -562,6 +605,7 @@
     <p>Surfaceの「降雪（地上雪水比）」はモデルの地上2 m気温を、「降雪（上空考慮）」は実標高に補間した上層気温と、それより上で最も高い気温のうち高い方を使います。どちらも同じ雪水比の式による推定です。「降水相」は上下の気温分布と地上2 m気温から雨・雪・みぞれ・着氷性の雨（低／高）・凍雨を推定します。着氷性の雨と凍雨を分ける寒気層の面積は暫定基準です。降水なしの格子と判定に必要なデータが欠ける格子は着色しません。実標高は<a href="https://maps.gsi.go.jp/development/hyokochi.html">国土地理院の標高タイル（DEMGM）</a>を予報格子に加工しています。標高が欠ける格子のうち、<a href="https://maps.gsi.go.jp/development/vt.html">国土地理院最適化ベクトルタイル</a>またはNatural Earthで海域と判定した格子は0 mとします。</p>
     <p>「Tools」から「Draw（作図）」を開きます。「曲線」または「前線」を選び、地図に点を置いて、終点のダブルクリックか「確定」で仕上げます。始点を押すと閉じた線になります。「選択」や別の道具に切り替えると、2点以上置いた線は地図に残ります。線を選ぶと、作図バーや右クリックから頂点を編集できます。寒冷前線の三角は描く順番にかかわらず既定で線の下側（垂直な箇所は右側）に付きます。「記号の側を反転」で、前線記号の向きを手動で変えられます。</p>
     <p>楕円と四角はドラッグで描き、Shiftを押しながら描くと真円・正方形になります。図形をドラッグして移動し、枠のハンドルで拡大・縮小できます。角のハンドルではShiftで縦横比を保ち、OptionまたはCtrlで中心を保ちます。選んだ図形の線や塗りを変えられます。作図バーの「削除」またはDeleteキーで消せます。作図は画面ごとに保持され、ページを再読み込みすると消えます。</p>
+    <p>「解析軸」のトラフは赤い二重線、リッジは青いジグザグです。曲線と同じように点を置きます。「天気」は選んだマークを地図にクリックで置き、ドラッグで動かせます。線矢印は始点と終点で矢じりの形・幅・長さを設定できます。連続矢印は曲線に沿って並び、間隔と大きさを変えられます。ブロック矢印はドラッグで描き、黄色いハンドルで形状を調整できます。</p>
     <p>「Tools」の「Cross section」で同じ地図上の始点 A と終点 B を選ぶと、モデルの地表から300 hPaまでの鉛直断面が開きます。上の時刻を変えると、断面図と右下の地図が同じ予報時刻に切り替わります。断面図はホイールで拡大・縮小し、拡大後はドラッグで移動できます。「×」で地図へ戻り、「断面を表示」で同じ断面を開けます。「地点リセット」で A と B を選び直せます。</p>
     <p>右の「レイヤー調整」では上にある要素ほど手前に描き、選んだ要素の濃さや色、等値線の間隔などを調整できます。湿数は気温と露点の差で、指定した値以下を塗ります。断面内の風は沿断面の水平風と鉛直流を合成し、直交風の正は画面の奥から手前へ、負は手前から奥への風です。右の高度は断面中央のモデル値です。下端は茶色が陸、青が海です。山頂・谷底・麓、海岸や近海、通過する主な都市に引き出し線を付けます。山名と座標は<a href="https://web1.gsi.go.jp/kihonjohochousa/kihonjohochousa41139.html">国土地理院「日本の主な山岳標高」</a>を加工し、都市と人口の目安には<a href="https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-populated-places/">Natural Earth</a>を使っています。</p>
     <p>断面内の風は、線の密度とアニメーションの速度を調整できます。線のない場所には、粒子が通っていない場所や欠測も含まれます。風の値はカーソルを置くと確認できます。</p>

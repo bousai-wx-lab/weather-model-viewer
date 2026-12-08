@@ -27,8 +27,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 81419,
-      "sha256": "b1dd704df744491e8fbd85918cb1d5d82949312fe501b91baebd97f6c318b131",
+      "bytes": 81426,
+      "sha256": "8befe13a7eebe2dd24257e4aaa18b1ff9681b420351df58cf9a6035575b144ac",
       "mime_type": "text/javascript"
     },
     {
@@ -63,8 +63,26 @@
     },
     {
       "path": "curve-editor.js",
-      "bytes": 40424,
-      "sha256": "7cbf3b0e475a2e3370817b33c029543cf7e97cf8e1d81a3954cf36f2b80f2d0d",
+      "bytes": 54837,
+      "sha256": "ce7314ce4f2516071e1ab8ba6355a5ca2cdc2763e466cb02ef136d7bee41dd96",
+      "mime_type": "text/javascript"
+    },
+    {
+      "path": "draw-arrow-presets-LICENSE.txt",
+      "bytes": 11572,
+      "sha256": "af0e38ed90d89a212413a60780cfc4fc871a8c08d1434c3fd28b295f64832bc4",
+      "mime_type": "text/plain"
+    },
+    {
+      "path": "draw-arrow-presets.js",
+      "bytes": 53724,
+      "sha256": "212fdfc47bde1717d9e82497dd0fcb371bccaf61a9e42e813664c85407717edb",
+      "mime_type": "text/javascript"
+    },
+    {
+      "path": "draw-arrows.js",
+      "bytes": 7104,
+      "sha256": "6d7ce4dbb234adf421eab08fa6f556b13c1b27312124096cef897b61b4558cec",
       "mime_type": "text/javascript"
     },
     {
@@ -75,8 +93,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 61295,
-      "sha256": "8b0360814a1e92d41b5373fd16ae89c1c7ce9f127a3570b5eca3c996d57305ba",
+      "bytes": 65694,
+      "sha256": "2a274c4a14a5d0acbabf88eb3a274a989665f648ccea9e71bee9a93068879a71",
       "mime_type": "text/html"
     },
     {
@@ -147,8 +165,8 @@
     },
     {
       "path": "release-allowlist.json",
-      "bytes": 2845,
-      "sha256": "bc231f012fe2b1a47d70b49f52e1bc211f7fbaa22e6eba252a54e6c40a266a68",
+      "bytes": 3894,
+      "sha256": "a38721ad39cb7ce2ea42b90b60f89e69363fe21713655e733b9befe76595d78f",
       "mime_type": "application/json"
     },
     {
@@ -165,8 +183,8 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 5319,
-      "sha256": "f7b477e82b7435f59735752fd0f5f0016e820ea3fc425f4765208880fc66bb10",
+      "bytes": 5396,
+      "sha256": "242745f81da0a7a4aa7ded98b35b9fd5641f3333affb5722e691513092790f0e",
       "mime_type": "text/x-python"
     },
     {
@@ -207,8 +225,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 55519,
-      "sha256": "39d214841d1c03fa0c1c0a9ff169effeee733a832b5a5345a0cb95da6ba9c7b2",
+      "bytes": 55738,
+      "sha256": "88bbf1586609125e494e95d376eea745f207276727f42e74d971b345514fa157",
       "mime_type": "text/css"
     },
     {
