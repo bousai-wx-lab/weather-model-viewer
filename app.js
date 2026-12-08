@@ -1,9 +1,9 @@
 import { WeatherMap } from './map.js?v=pane-swap-curve-edit';
 import { createCurveEditor } from './curve-editor.js?v=curve-hover-cursor';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=gsm-native-times';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=msm-hourly-rain';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=gsm-native-times';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=gsm-native-times';
-import { cellIndex, colorFor, combinedSnowField, elementFrame, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, usesUpperSnow } from './layers.js?v=gsm-native-times';
+import { cellIndex, colorFor, combinedSnowField, elementFrame, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=gsm-native-times';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');
@@ -866,22 +866,49 @@ function queueAdjacentFrames(pane) {
   }, 180);
 }
 
+async function rainAtTime(model, key, end) {
+  if (!model.archive) {
+    const position = model.frames.findIndex((frame) => frame.end === end);
+    if (position >= 0) return elementFrame(model, position, 'rain', emptyFields).rain;
+    if (model.rain_series) {
+      const series = await loadRainSeries(model, key).catch(() => null);
+      const index = series?.times.indexOf(end);
+      if (index > 0) {
+        const start = (index - 1) * series.gridSize;
+        return series.rain.subarray(start, start + series.gridSize);
+      }
+    }
+  }
+  const { mapFrame } = await archiveModule();
+  return (await mapFrame(key, 'surface', model.run, undefined, 'rain', end)).rain;
+}
+
 async function loadMapFields(request, key, signal) {
   const { model, element, end, level, domain } = request;
   if (end === model.run && needsElapsedTime(element)) return {};
   if (domain === 'indices') return loadIndexFields(request, key, signal);
   if (usesUpperSnow(element)) {
-    const { upperSnowFrame, mapFrame } = await archiveModule();
+    const { upperSnowFrame } = await archiveModule();
     try {
       return await upperSnowFrame(key, model.run, end);
     } catch (error) {
       if (!combinedSnowField(element)) throw error;
-      const position = model.frames.findIndex((frame) => frame.end === end);
-      const fields = position >= 0 && !model.archive
-        ? elementFrame(model, position, 'rain', emptyFields)
-        : await mapFrame(key, domain, model.run, level, 'rain', end);
-      if (!fields.rain) throw error;
-      return { ...fields, snowUnavailable: true };
+      const rain = await rainAtTime(model, key, end);
+      if (!rain) throw error;
+      return { rain, snowUnavailable: true };
+    }
+  }
+  if (key === 'msm' && !model.archive && ['rain', 'snow', 'rain_snow'].includes(element)) {
+    const rain = await rainAtTime(model, key, end);
+    if (!rain || element === 'rain') return { rain };
+    try {
+      const { mapFrame } = await archiveModule();
+      const { temperature } = await mapFrame(key, domain, model.run, level, 'temperature', end);
+      if (!temperature) throw new Error('この予報時刻に地上気温データがありません。');
+      return { rain, snow: snowGrid(rain, temperature) };
+    } catch (error) {
+      if (!combinedSnowField(element)) throw error;
+      return { rain, snowUnavailable: true };
     }
   }
   if (model.archive) return model.archive.frame(level, element, end);

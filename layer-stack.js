@@ -626,9 +626,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const position = forecast.frames.findIndex((frame) => frame.end === state.end);
     if (isPeriod && !forecast.rain_series) return { reason: '同じ初期値の積算データなし' };
     if (!isPeriod && !isForecastTime(forecast, state.key, state.end)) return { reason: '同じ対象時刻のデータなし' };
-    if (!isPeriod && needsElapsedTime(entry.field) && position < 0) {
-      return { reason: forecast.interval + '時間ごとの配信時刻に表示' };
-    }
+    if (entry.field === 'shortwave' && position < 0) return { reason: forecast.interval + '時間ごとの配信時刻に表示' };
     const end = !isPeriod && (isIndex || usesUpperSnow(entry.field) || forecast.archive || position < 0) ? state.end : undefined;
     return { forecast, isPeriod, isIndex, position, request: { model: forecast, element: entry.field, level, end, domain: entry.domain } };
   }
@@ -765,8 +763,9 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const source = isPeriod ? forecast.rain_series : level ? forecast.levels[level] : forecast.layers;
     const time = isPeriod ? range.join('-') : state.end;
     const upper = state.upper;
-    const interpolated = state.key === 'msm' && !isPeriod && (position < 0 || (entry.domain === 'indices' || usesUpperSnow(entry.field)) &&
-      upper && !upper.frames.some(({ end }) => end === state.end));
+    const usesUpperAir = entry.domain !== 'surface' || (usesUpperSnow(entry.field) && !fields.snowUnavailable);
+    const interpolated = state.key === 'msm' && !isPeriod && usesUpperAir &&
+      upper && !upper.frames.some(({ end }) => end === state.end);
     return {
       ...appearance, id: entry.id, kind: entry.kind, element: entry.field, level, grid: fields.grid ?? forecast.grid,
       frame: ['overlay', state.key, forecast.run, time, level, source?.sha256].join('/'),
