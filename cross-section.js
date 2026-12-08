@@ -38,7 +38,9 @@ const LAYER_DEFAULTS = [
   ['wet', '湿数', ['#ffffff'], ['塗りと線の色']],
   ['humidity', '相対湿度', [HUMIDITY_STOPS.at(-1)], ['高湿度の色']],
 ];
-const CONTOUR_CONTROLS = {
+const LAYER_NUMBERS = {
+  rain: [['size', 'マークの大きさ', '%', 65, 35, 125, 5],
+    ['density', 'マークの密度', '%', 100, 25, 200, 5], ['speed', '落下速度', '倍', 1, .25, 3, .25]],
   temperature: [['interval', '間隔', '℃', 5, 1, 30, 1]],
   theta: [['interval', '間隔', 'K', 5, 1, 30, 1]],
   across: [['interval', '間隔', 'm/s', 10, 1, 50, 1]],
@@ -347,13 +349,17 @@ function createSectionPrecipitation(canvas, reduced) {
   }
   let sources = [];
   let current, plot, request = 0;
+  let size = 1, density = 1, playbackRate = 1;
+  let elapsed = 0, lastTime;
   function stop() {
     cancelAnimationFrame(request);
     request = 0;
+    lastTime = undefined;
   }
   function symbol(context, shape, x, y, color) {
     context.save();
     context.translate(x, y);
+    context.scale(size, size);
     context.lineWidth = shape === snow ? 2.5 : 1.4;
     context.strokeStyle = '#192631';
     context.stroke(shape);
@@ -373,8 +379,8 @@ function createSectionPrecipitation(canvas, reduced) {
     context.lineJoin = 'round';
     context.lineCap = 'round';
     for (const { x, start, ground, surfacePhase, phases, rate, offset } of sources) {
-      const length = ground - start - 5;
-      const count = clamp(Math.ceil(length / (58 - 23 * rate / (rate + 4))), 1, 10);
+      const length = ground - start - (1 + size * 4);
+      const count = clamp(Math.ceil(length * density / (58 - 23 * rate / (rate + 4))), 1, 16);
       const speed = (surfacePhase === PHASE.SNOW ? 19 : surfacePhase === PHASE.SLEET ? 32 : 53) +
         (surfacePhase === PHASE.SNOW ? 20 : 134) * rate / (rate + 7);
       for (let i = 0; i < count; i += 1) {
@@ -383,8 +389,8 @@ function createSectionPrecipitation(canvas, reduced) {
         const color = PHASE_SCALE.colors[phase - 1];
         if (!color) continue;
         if (phase === PHASE.SLEET) {
-          symbol(context, snow, x - 4, y, PHASE_SCALE.colors[PHASE.SNOW - 1]);
-          symbol(context, drop, x + 4, y, color);
+          symbol(context, snow, x - size * 4, y, PHASE_SCALE.colors[PHASE.SNOW - 1]);
+          symbol(context, drop, x + size * 4, y, color);
         } else {
           const shape = phase === PHASE.SNOW ? snow : phase === PHASE.ICE_PELLETS ? ice : drop;
           symbol(context, shape, x, y, color);
@@ -394,7 +400,9 @@ function createSectionPrecipitation(canvas, reduced) {
     context.restore();
   }
   function animate(time) {
-    draw(time);
+    if (lastTime !== undefined) elapsed += Math.min(time - lastTime, 100) * playbackRate;
+    lastTime = time;
+    draw(elapsed);
     request = requestAnimationFrame(animate);
   }
   function refresh() {
@@ -406,13 +414,20 @@ function createSectionPrecipitation(canvas, reduced) {
   reduced.addEventListener('change', refresh);
   document.addEventListener('visibilitychange', refresh);
   return {
-    show(origins, geometry, opacity) {
-      canvas.style.opacity = String(opacity);
+    show(origins, geometry, layer) {
+      canvas.style.opacity = String(layer?.opacity ?? 0);
+      const nextSize = (layer?.options.size ?? 65) / 100;
+      const nextDensity = Math.sqrt((layer?.options.density ?? 100) / 100);
+      const nextRate = layer?.options.speed ?? 1;
       if (origins && origins === current && plot && geometry &&
           plot.view === geometry.view && plot.width === geometry.width && plot.height === geometry.height &&
-          plot.ratio === geometry.ratio) return;
+          plot.ratio === geometry.ratio && nextSize === size && nextDensity === density && nextRate === playbackRate) return;
+      if (origins !== current) elapsed = 0;
       current = origins;
       plot = geometry;
+      size = nextSize;
+      density = nextDensity;
+      playbackRate = nextRate;
       const selected = new Map();
       origins?.forEach((source, col) => {
         if (!source?.phases.some(Boolean)) return;
@@ -420,7 +435,7 @@ function createSectionPrecipitation(canvas, reduced) {
         const start = (source.center - plot.originRow) * plot.stepY;
         const ground = plot.terrain[col];
         if (x < 0 || x > plot.plotWidth || start >= plot.plotHeight || ground <= 0 || !(ground - start > 10)) return;
-        const group = Math.floor(x / 22) * (PHASE_SCALE.colors.length + 1) + Math.max(PHASE.NONE, source.surfacePhase);
+        const group = Math.floor(x * density / 22) * (PHASE_SCALE.colors.length + 1) + Math.max(PHASE.NONE, source.surfacePhase);
         if (source.rate <= (selected.get(group)?.rate ?? 0)) return;
         selected.set(group, { ...source, x, start, ground, offset: col * .618 % 1 });
       });
@@ -763,7 +778,7 @@ function createSectionLayers(get, boxes, repaint) {
   const windSettings = get('section-wind-settings');
   const layers = LAYER_DEFAULTS.map(([id, label, colors, colorLabels]) =>
     ({ id, label, colors: [...colors], colorLabels, opacity: 1,
-      options: Object.fromEntries((CONTOUR_CONTROLS[id] ?? []).map(([key, , , value]) => [key, value])) }));
+      options: Object.fromEntries((LAYER_NUMBERS[id] ?? []).map(([key, , , value]) => [key, value])) }));
   let selected;
   let drag;
   const workspace = layerOrder.closest('.section-workspace');
@@ -802,7 +817,7 @@ function createSectionLayers(get, boxes, repaint) {
     opacityValue.value = opacity.value + '%';
     opacity.setAttribute('aria-valuetext', opacityValue.value);
     const layer = selected;
-    numberFields.replaceChildren(...(CONTOUR_CONTROLS[layer.id] ?? []).map(([key, name, unit, , min, max, step]) => {
+    numberFields.replaceChildren(...(LAYER_NUMBERS[layer.id] ?? []).map(([key, name, unit, , min, max, step]) => {
       const label = document.createElement('label');
       label.textContent = name;
       const input = document.createElement('input');
@@ -1124,7 +1139,7 @@ export function createCrossSection(dialog, load, loadPrecipitation, municipality
     labelDistances();
     positionLandmarks();
     wind.show(along ? data : null, plot);
-    precipitation.show(rainLayer ? data.precipitation : null, plot, rainLayer?.opacity ?? 0);
+    precipitation.show(rainLayer ? data.precipitation : null, plot, rainLayer);
   }
 
   function schedulePaint() {
@@ -1287,7 +1302,7 @@ export function createCrossSection(dialog, load, loadPrecipitation, municipality
     if (dialog.open) return;
     if (!data) request?.abort();
     wind.show(null, null);
-    precipitation.show(null, null, 0);
+    precipitation.show(null, null);
     plot = null;
   });
   async function open(route, context) {
@@ -1302,7 +1317,7 @@ export function createCrossSection(dialog, load, loadPrecipitation, municipality
     const { signal } = request = new AbortController();
     data = plot = null;
     wind.show(null, null);
-    precipitation.show(null, null, 0);
+    precipitation.show(null, null);
     figure.hidden = controls.hidden = controlsPanel.hidden = true;
     rainKey.hidden = phaseKey.hidden = true;
     zoomIn.disabled = zoomOut.disabled = true;
@@ -1352,7 +1367,7 @@ export function createCrossSection(dialog, load, loadPrecipitation, municipality
     request?.abort();
     data = plot = displayedContext = activeRoute = null;
     wind.show(null, null);
-    precipitation.show(null, null, 0);
+    precipitation.show(null, null);
     if (dialog.open) dialog.close();
   }
   return { open, clear };
