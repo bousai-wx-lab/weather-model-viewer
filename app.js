@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=pane-swap-curve-edit';
+import { WeatherMap } from './map.js?v=surface-weather';
 import { createCurveEditor } from './curve-editor.js?v=curve-hover-cursor';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=msm-hourly-rain';
-import { createPointProfile, municipalityAt } from './point-profile.js?v=gsm-native-times';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=surface-weather';
+import { createPointProfile, municipalityAt } from './point-profile.js?v=surface-weather';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=gsm-native-times';
-import { cellIndex, colorFor, combinedSnowField, elementFrame, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=gsm-native-times';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=surface-weather';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');
@@ -51,7 +51,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=gsm-native-times');
+const archiveModule = () => import('./archive.js?v=surface-weather');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation'];
@@ -59,6 +59,7 @@ const pairedRuns = new WeakMap();
 let forecasts;
 let selectedPoint;
 let pointPane;
+let pointForecast;
 let profilePane;
 let profileMapSession;
 let sectionSelection;
@@ -883,10 +884,43 @@ async function rainAtTime(model, key, end) {
   return (await mapFrame(key, 'surface', model.run, undefined, 'rain', end)).rain;
 }
 
+async function cloudsAtTime(model, key, end) {
+  const position = model.frames.findIndex((frame) => frame.end === end);
+  if (!model.archive && position >= 0 && model.layers?.revision >= 3) {
+    const file = await layerFile(model, key).catch(() => null);
+    if (file) {
+      const start = position * file.gridSize;
+      const available = await Promise.allSettled(WEATHER_CLOUD_FIELDS.map(async (field) => {
+        const values = await file.load(field);
+        return [field, values.subarray(start, start + file.gridSize)];
+      }));
+      const clouds = Object.fromEntries(available.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []));
+      if (clouds.cloud_total) return clouds;
+    }
+  }
+  const { weatherCloudFrame } = await archiveModule();
+  return weatherCloudFrame(key, model.run, end);
+}
+
+async function loadWeatherMap(model, key, end) {
+  const initial = end === model.run;
+  const phaseAtTime = initial ? null : archiveModule().then(({ upperSnowFrame }) => upperSnowFrame(key, model.run, end));
+  const [clouds, phase] = await Promise.all([
+    cloudsAtTime(model, key, end).catch(() => null),
+    phaseAtTime?.catch(() => null),
+  ]);
+  const rain = phase?.rain ?? (initial ? undefined : await rainAtTime(model, key, end).catch(() => undefined));
+  const size = model.grid[4] * model.grid[5];
+  const weather = classifyWeather({ ...clouds, ...phase, rain }, size, initial ? size : 0);
+  if (!weather.some((value) => value !== MISSING)) throw new Error('この予報時刻の天気を判定できません。');
+  return { weather, weatherStatus: initial ? 'FT0は雲量で判定' : phase ? '' : '降水相を取得できないため、降水なしの格子を表示' };
+}
+
 async function loadMapFields(request, key, signal) {
   const { model, element, end, level, domain } = request;
   if (end === model.run && needsElapsedTime(element)) return {};
   if (domain === 'indices') return loadIndexFields(request, key, signal);
+  if (element === 'weather') return loadWeatherMap(model, key, end);
   if (usesUpperSnow(element)) {
     const { upperSnowFrame } = await archiveModule();
     try {
@@ -956,7 +990,6 @@ function clearWeatherLayers(pane) {
   stopPlayback(pane);
   if (pane === activePane()) clearTimeout(seekTimeout);
   ++pane.drawVersion;
-  if (pointPane === pane) clearPoint(false);
   pane.stack.clearLayers();
   paintSelectedFrame(pane);
   queueAdjacentFrames(pane);
@@ -1028,7 +1061,7 @@ function selectPoint(pane, point, event) {
       lastHour: modelKey === 'gsm' ? ft(timeFrames.at(-1), model) : 39 });
     return;
   }
-  if (!get('inspect').checked || !pane.views.length) return;
+  if (!get('inspect').checked) return;
   if (pointPane !== pane) clearPoint(false);
   pointPane = pane;
   selectedPoint = point;
@@ -1186,63 +1219,118 @@ function clearPoint(returnFocus) {
   const { map, canvas } = pointPane;
   selectedPoint = undefined;
   pointPane = undefined;
+  pointForecast?.controller.abort();
+  pointForecast = undefined;
   pointPanel.hidden = true;
   map.setPin(null);
   if (returnFocus) canvas.focus({ preventScroll: true });
 }
 
+const POINT_ELEMENTS = [
+  ['天気', 'weather'], ['気温（℃）', 'temperature'], ['降水量（mm）', 'rain'],
+  ['降雪量（cm）', 'snow_upper'], ['地上風（m/s）', 'wind'], ['湿度（％）', 'humidity'],
+];
+
 function renderPoint() {
   const pane = pointPane;
-  const { views, model, modelKey, timeFrames, index } = pane;
-  if (!model || !views.length) {
+  const { model, modelKey, timeFrames, index } = pane;
+  const surface = model && overlayForecast(pane, 'surface');
+  if (!surface || !timeFrames.length) {
     pointPanel.hidden = true;
     return;
   }
-  byId('point-coords').textContent = coords(selectedPoint);
-  byId('point-title').textContent = pane.side ? pane.side + 'の地図の地点予報' : '地点予報';
-  byId('point-note').textContent = MODEL[modelKey].label + ' · 初期値 ' + jst(model.run) + ' · 各レイヤーの最寄り格子';
+  if (pointForecast?.surface !== surface || pointForecast?.point !== selectedPoint || pointForecast?.frames !== timeFrames) {
+    pointForecast?.controller.abort();
+    const point = selectedPoint;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const request = { surface, point, frames: timeFrames, controller, status: '読み込み中' };
+    pointForecast = request;
+    const place = byId('point-place');
+    place.textContent = coords(point);
+    place.title = coords(point);
+    municipalityAt(point, signal).then((location) => {
+      if (signal.aborted || !location) return;
+      place.textContent = location.prefecture + location.municipality + '付近';
+      place.title = place.textContent + ' · ' + coords(point);
+    }).catch(() => {});
+    const update = (data, status) => {
+      if (signal.aborted) return;
+      request.data = data;
+      request.status = status;
+      request.renderedIndex = undefined;
+      renderPoint();
+    };
+    archiveModule().then(({ pointWeatherForecast }) =>
+      pointWeatherForecast(modelKey, model.run, point, timeFrames.map(({ end }) => end), signal,
+        (data) => update(data, '降雪・降水相を計算中')))
+      .then((data) => update(data, data.cell ? '' : '予報範囲外'))
+      .catch(() => update(null, '予報を取得できません'));
+  }
+  const request = pointForecast;
+  if (request.renderedIndex === index && !pointPanel.hidden) return;
+  request.renderedIndex = index;
+  byId('point-note').textContent = MODEL[modelKey].label + ' · 初期値 ' + jst(model.run) + ' JST';
+  byId('point-status').textContent = request.status;
+  pointTable.style.setProperty('--point-columns', timeFrames.length);
   const heading = document.createElement('tr');
   const timeHead = document.createElement('th');
   timeHead.scope = 'col';
   timeHead.className = 'row-label';
-  timeHead.textContent = '時刻 JST';
+  timeHead.textContent = '時刻（JST）';
   heading.append(timeHead);
+  let previousDate;
   for (const [position, frame] of timeFrames.entries()) {
     const column = document.createElement('th');
     column.scope = 'col';
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = jst(frame.end);
+    const [date, time] = jst(frame.end).split(' ');
+    const day = document.createElement('small');
+    day.className = 'point-date';
+    day.textContent = date !== previousDate ? date : '';
+    previousDate = date;
+    button.append(day, time);
+    button.setAttribute('aria-label', date + ' ' + time + ' JST');
     button.setAttribute('aria-current', position === index ? 'time' : 'false');
     button.addEventListener('click', () => seek(pane, position));
     column.classList.toggle('selected', position === index);
     column.append(button);
     heading.append(column);
   }
-  const rows = views.slice().reverse().map((view) => {
-    const { name, grid, level, element, fieldsAt, periodLabel } = view;
+  const fields = request.data?.fields;
+  const rows = POINT_ELEMENTS.map(([name, element]) => {
     const row = document.createElement('tr');
     const field = document.createElement('th');
     field.scope = 'row';
     field.className = 'row-label';
     field.textContent = name;
-    if (periodLabel) field.title = periodLabel;
     row.append(field);
-    const cell = cellIndex(grid, selectedPoint);
     for (const [position, frame] of timeFrames.entries()) {
       const cellElement = document.createElement('td');
       cellElement.classList.toggle('selected', position === index);
-      const fields = fieldsAt(frame.end);
-      const { label, value, colorElement = element } = !cell ? { label: '範囲外' }
-        : fields ? reading(element, fields, cell, level) : { label: '—' };
-      cellElement.textContent = label;
-      const color = Number.isFinite(value) ? colorFor(colorElement, value, level) : null;
-      if (color) {
-        const swatch = document.createElement('span');
-        swatch.className = 'rain-value';
-        swatch.style.backgroundColor = color;
-        swatch.setAttribute('aria-hidden', 'true');
-        cellElement.append(swatch);
+      const hour = ft(frame, model);
+      if ((element === 'rain' || element === 'snow_upper') && (hour === 0 || fields?.[element]?.[hour] === 0)) {
+        cellElement.textContent = '-';
+      } else if (!fields) {
+        cellElement.textContent = '—';
+      } else {
+        const { label, value } = reading(element, fields, { index: hour });
+        if (element === 'weather') {
+          cellElement.textContent = request.status && label === '判定不能' ? '—' : label;
+          if (value !== null) {
+            cellElement.classList.add('point-weather');
+            cellElement.style.setProperty('--point-weather-color', colorFor(element, value));
+          }
+        } else if (element === 'wind') {
+          const speed = document.createElement('span');
+          const [direction, speedLabel] = label.split(' ');
+          speed.className = 'point-speed';
+          speed.textContent = speedLabel ?? '';
+          cellElement.append(direction, speed);
+        } else {
+          cellElement.textContent = label.split(' ')[0];
+        }
       }
       row.append(cellElement);
     }
@@ -1251,6 +1339,8 @@ function renderPoint() {
   pointTable.tHead.replaceChildren(heading);
   pointTable.tBodies[0].replaceChildren(...rows);
   pointPanel.hidden = false;
+  if (request.scrolledIndex === index) return;
+  request.scrolledIndex = index;
   const viewport = pointScroll.getBoundingClientRect();
   const active = heading.cells[index + 1].getBoundingClientRect();
   const leftEdge = viewport.left + timeHead.offsetWidth;

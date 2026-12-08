@@ -1,4 +1,5 @@
-import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=gsm-native-times';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=surface-weather';
+import { calculateUpperSnow } from './upper-snow.js?v=gsm-native-times';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -326,6 +327,14 @@ export async function mapFrame(key, domain, run, level, element, end) {
   if (end === run && needsElapsedTime(element)) return {};
   const pair = await getMapRun(key, run);
   return pair[domain] ? pair[domain].archive.frame(level, element, end) : {};
+}
+
+export async function weatherCloudFrame(key, run, end) {
+  const { surface } = await getMapRun(key, run);
+  if (!surface) return {};
+  const fields = WEATHER_CLOUD_FIELDS.filter((field) => surface.archive.meta.variables.has(SURFACE[field][0]));
+  const raw = await weatherGrid(key, surface, fields.map((field) => SURFACE[field][0]), end);
+  return raw ? Object.fromEntries(fields.map((field) => [field, quantize(raw[SURFACE[field][0]], SURFACE[field])])) : {};
 }
 
 function gridMissing(error) {
@@ -736,6 +745,11 @@ function calculateSnowFields(input) {
   });
 }
 
+function snowLevels(upper) {
+  const namesAt = (p) => [variable('upper_temperature', p), variable('height', p)];
+  return upper.archive.spec.levels.filter((p) => namesAt(p).every((name) => upper.archive.meta.variables.has(name)));
+}
+
 export function upperSnowFrame(key, run, end) {
   return cached(upperSnowCache, 5, [key, run, end].join('/'), async () => {
     if (end === run) return {};
@@ -744,7 +758,7 @@ export function upperSnowFrame(key, run, end) {
       throw new Error('同じ初期値・予報時刻の地上と上層のデータがそろっていません。');
     }
     const namesAt = (p) => [variable('upper_temperature', p), variable('height', p)];
-    const levels = upper.archive.spec.levels.filter((p) => namesAt(p).every((name) => upper.archive.meta.variables.has(name)));
+    const levels = snowLevels(upper);
     if (!LEVELS.every((p) => levels.includes(p))) throw new Error('上層の気温と高度がそろっていません。');
     const groundNames = ['precipitation', 'temperature_2m'].filter((name) => surface.archive.meta.variables.has(name));
     if (!groundNames.includes('precipitation')) throw new Error('この予報時刻に降水量がありません。');
@@ -759,6 +773,109 @@ export function upperSnowFrame(key, run, end) {
       temperature: ground.temperature_2m ? quantize(ground.temperature_2m, SURFACE.temperature) : null });
     return { ...fields, rain, grid: surface.grid };
   });
+}
+
+function pointAirWindow({ grid, start }, [lon, lat]) {
+  const [west, south, dx, dy, width, height] = grid;
+  const x = (lon - west) / dx;
+  const y = (lat - south) / dy;
+  if (x < -1e-6 || y < -1e-6 || x > width - 1 + 1e-6 || y > height - 1 + 1e-6) return null;
+  const col = Math.min(width - 2, Math.max(0, Math.floor(x)));
+  const row = Math.min(height - 2, Math.max(0, Math.floor(y)));
+  return {
+    grid: [west + col * dx, south + row * dy, dx, dy, 2, 2],
+    ranges: [[start[0] + row, start[0] + row + 2], [start[1] + col, start[1] + col + 2]],
+  };
+}
+
+async function readPointAir(upper, times, names, ranges, signal) {
+  const { spec, source, meta } = upper.archive;
+  const { run } = upper;
+  const series = source === 'data_run' ? meta : await openMetadata('data_run', spec, run).catch(() => null);
+  if (series && times.every((time) => series.times.includes(time)) && names.every((name) => series.variables.has(name))) {
+    const frames = new Map(times.map((time) => [time, {}]));
+    try {
+      await batch(names, async (name) => {
+        const { [name]: values } = await sourceRead({
+          ...gridRequest(spec, run, times, ranges), names: [name], mode: 'run', path: series.path + '/' + name + '.om',
+        });
+        times.forEach((end, i) => {
+          frames.get(end)[name] = Float32Array.from({ length: 4 }, (_, corner) => values[corner * times.length + i]);
+        });
+      }, signal);
+      return frames;
+    } catch {
+      signal.throwIfAborted();
+    }
+  }
+  const spatial = source === 'data_spatial' ? meta : await openMetadata('data_spatial', spec, run).catch(() => null);
+  const frames = new Map();
+  if (spatial) {
+    await batch(times.filter((time) => spatial.times.includes(time)), async (end) => {
+      const fields = await sourceRead({
+        ...gridRequest(spec, run, [end], ranges), names, mode: 'spatial', path: spatial.path + '/' + validPath(end),
+      }).catch(() => null);
+      if (fields) frames.set(end, fields);
+    }, signal);
+  }
+  return frames;
+}
+
+async function completePointSnow(key, run, cell, fields, times, signal) {
+  const fieldsAt = (end) => (Date.parse(end) - Date.parse(run)) / HOUR;
+  const wet = times.filter((time) => fields.rain[fieldsAt(time)] > 0);
+  if (!wet.length) return;
+  const { upper, surface } = await getMapRun(key, run);
+  if (!upper || !surface) return;
+  const levels = snowLevels(upper);
+  if (!LEVELS.every((p) => levels.includes(p))) return;
+  const window = pointAirWindow(upper.archive.spec, cell.coordinates);
+  if (!window) return;
+  const needed = new Set(wet.flatMap((time) => weatherTimes(key, upper, time)));
+  if (!needed.size) return;
+  // The OM reader takes a contiguous time range. Fetch only the four cells used by the map's interpolation.
+  const ordered = [...needed].sort();
+  const nativeTimes = upper.archive.meta.times.filter((time) => time >= ordered[0] && time <= ordered.at(-1));
+  const names = levels.flatMap((p) => [variable('upper_temperature', p), variable('height', p)]);
+  const [elevation, air] = await Promise.all([
+    terrainElevation(key, surface.grid),
+    readPointAir(upper, nativeTimes, names, window.ranges, signal),
+  ]);
+  signal.throwIfAborted();
+  const grid = [...cell.coordinates, surface.grid[2], surface.grid[3], 1, 1];
+  for (const end of wet) {
+    const bracket = weatherTimes(key, upper, end);
+    const before = air.get(bracket[0]);
+    if (!before) continue;
+    let inputs = before;
+    if (bracket.length === 2) {
+      const after = air.get(bracket[1]);
+      if (!after) continue;
+      const fraction = (Date.parse(end) - Date.parse(bracket[0])) / (Date.parse(bracket[1]) - Date.parse(bracket[0]));
+      inputs = Object.fromEntries(names.map((name) => [name, interpolateGrid(before[name], after[name], fraction)]));
+    }
+    const i = fieldsAt(end);
+    const result = calculateUpperSnow({
+      grid, upperGrid: window.grid, levels, air: inputs, heightFactor: UPPER.height[4],
+      elevation: [elevation[cell.index]], rain: [fields.rain[i]], temperature: [fields.temperature[i]],
+    });
+    fields.precipitation_phase[i] = result.precipitation_phase[0];
+    fields.snow_upper[i] = result.snow_upper[0];
+  }
+}
+
+export async function pointWeatherForecast(key, run, point, times, signal, onSurface) {
+  const lastHour = (Date.parse(times.at(-1)) - Date.parse(run)) / HOUR;
+  const requested = ['rain', 'temperature', 'u', 'v', 'humidity', ...WEATHER_CLOUD_FIELDS];
+  const { rows, cell } = await pointFields(key, 'surface', run, point, requested, [0, 0], signal, lastHour);
+  if (!cell) return { cell: null };
+  const { fields } = rows[0];
+  fields.precipitation_phase = new Int16Array(lastHour + 1).fill(MISSING);
+  fields.snow_upper = Float32Array.from(fields.rain, (value) => value === 0 ? 0 : MISSING);
+  const forecast = () => ({ cell, fields: { ...fields, weather: classifyWeather(fields, lastHour + 1, 1) } });
+  if (fields.rain.some((value) => value > 0)) onSurface?.(forecast());
+  await completePointSnow(key, run, cell, fields, times, signal).catch(() => signal.throwIfAborted());
+  return forecast();
 }
 
 export async function crossSectionFields(key, run, end, signal) {

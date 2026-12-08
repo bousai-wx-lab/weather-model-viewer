@@ -470,23 +470,29 @@ h1, h2, h3, p { margin: 0; }
 .map-scale { min-width: 30px; max-width: 140px; text-align: center; border: solid #b3c0ce; border-width: 0 1px 1px; color: #e7edf1; background: #10161edb; font-size: 10px; text-wrap: nowrap; }
 .map-help { color: var(--muted); padding: 3px 6px; font-size: 10px; background: #10161eed; border-color: #364553; pointer-events: auto; }
 
-.point-panel { position: relative; flex: 0 0 auto; min-width: 0; padding: 8px 13px 10px; background: #12171e; border-top: 1px solid #4a666f; box-shadow: 0 -6px 18px #0004; }
-.point-header { display: flex; align-items: center; gap: 11px; }
-.point-header h2 { display: inline; margin-right: 8px; font-size: 14px; }
-#point-coords, #point-note { font-size: 11px; color: var(--muted); }
-#point-note { margin: 3px 0 7px; }
+.point-panel { position: relative; flex: 0 0 auto; min-width: 0; padding: 3px 9px 5px; background: #12171e; border-top: 1px solid #4a666f; box-shadow: 0 -6px 18px #0004; }
+.point-header { display: flex; align-items: center; gap: 7px; margin-bottom: 3px; white-space: nowrap; }
+.point-header h2 { flex: none; margin: 0; font-size: 13px; }
+#point-place { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+#point-place, #point-note, #point-status { font-size: 11px; }
+#point-note, #point-status { color: var(--muted); }
+#point-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #close-point, #help-close, #controls-close { width: 32px; height: 30px; font-size: 20px; flex: none; line-height: 1; }
+#close-point { width: 28px; height: 25px; margin-left: auto; font-size: 17px; }
 .controls #controls-close { height: var(--control-height); padding-block: 0; }
 .point-scroll { overflow: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
-.point-scroll table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; }
-.point-scroll th, .point-scroll td { border: 1px solid #2a343d; border-right: 0; padding: 0; min-width: 68px; }
+.point-scroll table { width: calc(85px + var(--point-columns, 1) * 51px); min-width: 100%; table-layout: fixed;
+  border-collapse: separate; border-spacing: 0; text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; }
+.point-scroll th, .point-scroll td { border: 1px solid #2a343d; border-right: 0; padding: 0; }
 .point-scroll th:last-child, .point-scroll td:last-child { border-right: 1px solid #2a343d; }
-.point-scroll td { border-top: 0; padding: 5px; }
-.point-scroll .row-label { position: sticky; left: 0; z-index: 1; background: #1a212a; padding: 4px; min-width: 66px; }
-.point-scroll th button { display: block; width: 100%; padding: 4px 3px; background: transparent; border: 0; border-radius: 0; font-size: 10px; }
+.point-scroll td { border-top: 0; padding: 1px 2px; line-height: 1.12; }
+.point-scroll .row-label { position: sticky; left: 0; z-index: 1; background: #1a212a; padding: 1px 2px; width: 85px; line-height: 1.12; }
+.point-scroll th button { display: block; width: 100%; padding: 1px 2px; background: transparent; border: 0; border-radius: 0; font-size: 11px; line-height: 1.1; }
+.point-date { display: block; min-height: 1em; color: var(--muted); font-size: 9px; line-height: 1; }
+.point-speed { display: block; font-size: 10px; line-height: 1; }
+#point-table td.point-weather { white-space: normal; color: var(--point-weather-color); }
 .point-scroll th button:focus-visible { outline-offset: -2px; }
 .point-scroll .selected { background: #233638; color: #b0f2e8; box-shadow: inset 0 -1px #8ce5d9; font-weight: 700; }
-.rain-value { display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 2px; }
 
 dialog { width: min(540px, calc(100% - 26px)); max-height: 86dvh; color: inherit; background: #161c23; border: 1px solid #4a5b6b; border-radius: 10px; padding: 16px; }
 dialog::backdrop { background: #070a0eae; }
@@ -766,7 +772,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
   .controls { position: absolute; inset: 0 auto 0 0; z-index: 3; width: min(280px, 87vw); box-shadow: 8px 0 24px #0007; }
   .controls:not(.open) { display: none; }
   .map-bottom { left: 8px; right: 8px; bottom: 7px; }
-  .point-panel { padding: 6px 8px 8px; }
+  .point-panel { padding: 3px 6px 4px; }
   .point-header { gap: 6px; }
   .point-header h2, #point-coords { display: block; }
   #point-current { font-size: 11px; }

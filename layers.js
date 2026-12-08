@@ -2,6 +2,9 @@ export const MISSING = -32768;
 export const NO_CONVECTION_LEVEL = -32766;
 export const OUTSIDE_INDEX_DOMAIN = -32765;
 export const PRECIPITATION_PHASE = { NONE: 0, RAIN: 1, SLEET: 2, SNOW: 3, FREEZING_LOW: 4, FREEZING_HIGH: 5, ICE_PELLETS: 6 };
+export const WEATHER_CLOUD_FIELDS = ['cloud_total', 'cloud_high', 'cloud_mid', 'cloud_low'];
+export const OVERCAST_CLOUD_PERCENT = 80;
+const SKY_WEATHER = { SUNNY: 7, THIN_CLOUD: 8, CLOUDY: 9 };
 // A warm grid cell is outside the snow palette, but its inputs need not be missing.
 const NO_SNOW = -32767;
 export const KNOTS_PER_MPS = 3600 / 1852;
@@ -129,6 +132,12 @@ ELEMENTS.precipitation_phase = {
   labels: ['雨', 'みぞれ', '雪', '着氷性の雨（低）', '着氷性の雨（高）', '凍雨'],
   colors: ['#439bd5', '#58cdbb', '#e4f3ff', '#ffcb72', '#f76372', '#ac81ef'],
   limits: [1, 2, 3, 4, 5, 6],
+};
+ELEMENTS.weather = {
+  name: '天気', scale: 1,
+  labels: [...ELEMENTS.precipitation_phase.labels, '晴れ', '薄曇り', '曇り'],
+  colors: [...ELEMENTS.precipitation_phase.colors, '#f3df95', '#c6cfbc', '#7f899e'],
+  limits: [...ELEMENTS.precipitation_phase.limits, ...Object.values(SKY_WEATHER)],
 };
 export const combinedSnowField = (element) => ELEMENTS[element]?.combinedSnow;
 export const usesUpperSnow = (field) => field === 'snow_upper' || field === 'precipitation_phase' || combinedSnowField(field) === 'snow_upper';
@@ -419,6 +428,28 @@ export function relativeVorticity(grid, u, v, component = 'vorticity') {
   return result;
 }
 
+export function classifyWeather({ precipitation_phase: phase, rain, cloud_total, cloud_high, cloud_mid, cloud_low },
+  gridSize, initialCells = 0) {
+  const weather = new Int16Array(gridSize).fill(MISSING);
+  for (let i = 0; i < gridSize; i += 1) {
+    const precipitation = phase?.[i];
+    if (precipitation > PRECIPITATION_PHASE.NONE) {
+      weather[i] = precipitation;
+      continue;
+    }
+    if (i >= initialCells && precipitation !== PRECIPITATION_PHASE.NONE && rain?.[i] !== 0) continue;
+    const total = cloud_total?.[i];
+    if (!(total >= 0)) continue;
+    if (total < OVERCAST_CLOUD_PERCENT) {
+      weather[i] = SKY_WEATHER.SUNNY;
+    } else {
+      const highOnly = cloud_high?.[i] >= OVERCAST_CLOUD_PERCENT && cloud_mid?.[i] === 0 && cloud_low?.[i] === 0;
+      weather[i] = highOnly ? SKY_WEATHER.THIN_CLOUD : SKY_WEATHER.CLOUDY;
+    }
+  }
+  return weather;
+}
+
 export function reading(element, fields, cell, level) {
   if (!cell) return { label: '範囲外', value: null };
   const snowField = combinedSnowField(element);
@@ -446,8 +477,8 @@ export function reading(element, fields, cell, level) {
     return { label, value };
   }
   const sample = fields[element]?.[cell.index];
-  if (element === 'precipitation_phase') {
-    if (sample === PRECIPITATION_PHASE.NONE) return { label: '降水なし', value: null };
+  if (ELEMENTS[element].labels) {
+    if (element === 'precipitation_phase' && sample === PRECIPITATION_PHASE.NONE) return { label: '降水なし', value: null };
     const label = ELEMENTS[element].labels[sample - 1];
     return label ? { label, value: sample } : { label: '判定不能', value: null };
   }

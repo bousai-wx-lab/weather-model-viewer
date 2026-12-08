@@ -172,6 +172,7 @@ function number(value, digits) {
 
 function valuesFor(element, { level, fields }, hours) {
   const { digits, scale = 10 } = elements[element];
+  const precipitation = element === 'rain' || element === 'snow';
   const snow = element === 'snow' && fields.rain && fields.temperature ? snowGrid(fields.rain, fields.temperature) : null;
   const theta = element === 'theta_e' && fields.upper_temperature && fields.upper_humidity
     ? equivalentPotentialTemperature(level, fields.upper_temperature, fields.upper_humidity) : null;
@@ -187,7 +188,7 @@ function valuesFor(element, { level, fields }, hours) {
       if (value >= .05) direction = Math.round(windDirection(u, v)) || 360;
     } else if (snow) {
       const estimate = reading('snow', { snow }, { index: hour });
-      if (hour > 0 && estimate.label === '-') return { value: 0, label: '-', noSnow: true };
+      if (hour > 0 && estimate.label === '-') return { value: 0, label: '-', noPrecipitation: true };
       value = hour === 0 ? NaN : estimate.value;
     } else if (theta) {
       value = theta[hour];
@@ -196,8 +197,10 @@ function valuesFor(element, { level, fields }, hours) {
       value = fieldAt(fields[field], hour, scale);
     }
     if (!Number.isFinite(value)) return null;
+    if (precipitation && value === 0) return { value, label: '-', noPrecipitation: true };
     const label = number(value, digits);
     const rounded = Number(label);
+    if (precipitation && value > 0 && rounded === 0) return { value, label: '<' + number(10 ** -digits, digits) };
     return { value: rounded, direction, label: element === 'omega' && rounded > 0 ? '+' + label : label, wind };
   });
 }
@@ -771,7 +774,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
           const value = readings[i];
           td.textContent = !value ? '—' : element === 'wind-direction'
             ? value.direction ? value.direction + '°' : '静穏' : value.label;
-          if (value?.noSnow) td.title = '降雪なし';
+          if (value?.noPrecipitation) td.title = element === 'rain' ? '降水なし' : '降雪なし';
           const background = value ? profileValueColor(colorElement, value.value) : null;
           if (background) {
             td.classList.add('profile-banded');

@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=curve-hover-cursor">
-  <script src="app.js?v=msm-hourly-rain" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=surface-weather">
+  <script src="app.js?v=surface-weather" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -277,10 +277,12 @@
       </div>
       <section class="point-panel" id="point" aria-labelledby="point-title" hidden>
         <div class="point-header">
-          <div><h2 id="point-title">地点予報</h2><span id="point-coords"></span></div>
+          <h2 id="point-title">地点予報</h2>
+          <span id="point-place"></span>
+          <span id="point-note"></span>
+          <span id="point-status" role="status"></span>
           <button id="close-point" type="button" aria-label="地点予報を閉じる">×</button>
         </div>
-        <p id="point-note"></p>
         <div class="point-scroll" id="point-scroll" tabindex="0" aria-label="地点予報を横にスクロール">
           <table id="point-table"><caption class="sr-only">選択地点に最も近いモデル格子の時系列</caption><thead></thead><tbody></tbody></table>
         </div>
@@ -554,6 +556,7 @@
     <p>「重ね合わせ」のSurfaceから期間総降水量を、「指数」から可降水量を重ねられます。期間総降水量の開始と終了は、追加したレイヤーの設定で指定します。</p>
     <p>Surfaceの「等圧線」は、海面更正気圧を平滑化して2 hPa間隔で描きます。「L・Hスタンプ」は、高気圧の中心を青のH、低気圧の中心を赤橙のLで示します。両方を選ぶと、スタンプに中心気圧（hPa）を添えます。地点の気圧は最寄り格子の値です。気温と相対湿度は地上2 m、風は地上10 mです。風速は1 m/s刻みで、30 m/s以上は同じ色です。</p>
     <p>Surfaceの雲量は、各時刻の全雲量と上層・中層・下層の雲量を％で表示します。MSMの短波日射量は、表示時刻までの1時間の平均（W/m²）です。</p>
+    <p>Surfaceの「天気」は、降水のある格子を「降水相」と同じ判定で表示します。降水がなければ全雲量80％未満で晴れ、80％以上で曇りです。上層雲だけが80％以上を覆い、中・下層雲量がともに0％なら薄曇りです。FT0は雲量で判定します。</p>
     <p>Upperでは、選んだ気圧面の高度、気温、風、鉛直速度、相対湿度を表示します。高度はジオポテンシャル高度（m）、鉛直速度は気圧座標での値（Pa/s）で、負が上昇、正が下降です。相対湿度は1000〜300 hPaの配信面で選べます。上層の風速は2 m/s刻みで、60 m/s以上は同じ色です。風の粒子は、選んだ時刻の風の流れを表します。</p>
     <p>500 hPaの相対渦度は、単位が10⁻⁶ s⁻¹です。負は青、正は赤で、−500〜＋500の範囲を超える値は両端の色で表示します。灰色は計算できない格子です。</p>
     <p>相当温位（K）は選んだ気圧面の気温と相対湿度から、水面の飽和水蒸気圧を使うBolton（1980）の式で計算します。「相当温位」で色分けと3 K間隔の等値線を重ねます。</p>

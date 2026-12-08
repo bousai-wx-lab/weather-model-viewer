@@ -1,4 +1,4 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=gsm-native-times';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=surface-weather';
 import {
   EDITABLE_LAYER_COLORS, heightContourInterval, hasHighlightedContours, highlightedContourLegend,
   HUMIDITY_INTERVAL, ISOBAR_INTERVAL, isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_SPEED_INTERVAL,
@@ -24,7 +24,7 @@ const windOptions = [
 ];
 const options = {
   surface: [
-    filled('rain'), filled('snow'), filled('snow_upper'), filled('precipitation_phase'), filled('rain_snow'), filled('rain_snow_upper'),
+    filled('weather'), filled('rain'), filled('snow'), filled('snow_upper'), filled('precipitation_phase'), filled('rain_snow'), filled('rain_snow_upper'),
     { ...filled('temperature'), name: '気温' }, filled('humidity'),
     pressure, ...['cloud_total', ...cloudLevelFields, 'shortwave', 'rain_total', 'snow_total'].map(filled),
     pressureStamps,
@@ -223,6 +223,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   function unavailable({ field }, domain, level, state) {
     const forecast = state?.[domain];
     if (!forecast) return 'この初期値では配信なし';
+    if (field === 'weather') return '';
     if (usesUpperSnow(field)) {
       if (!state.upper && !combinedSnowField(field)) return '同じ初期値の上層データなし';
       return forecast.archive?.reason(undefined, 'rain') ?? '';
@@ -627,14 +628,15 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (isPeriod && !forecast.rain_series) return { reason: '同じ初期値の積算データなし' };
     if (!isPeriod && !isForecastTime(forecast, state.key, state.end)) return { reason: '同じ対象時刻のデータなし' };
     if (entry.field === 'shortwave' && position < 0) return { reason: forecast.interval + '時間ごとの配信時刻に表示' };
-    const end = !isPeriod && (isIndex || usesUpperSnow(entry.field) || forecast.archive || position < 0) ? state.end : undefined;
+    const end = !isPeriod && (isIndex || entry.field === 'weather' || usesUpperSnow(entry.field) || forecast.archive || position < 0)
+      ? state.end : undefined;
     return { forecast, isPeriod, isIndex, position, request: { model: forecast, element: entry.field, level, end, domain: entry.domain } };
   }
 
   function prefetchRequests(state) {
     const requests = [];
     for (const entry of layers) {
-      if (entry === coast || entry.domain === 'indices' || usesUpperSnow(entry.field) || !layerShown(entry)) continue;
+      if (entry === coast || entry.domain === 'indices' || entry.field === 'weather' || usesUpperSnow(entry.field) || !layerShown(entry)) continue;
       const { request, isPeriod } = layerTarget(entry, state);
       if (!request || isPeriod || readFields(request)) continue;
       if (requests.some(({ model, element, level }) =>
@@ -725,14 +727,14 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       setStatus(entry, 'この予報時刻のデータなし');
       return null;
     }
-    setStatus(entry, entry.load.fields.snowUnavailable ? '降雪量は判定不能。降水量を表示' : '');
+    setStatus(entry, entry.load.fields.snowUnavailable ? '降雪量は判定不能。降水量を表示' : entry.load.fields.weatherStatus ?? '');
     return {
       ...view, name, periodLabel: entry.load.periodLabel,
       fieldsAt(end) {
         if (end === state.end) return view.fields;
         if (isPeriod || (end === state.run && needsElapsedTime(entry.field))) return null;
         const at = forecast.frames.findIndex((frame) => frame.end === end);
-        if (isIndex || usesUpperSnow(entry.field) || forecast.archive || at < 0) return readFields({ ...request, end });
+        if (isIndex || entry.field === 'weather' || usesUpperSnow(entry.field) || forecast.archive || at < 0) return readFields({ ...request, end });
         const series = readFields({ ...request, end: undefined });
         return series ? elementFrame(forecast, at, entry.field, series) : null;
       },
@@ -839,6 +841,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (entry.field === 'rain') return prefix + '降水量（mm）';
     if (entry.field === 'snow' || entry.field === 'snow_upper') return prefix + '降雪量（cm、推定）';
     if (entry.field === 'precipitation_phase') return (hours ? hours + 'に' : '') + '降水がある格子の推定';
+    if (entry.field === 'weather') return '降水相を優先。降水がなければ全雲量' + OVERCAST_CLOUD_PERCENT + '％以上で曇り';
     if (combinedSnowField(entry.field)) return prefix + '降水量（mm）・降雪量（cm、推定）';
     if (periodLabel) return periodLabel;
     if (entry.field === 'pw') return '地表〜300 hPa · 推定（mm）';
