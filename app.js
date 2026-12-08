@@ -2,7 +2,7 @@ import { WeatherMap } from './map.js?v=surface-weather';
 import { createCurveEditor } from './curve-editor.js?v=curve-hover-cursor';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=surface-weather';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=surface-weather';
-import { createCrossSection, sectionRoute } from './cross-section.js?v=gsm-native-times';
+import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-order';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=surface-weather';
 
 const byId = (id) => document.getElementById(id);
@@ -111,6 +111,9 @@ const profile = createPointProfile(byId('profile-dialog'), archiveModule, jstPro
 const crossSection = createCrossSection(sectionDialog, async ({ key, run, end }, signal) => {
   const { crossSectionFields } = await archiveModule();
   return crossSectionFields(key, run, end, signal);
+}, async ({ key, run, end }) => {
+  const { upperSnowFrame } = await archiveModule();
+  return upperSnowFrame(key, run, end);
 }, municipalityAt, () => sectionNames ??= loadJson('section-geography.json?v=cross-section-trails').catch(() => {
   sectionNames = undefined;
   return null;

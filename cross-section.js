@@ -1,5 +1,5 @@
 import { gridContours, paintUpperContours } from './overlays.js?v=gsm-native-times';
-import { cellIndex, elementScale, gridSample, paletteColor } from './layers.js?v=gsm-native-times';
+import { cellIndex, elementScale, fieldAt, gridSample, paletteColor, PRECIPITATION_PHASE as PHASE } from './layers.js?v=gsm-native-times';
 import { dewPoint, potentialTemperature, pressureAtElevation } from './profile-thermodynamics.js?v=cross-section-wind';
 import { sectionGeography } from './section-geography.js?v=cross-section-layers';
 
@@ -7,8 +7,16 @@ const TOP = 300;
 const LOG_TOP = Math.log(TOP);
 const ROWS = 241;
 const PLACE_INTERVALS = 9;
-const WIND_BANDS = [10, 25, 40, Infinity];
-const WIND_COLORS = ['#a5b7c8', '#62c8ed', '#70eda9', '#e4f67e'];
+const WIND_SCALE = [
+  [0, '#7f9fff'], [5, '#3bccff'], [10, '#2fe4bb'], [15, '#8bea60'],
+  [20, '#f0ee54'], [30, '#ffb83e'], [40, '#ff8053'], [50, '#ff64ac'],
+];
+const WIND_COLORS = WIND_SCALE.map(([, color]) => color);
+const WIND_LABELS = WIND_SCALE.map(([min], i) => {
+  const max = WIND_SCALE[i + 1]?.[0];
+  if (i === 0) return `${max} m/s未満`;
+  return max === undefined ? `${min} m/s以上` : `${min}〜${max} m/s未満`;
+});
 const TRAIL_SECONDS = 2.35;
 const TRAIL_SAMPLE_SECONDS = 1 / 20;
 const TRAIL_OPACITY = [.18, .33, .49, .65, .8];
@@ -18,13 +26,15 @@ const COAST_MARK_COLOR = '#edb485';
 const OFFSHORE_MARK_COLOR = '#91ccec';
 const HUMIDITY_STOPS = ['#243346', '#2a475e', '#2c6477', '#3d8a9b', '#77b9ba'];
 const RAIN_SCALE = elementScale('rain');
+const PHASE_SCALE = elementScale('precipitation_phase');
 const LAYER_DEFAULTS = [
   ['rain', '地表の降水量', [], []],
-  ['along', '断面内の風', WIND_COLORS, ['10 m/s未満', '10〜25 m/s', '25〜40 m/s', '40 m/s以上']],
+  ['along', '断面内の風', WIND_COLORS, WIND_LABELS],
+  ['freezing', 'フリージングレベル', ['#ff414b'], ['0℃線の色']],
   ['temperature', '等温線', ['#d1d9e4'], ['線の色']],
   ['across', '直交風', ['#8ff5f2', '#e8b2ff'], ['＋の線', '−の線']],
   ['theta', '温位', ['#ffe3a6'], ['線の色']],
-  ['wet', '湿数3℃以下', ['#b3e6a7'], ['塗りと線の色']],
+  ['wet', '湿数3℃以下', ['#ffffff'], ['塗りと線の色']],
   ['humidity', '相対湿度', [HUMIDITY_STOPS.at(-1)], ['高湿度の色']],
 ];
 const FULL_VIEW = { scale: 1, left: 0, top: 0 };
@@ -133,6 +143,7 @@ export function buildCrossSection(route, { surfaceGrid, upperGrid, levels, eleva
   const wet = Float32Array.from(humidity, (rh, i) =>
     rh === 100 && Number.isFinite(temperature[i]) ? 0 : Math.max(0, temperature[i] - dewPoint(temperature[i], rh)));
   const bands = { theta: gridContours(grid, theta, 5), temperature: gridContours(grid, temperature, 5),
+    freezing: gridContours(grid, temperature, 1, 0, 0),
     right: gridContours(grid, across, 10, 10), left: gridContours(grid, across, 10, -Infinity, -10),
     wet: gridContours(grid, wet, 1, 0, 3) };
   return { width, bottom, surface, rain, rainHours, logStep, ...values, theta, wet, rasters: new Map(),
@@ -184,6 +195,7 @@ function layerRaster(data, layer) {
 function contourSpecs(data, layer) {
   const { id, colors: [primary, secondary] } = layer;
   if (id === 'theta') return [[data.bands.theta, primary, [], 10, .25, String, true]];
+  if (id === 'freezing') return [[data.bands.freezing, primary, [1, 7], 1, .55, () => '0℃', true]];
   if (id === 'temperature') return [[data.bands.temperature, primary, [3, 3], 10, .48, String, false]];
   if (id === 'across') return [
     [data.bands.right, primary, [7, 4], 20, .75, signed, false],
@@ -262,8 +274,127 @@ function paintRain(canvas, opacity, data, plot) {
   c.restore();
 }
 
+function precipitationOrigins(data, route, frame) {
+  return route.points.map((point, col) => {
+    const cell = cellIndex(frame.grid, point);
+    if (!cell) return null;
+    const phase = frame.precipitation_phase[cell.index];
+    const rate = fieldAt(frame.rain, cell.index) / data.rainHours;
+    if (!(rate > 0) || !PHASE_SCALE.colors[phase - 1]) return null;
+    // Start at the center of the thickest contiguous moist layer above the surface.
+    let depth = 0;
+    let longest = 0;
+    let center;
+    for (let row = 0; row < ROWS; row += 1) {
+      const wet = data.wet[row * data.width + col];
+      depth = wet <= 3 ? depth + 1 : 0;
+      if (depth <= longest) continue;
+      longest = depth;
+      center = row - (depth - 1) / 2;
+    }
+    return { phase, rate, center };
+  });
+}
+
+function createSectionPrecipitation(canvas, reduced) {
+  const drop = new Path2D('M0 -4 C-1 -2 -3 0 -3 2 A3 3 0 0 0 3 2 C3 0 1 -2 0 -4Z');
+  const ice = new Path2D('M0 -4 L3 0 0 4 -3 0Z');
+  const snow = new Path2D();
+  for (let i = 0; i < 6; i += 1) {
+    const angle = i * Math.PI / 3;
+    const x = Math.cos(angle), y = Math.sin(angle);
+    snow.moveTo(0, 0);
+    snow.lineTo(4 * x, 4 * y);
+    snow.moveTo(3 * x + 1.3 * y, 3 * y - 1.3 * x);
+    snow.lineTo(2 * x, 2 * y);
+    snow.lineTo(3 * x - 1.3 * y, 3 * y + 1.3 * x);
+  }
+  let sources = [];
+  let current, plot, request = 0;
+  function stop() {
+    cancelAnimationFrame(request);
+    request = 0;
+  }
+  function symbol(context, shape, x, y, color) {
+    context.save();
+    context.translate(x, y);
+    context.lineWidth = shape === snow ? 2.5 : 1.4;
+    context.strokeStyle = '#192631';
+    context.stroke(shape);
+    if (shape === snow) {
+      context.lineWidth = 1.15;
+      context.strokeStyle = color;
+      context.stroke(shape);
+    } else {
+      context.fillStyle = color;
+      context.fill(shape);
+    }
+    context.restore();
+  }
+  function draw(time) {
+    const context = plotContext(canvas, plot);
+    clipToPlot(context, plot);
+    context.lineJoin = 'round';
+    context.lineCap = 'round';
+    for (const { x, start, ground, phase, rate, offset } of sources) {
+      const length = ground - start - 5;
+      const count = clamp(Math.ceil(length / (58 - 23 * rate / (rate + 4))), 1, 10);
+      const speed = (phase === PHASE.SNOW ? 19 : phase === PHASE.SLEET ? 32 : 53) +
+        (phase === PHASE.SNOW ? 20 : 134) * rate / (rate + 7);
+      const color = PHASE_SCALE.colors[phase - 1];
+      for (let i = 0; i < count; i += 1) {
+        const y = start + ((i + offset) * length / count + time * speed / 1000) % length;
+        if (phase === PHASE.SLEET) {
+          symbol(context, snow, x - 4, y, PHASE_SCALE.colors[PHASE.SNOW - 1]);
+          symbol(context, drop, x + 4, y, color);
+        } else {
+          const shape = phase === PHASE.SNOW ? snow : phase === PHASE.ICE_PELLETS ? ice : drop;
+          symbol(context, shape, x, y, color);
+        }
+      }
+    }
+    context.restore();
+  }
+  function animate(time) {
+    draw(time);
+    request = requestAnimationFrame(animate);
+  }
+  function refresh() {
+    stop();
+    if (!sources.length || document.hidden) return;
+    if (reduced.matches) draw(0);
+    else request = requestAnimationFrame(animate);
+  }
+  reduced.addEventListener('change', refresh);
+  document.addEventListener('visibilitychange', refresh);
+  return {
+    show(origins, geometry, opacity) {
+      canvas.style.opacity = String(opacity);
+      if (origins && origins === current && plot && geometry &&
+          plot.view === geometry.view && plot.width === geometry.width && plot.height === geometry.height &&
+          plot.ratio === geometry.ratio) return;
+      current = origins;
+      plot = geometry;
+      const selected = new Map();
+      origins?.forEach((source, col) => {
+        if (!source || source.center === undefined) return;
+        const x = plot.x(col / (origins.length - 1));
+        const start = (source.center - plot.originRow) * plot.stepY;
+        const ground = plot.terrain[col];
+        if (x < 0 || x > plot.plotWidth || start >= plot.plotHeight || ground <= 0 || !(ground - start > 10)) return;
+        const group = Math.floor(x / 22) * PHASE_SCALE.colors.length + source.phase;
+        if (source.rate <= (selected.get(group)?.rate ?? 0)) return;
+        selected.set(group, { ...source, x, start, ground, offset: col * .618 % 1 });
+      });
+      sources = [...selected.values()];
+      canvas.hidden = !sources.length;
+      refresh();
+    },
+  };
+}
+
 function drawCrossSection(canvases, data, layers, view) {
-  const { chart, middle, upper, annotations, rain, particles } = canvases;
+  const { chart, middle, upper, annotations, rain, precipitation, particles } = canvases;
   const { clientWidth: width, clientHeight: height } = chart;
   const left = 50, top = 24;
   const plotWidth = width - left - 56, plotHeight = height - top - 23;
@@ -322,6 +453,7 @@ function drawCrossSection(canvases, data, layers, view) {
       const motion = id === 'along' ? particles : rain;
       motion.style.zIndex = String(group * 2 + 1);
       if (id === 'rain') {
+        precipitation.style.zIndex = motion.style.zIndex;
         paintRain(rain, opacity, data, plot);
       } else particles.style.opacity = String(opacity);
       group += 1;
@@ -337,13 +469,14 @@ function drawCrossSection(canvases, data, layers, view) {
     for (const [bands, color, dash, majorStep, target, label, onlyMajor] of contourSpecs(data, layer)) {
       const isMajor = (value) => value % majorStep === 0;
       const style = { linearly: true, outline: 2.4, width: .95, majorWidth: 1.5, lineColor: color, majorColor: color, dash };
+      if (id === 'freezing') Object.assign(style, { majorWidth: 3, majorOutline: 4.5 });
       paintUpperContours(c, { bands, isMajor, labelledBands: [], style }, map, null, placed);
       const labelledBands = [...bands].filter(([level]) => !onlyMajor || isMajor(level))
         .sort(([a], [b]) => Number(isMajor(b)) - Number(isMajor(a)))
         .map(([level, lines]) => [label(level), lines]);
       labelLayers.unshift({ bands, isMajor, labelledBands, opacity,
         style: { ...style, labelOverLand: true, labelsOnly: true, allowLabel: aboveTerrain, labelColor: color,
-          labelTarget: (level, width) => width * (target + ((Math.abs(Number(String(level).replace('−', '-'))) % 3) - 1) * .035) } });
+          labelTarget: (level, width) => width * (target + ((Math.abs(parseFloat(String(level).replace('−', '-'))) % 3) - 1) * .035) } });
     }
   }
   groups.forEach((c) => c.restore());
@@ -442,8 +575,8 @@ function createSectionWind(canvas, reduced) {
     if (particles.length > count) particles.length = count;
     while (particles.length < count) particles.push(seed(Math.random() * 3));
   }
-  const paths = () => colors.map(() => new Path2D());
-  const band = (speed) => WIND_BANDS.findIndex((limit) => speed < limit);
+  const paths = () => new Array(colors.length);
+  const band = (speed) => WIND_SCALE.findLastIndex(([min]) => speed >= min);
   function stroke(strokes, opacity) {
     context.globalAlpha = opacity;
     strokes.forEach((path, i) => {
@@ -471,7 +604,8 @@ function createSectionWind(canvas, reduced) {
           const endX = x + 7 * dx;
           const endY = y + 7 * dy;
           if (!windAt(data, plot, endX, endY)) continue;
-          const path = strokes[band(speed)];
+          const i = band(speed);
+          const path = strokes[i] ??= new Path2D();
           path.moveTo(plot.left + x, plot.top + y);
           path.lineTo(plot.left + endX, plot.top + endY);
           path.lineTo(plot.left + endX - 3 * (dx - dy), plot.top + endY - 3 * (dy + dx));
@@ -506,7 +640,7 @@ function createSectionWind(canvas, reduced) {
       const next = trail[i] ?? head;
       if (next === previous || next.time <= cutoff) continue;
       const strength = Math.min(strokes.length - 1, Math.floor(strokes.length * (next.time - cutoff) / TRAIL_SECONDS));
-      const path = strokes[strength][next.band];
+      const path = strokes[strength][next.band] ??= new Path2D();
       if (path !== drawn) {
         const f = Math.max(0, (cutoff - previous.time) / (next.time - previous.time));
         path.moveTo(left + previous.x + f * (next.x - previous.x), top + previous.y + f * (next.y - previous.y));
@@ -589,11 +723,33 @@ function createSectionLayers(get, boxes, repaint) {
   const layers = LAYER_DEFAULTS.map(([id, label, colors, colorLabels]) =>
     ({ id, label, colors: [...colors], colorLabels, opacity: 1 }));
   let selected = layers.find(({ id }) => id === 'theta');
-  function render() {
-    layerOrder.replaceChildren(...layers.map((layer) => new Option(layer.label, layer.id)));
-    layerOrder.value = selected.id;
+  let drag;
+  const workspace = layerOrder.closest('.section-workspace');
+  const controls = layerOrder.closest('.section-side-controls');
+  for (const layer of layers) {
+    const row = document.createElement('div');
+    row.className = 'section-layer-row';
+    const grip = document.createElement('span');
+    grip.className = 'overlay-drag section-layer-grip';
+    grip.setAttribute('aria-hidden', 'true');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'section-layer-select';
+    button.textContent = layer.label;
+    button.addEventListener('click', () => select(layer));
+    grip.addEventListener('pointerdown', (event) => startDrag(event, layer));
+    row.append(grip, button);
+    layer.row = row;
+    layer.button = button;
+    layerOrder.append(row);
+  }
+  function renderOrder() {
     up.disabled = selected === layers[0];
     down.disabled = selected === layers.at(-1);
+  }
+  function render() {
+    renderOrder();
+    for (const layer of layers) layer.button.setAttribute('aria-pressed', String(layer === selected));
     opacity.value = Math.round(selected.opacity * 100);
     opacityValue.value = opacity.value + '%';
     opacity.setAttribute('aria-valuetext', opacityValue.value);
@@ -611,17 +767,124 @@ function createSectionLayers(get, boxes, repaint) {
       return label;
     }));
   }
-  layerOrder.addEventListener('change', () => {
-    selected = layers.find(({ id }) => id === layerOrder.value);
+  function select(layer) {
+    selected = layer;
     render();
-  });
+  }
+  function placeRow(layer, index, others) {
+    layerOrder.insertBefore(layer.row, others[index]?.row ?? null);
+  }
   function move(delta) {
     const index = layers.indexOf(selected);
-    layers.splice(index, 1);
-    layers.splice(index + delta, 0, selected);
-    render();
+    const next = index + delta;
+    if (drag || next < 0 || next >= layers.length) return;
+    const others = layers.filter((layer) => layer !== selected);
+    placeRow(selected, next, others);
+    commitOrder(selected, next);
+    selected.button.scrollIntoView({ block: 'nearest' });
+    if ((delta < 0 ? up : down).disabled) {
+      (delta < 0 ? down : up).focus({ preventScroll: true });
+    }
+  }
+  function commitOrder(layer, index) {
+    layers.splice(layers.indexOf(layer), 1);
+    layers.splice(index, 0, layer);
+    renderOrder();
     repaint();
   }
+  function startDrag(event, layer) {
+    if (drag || !event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    select(layer);
+    layerOrder.setPointerCapture(event.pointerId);
+    drag = { layer, pointer: event.pointerId, startY: event.clientY, frame: 0,
+      others: layers.filter((item) => item !== layer), index: layers.indexOf(layer) };
+    layer.row.classList.add('is-dragging');
+  }
+  function dragBounds() {
+    const list = layerOrder.getBoundingClientRect();
+    const panel = controls.getBoundingClientRect();
+    const viewport = workspace.getBoundingClientRect();
+    return { left: list.left, right: list.right,
+      top: Math.max(list.top, panel.top, viewport.top),
+      bottom: Math.min(list.bottom, panel.bottom, viewport.bottom) };
+  }
+  function insideDragBounds(x, y, { left, right, top, bottom }) {
+    return bottom > top && x >= left && x <= right && y >= top - 14 && y <= bottom + 14;
+  }
+  function updateDrag(autoscroll = true) {
+    cancelAnimationFrame(drag.frame);
+    const { x, y, layer, others } = drag;
+    const bounds = dragBounds();
+    if (!insideDragBounds(x, y, bounds)) return;
+    const next = others.findIndex(({ row }) => {
+      const { top, height } = row.getBoundingClientRect();
+      return y < top + height / 2;
+    });
+    const index = next < 0 ? others.length : next;
+    if (index !== drag.index) {
+      placeRow(layer, index, others);
+      drag.index = index;
+    }
+    if (!autoscroll) return;
+    const edge = Math.min(26, (bounds.bottom - bounds.top) / 3);
+    const offset = y - clamp(y, bounds.top + edge, bounds.bottom - edge);
+    if (!offset) return;
+    const distance = Math.sign(offset) * Math.min(12, 2 + Math.abs(offset) / 4);
+    drag.frame = requestAnimationFrame(() => {
+      const list = layerOrder.getBoundingClientRect();
+      const clipped = distance < 0 ? list.top < bounds.top : list.bottom > bounds.bottom;
+      const scrollers = clipped ? [layerOrder, controls, workspace] : [layerOrder];
+      for (const scroller of scrollers) {
+        const previous = scroller.scrollTop;
+        scroller.scrollTop += distance;
+        if (scroller.scrollTop === previous) continue;
+        updateDrag();
+        break;
+      }
+    });
+  }
+  function finishDrag(commit) {
+    const { layer, pointer, frame, index, others } = drag;
+    const start = layers.indexOf(layer);
+    drag = undefined;
+    cancelAnimationFrame(frame);
+    layer.row.classList.remove('is-dragging');
+    if (layerOrder.hasPointerCapture(pointer)) layerOrder.releasePointerCapture(pointer);
+    if (index !== start) {
+      if (commit) commitOrder(layer, index);
+      else placeRow(layer, start, others);
+    }
+  }
+  layerOrder.addEventListener('pointermove', (event) => {
+    if (event.pointerId !== drag?.pointer) return;
+    if (!drag.active && Math.abs(event.clientY - drag.startY) < 5) return;
+    drag.active = true;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    updateDrag();
+  });
+  layerOrder.addEventListener('pointerup', (event) => {
+    if (event.pointerId !== drag?.pointer) return;
+    const commit = drag.active && insideDragBounds(event.clientX, event.clientY, dragBounds());
+    if (commit) {
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      updateDrag(false);
+    }
+    finishDrag(commit);
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    layerOrder.addEventListener(type, (event) => {
+      if (event.pointerId === drag?.pointer) finishDrag(false);
+    });
+  }
+  layerOrder.closest('dialog').addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    finishDrag(false);
+  }, { capture: true });
   up.addEventListener('click', () => move(-1));
   down.addEventListener('click', () => move(1));
   opacity.addEventListener('input', () => {
@@ -636,7 +899,7 @@ function createSectionLayers(get, boxes, repaint) {
   };
 }
 
-export function createCrossSection(dialog, load, municipalityAt, loadNames) {
+export function createCrossSection(dialog, load, loadPrecipitation, municipalityAt, loadNames) {
   const get = (id) => dialog.querySelector('#' + id);
   const chart = get('section-chart');
   const figure = get('section-figure');
@@ -644,9 +907,20 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
   const landmarks = get('section-landmarks');
   const leaders = get('section-leaders');
   const canvases = { chart, middle: get('section-middle'), upper: get('section-upper'),
-    annotations: get('section-annotations'), rain: get('section-rain-canvas'), particles: get('section-particles') };
+    annotations: get('section-annotations'), rain: get('section-rain-canvas'), precipitation: get('section-precipitation'),
+    particles: get('section-particles') };
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const wind = createSectionWind(canvases.particles, reducedMotion);
+  const precipitation = createSectionPrecipitation(canvases.precipitation, reducedMotion);
+  const flowKey = get('section-flow-key');
+  const flowBands = WIND_SCALE.map(([min], i) => {
+    const label = document.createElement('b');
+    label.textContent = i ? `${min}〜` : `${WIND_SCALE[1][0]}未満`;
+    label.title = WIND_LABELS[i];
+    label.setAttribute('aria-label', label.title);
+    return label;
+  });
+  flowKey.append(...flowBands);
   const windSettings = get('section-wind-settings');
   const density = get('section-wind-density');
   const speed = get('section-wind-speed');
@@ -660,6 +934,14 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
   const layerSettings = createSectionLayers(get, boxes, schedulePaint);
   const values = get('section-values');
   const rainKey = get('section-rain-key');
+  const phaseKey = get('section-phase-key');
+  const phaseLabels = PHASE_SCALE.labels.map((label, i) => {
+    const item = document.createElement('span');
+    item.textContent = label;
+    item.style.setProperty('--phase-color', PHASE_SCALE.colors[i]);
+    return item;
+  });
+  phaseKey.append(...phaseLabels);
   get('section-rain-bands').replaceChildren(...RAIN_SCALE.limits.map((limit, i) => {
     const item = document.createElement('span');
     item.textContent = String(limit) + (i === RAIN_SCALE.limits.length - 1 ? '+' : '');
@@ -753,9 +1035,9 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
     const shown = layerSettings.visible();
     const byLayer = new Map(shown.map((layer) => [layer.id, layer]));
     const along = byLayer.get('along');
-    get('section-flow-key').hidden = !along;
+    flowKey.hidden = !along;
     if (along) {
-      get('section-flow-key').querySelectorAll('b').forEach((node, i) => { node.style.color = along.colors[i]; });
+      flowBands.forEach((node, i) => { node.style.setProperty('--wind-band-color', along.colors[i]); });
       wind.setColors(along.colors);
     }
     const across = byLayer.get('across');
@@ -767,7 +1049,10 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
     if (humidity) humidityKey.querySelector('span').style.backgroundImage =
       'linear-gradient(to right, ' + humidityStops(humidity.colors[0]).join(', ') + ')';
     windSettings.hidden = !along;
-    rainKey.hidden = !byLayer.has('rain');
+    const rainLayer = byLayer.get('rain');
+    rainKey.hidden = !rainLayer;
+    phaseKey.hidden = !rainLayer || !data.animatedPhases?.size;
+    if (!phaseKey.hidden) phaseLabels.forEach((label, i) => { label.hidden = !data.animatedPhases.has(i + 1); });
     if (data.rainHours) get('section-rain-period').textContent = '前' + data.rainHours + '時間の降水量（mm）';
     const theta = byLayer.get('theta');
     boxes.theta.parentElement.style.color = theta?.colors[0] ?? '';
@@ -776,6 +1061,7 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
     labelDistances();
     positionLandmarks();
     wind.show(along ? data : null, plot);
+    precipitation.show(rainLayer ? data.precipitation : null, plot, rainLayer?.opacity ?? 0);
   }
 
   function schedulePaint() {
@@ -922,7 +1208,11 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
     if (boxes.temperature.checked) fields.push('気温 ' + format(data.temperature[i], ' ℃'));
     if (boxes.humidity.checked) fields.push('相対湿度 ' + format(data.humidity[i], '%'));
     if (boxes.wet.checked) fields.push('湿数 ' + format(data.wet[i], ' ℃'));
-    if (boxes.rain.checked && data.hasRain) fields.push('地表降水量 ' + format(data.rain[col], ' mm'));
+    if (boxes.rain.checked && data.hasRain) {
+      fields.push('地表降水量 ' + format(data.rain[col], ' mm'));
+      const phase = data.precipitation?.[col]?.phase;
+      if (phase) fields.push('降水相 ' + PHASE_SCALE.labels[phase - 1]);
+    }
     values.textContent = [position, ...fields].join(' · ');
   });
   chart.addEventListener('pointerleave', () => { values.textContent = ''; });
@@ -931,6 +1221,7 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
     if (dialog.open) return;
     if (!data) request?.abort();
     wind.show(null, null);
+    precipitation.show(null, null, 0);
     plot = null;
   });
   async function open(route, context) {
@@ -945,8 +1236,9 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
     const { signal } = request = new AbortController();
     data = plot = null;
     wind.show(null, null);
+    precipitation.show(null, null, 0);
     figure.hidden = controls.hidden = controlsPanel.hidden = windSettings.hidden = true;
-    rainKey.hidden = true;
+    rainKey.hidden = phaseKey.hidden = true;
     zoomIn.disabled = zoomOut.disabled = true;
     landmarks.hidden = true;
     values.textContent = '';
@@ -971,6 +1263,17 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
         fields.interpolated ? '上層は時間内挿。' : '', geography ? '' : '地名データを取得できません。'].filter(Boolean).join(' ');
       void labelPlaces(route, data.geography.markers, signal);
       schedulePaint();
+      if (data.rain.some((amount) => amount > 0)) {
+        loadPrecipitation(context).then((frame) => {
+          if (signal.aborted || !frame.precipitation_phase) return;
+          data.precipitation = precipitationOrigins(data, route, frame);
+          data.animatedPhases = new Set(data.precipitation.filter((source) => source?.center !== undefined)
+            .map(({ phase }) => phase));
+          schedulePaint();
+        }).catch(() => {
+          if (!signal.aborted) status.textContent = [status.textContent, '降水相を取得できません。'].filter(Boolean).join(' ');
+        });
+      }
     } catch (error) {
       if (!signal.aborted) status.textContent = /[ぁ-ん一-龯]/.test(error.message)
         ? error.message : '断面データを取得できませんでした。時間をおいて選び直してください。';
@@ -980,6 +1283,7 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
     request?.abort();
     data = plot = displayedContext = activeRoute = null;
     wind.show(null, null);
+    precipitation.show(null, null, 0);
     if (dialog.open) dialog.close();
   }
   return { open, clear };

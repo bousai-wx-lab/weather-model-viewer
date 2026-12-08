@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=surface-weather">
-  <script src="app.js?v=surface-weather" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=section-layer-order">
+  <script src="app.js?v=section-layer-order" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -455,7 +455,7 @@
         <figure id="section-figure" hidden>
           <div class="section-keys">
             <span id="section-across-key">直交風（<b>＋ 画面の奥から手前へ</b>／<b>− 画面の手前から奥へ</b>）</span>
-            <span id="section-flow-key">断面内の風速（m/s） <b>10未満</b> <b>10〜</b> <b>25〜</b> <b>40〜</b></span>
+            <span id="section-flow-key"><span>断面内の風速（m/s）</span></span>
             <span class="section-surface-key">地表より下 <b>陸</b> <b>海</b></span>
           </div>
           <div class="section-plot">
@@ -464,6 +464,7 @@
             <canvas id="section-upper" aria-hidden="true"></canvas>
             <canvas id="section-particles" aria-hidden="true" hidden></canvas>
             <canvas id="section-rain-canvas" aria-hidden="true" hidden></canvas>
+            <canvas id="section-precipitation" aria-hidden="true" hidden></canvas>
             <canvas id="section-annotations" aria-hidden="true"></canvas>
           </div>
           <ol id="section-places" aria-label="断面に沿った距離（km）"></ol>
@@ -479,6 +480,7 @@
             <label><input type="checkbox" id="section-along" checked> 断面内の風</label>
             <label><input type="checkbox" id="section-across" checked> 直交風（10 m/s）</label>
             <label><input type="checkbox" id="section-temperature"> 等温線（5℃）</label>
+            <label><input type="checkbox" id="section-freezing"> フリージングレベル（0℃）</label>
             <label><input type="checkbox" id="section-humidity"> 相対湿度</label>
             <label><input type="checkbox" id="section-wet"> 湿数3℃以下</label>
             <label><input type="checkbox" id="section-rain" checked> 地表の降水量</label>
@@ -486,10 +488,11 @@
           <div id="section-layer-settings" class="section-layer-settings" hidden>
             <div class="section-control-heading">
               <h3>レイヤー調整</h3>
-              <button type="button" id="section-layer-up" aria-label="選んだレイヤーを手前へ">↑</button>
-              <button type="button" id="section-layer-down" aria-label="選んだレイヤーを奥へ">↓</button>
+              <button type="button" id="section-layer-up" aria-label="選んだレイヤーを手前へ">↑ 手前へ</button>
+              <button type="button" id="section-layer-down" aria-label="選んだレイヤーを奥へ">↓ 奥へ</button>
             </div>
-            <select id="section-layer-order" size="4" aria-label="レイヤーの順番。上ほど手前"></select>
+            <p>上ほど手前。左のつまみで並べ替え</p>
+            <div id="section-layer-order" role="group" aria-label="レイヤーの順番。上ほど手前"></div>
             <div class="section-slider">
               <label for="section-layer-opacity">濃さ</label>
               <input type="range" id="section-layer-opacity" min="0" max="100" value="100" aria-valuetext="100%">
@@ -511,6 +514,7 @@
           </div>
           <span id="section-humidity-key" class="section-humidity-key" hidden>相対湿度 0<span aria-hidden="true"></span>100%</span>
           <span id="section-rain-key" class="section-rain-key" hidden><span id="section-rain-period"></span><span id="section-rain-bands"></span></span>
+          <span id="section-phase-key" class="section-phase-key" hidden>降水相</span>
           <div class="section-zoom-tools" aria-label="断面の拡大と縮小" role="group">
             <button type="button" id="section-zoom-in" aria-label="断面図を拡大">＋</button>
             <button type="button" id="section-zoom-out" aria-label="断面図を縮小">−</button>
@@ -537,6 +541,7 @@
     <p>「Tools」の「Cross section」で同じ地図上の始点 A と終点 B を選ぶと、モデルの地表から300 hPaまでの鉛直断面が開きます。上の時刻を変えると、断面図と右下の地図が同じ予報時刻に切り替わります。断面図はホイールで拡大・縮小し、拡大後はドラッグで移動できます。「×」で地図へ戻り、「断面を表示」で同じ断面を開けます。「地点リセット」で A と B を選び直せます。</p>
     <p>右の「レイヤー調整」では上にある要素ほど手前に描き、濃さや色を選べます。地表の降水量は地図と同じ色で明滅します。湿数は気温と露点の差で、3℃以下を塗り、0・1・2・3℃の線を描きます。温位線は5 K間隔で、10 Kごとに数値が付きます。断面内の風は沿断面の水平風と鉛直流を合成し、直交風の正は画面の奥から手前へ、負は手前から奥への風です。右の高度は断面中央のモデル値です。下端は茶色が陸、青が海です。引き出し線は海岸の通過地点と、断面から50 km以内にある海上区間の目印を示します。市区町村名は国土地理院、海外の地域名や近海の地名は主にNatural Earthを使います。</p>
     <p>断面内の風は、線の密度とアニメーションの速度を調整できます。線のない場所には、粒子が通っていない場所や欠測も含まれます。風の値はカーソルを置くと確認できます。</p>
+    <p>「地表の降水量」では、地表に達する降水相に応じて雫や雪の結晶を描きます。湿数3℃以下の最も厚い層の中央付近から降らせる模式表示です。「フリージングレベル」は気温0℃の太い赤点線です。</p>
     <p>初期値はモデル計算の開始時刻です。右の「最新」で、選択中のモデルと地上・上層の最新の初期値に戻れます。FTは初期値からの経過時間です。降水量・降雪量の表示時刻は積算の終了時刻です。時刻は日本時間で表示します。拡大しても予報モデルの格子の細かさは変わりません。</p>
     <p>Surfaceの「期間総降水量」は、選んだ初期値の開始・終了を指定すると、その間の降水量を格子ごとに積算します。時刻はMSMで1時間、GSMで6時間刻みです。途中に欠測がある格子は灰色で表示します。上部の予報時刻は重ね合わせの表示に使い、積算期間は左パネルで変更します。</p>
     <p>「期間総降雪量」は、指定した期間の各時刻の降水量と地上気温から推定した降雪量を積算します。単位はcmです。途中に降雪量を推定できない時間帯がある格子は灰色で表示します。</p>
