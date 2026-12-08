@@ -347,7 +347,7 @@ export class WeatherMap {
     const position = this.position(event);
     this.canvas.setPointerCapture(event.pointerId);
     if (!this.pointers.size) {
-      const drag = this.callbacks.pointDrag?.(position, event.pointerType);
+      const drag = this.callbacks.pointDrag?.(position, event);
       if (drag) {
         clearTimeout(this.selectDelay);
         this.pointDrag = { ...drag, pointerId: event.pointerId };
@@ -367,7 +367,7 @@ export class WeatherMap {
     const previous = this.pointers.get(event.pointerId);
     const position = this.position(event);
     if (this.pointDrag) {
-      if (event.pointerId === this.pointDrag.pointerId) this.pointDrag.move(position);
+      if (event.pointerId === this.pointDrag.pointerId) this.pointDrag.move(position, event);
       return;
     }
     if (!previous) {
@@ -390,7 +390,7 @@ export class WeatherMap {
     if (this.pointDrag?.pointerId === event.pointerId) {
       const drag = this.pointDrag;
       this.pointDrag = null;
-      if (maySelect) drag.move(this.position(event));
+      if (maySelect) drag.move(this.position(event), event);
       drag.end(maySelect);
       return;
     }
@@ -399,13 +399,20 @@ export class WeatherMap {
     const point = this.coordinates(this.position(event));
     if (event.pointerType === 'mouse' && !this.callbacks.immediateSelection?.()) {
       clearTimeout(this.selectDelay);
-      this.selectDelay = setTimeout(() => this.callbacks.select(point), 240);
+      this.selectDelay = setTimeout(() => this.callbacks.select(point, event), 240);
     } else {
-      this.callbacks.select(point);
+      this.callbacks.select(point, event);
     }
   }
 
   key(event) {
+    if (event.key === 'Escape' && this.pointDrag) {
+      const { pointerId } = this.pointDrag;
+      this.endGesture({ pointerId }, false);
+      if (this.canvas.hasPointerCapture(pointerId)) this.canvas.releasePointerCapture(pointerId);
+      event.preventDefault();
+      return;
+    }
     if (this.callbacks.actionKey?.(event)) {
       event.preventDefault();
       return;

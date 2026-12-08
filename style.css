@@ -314,6 +314,12 @@ h1, h2, h3, p { margin: 0; }
 #curve-finish:enabled, #curve-insert[aria-pressed="true"] {
   background: #223735; color: #d4f1ed; border-color: #56817d;
 }
+.curve-menu {
+  position: fixed; inset: auto; margin: 0; min-width: 152px; padding: 5px;
+  color: inherit; background: #171f27; border: 1px solid #526574; border-radius: var(--radius);
+  box-shadow: 0 6px 16px #0008;
+}
+.curve-menu button { display: block; width: 100%; min-height: 30px; padding: 0 8px; text-align: left; }
 #curve-status { margin: 4px 0 0; color: var(--muted); line-height: 1.4; }
 @media (pointer: coarse) {
   .curve-controls button, .curve-controls select, .curve-controls input[type="color"] { min-height: 34px; }
@@ -373,6 +379,20 @@ h1, h2, h3, p { margin: 0; }
   margin: 0; padding: 3px 6px; border: 1px solid #3a4857; border-radius: 5px;
   background: #10161eef; color: #e4edf5;
   font-size: 11px; line-height: 1.4; overflow-wrap: anywhere;
+}
+.map-reorder {
+  display: grid; flex: 0 0 auto; place-items: center; align-self: center; width: 23px; height: 24px; padding: 0;
+  color: var(--muted); background: #1a2631; border-radius: 4px; pointer-events: auto;
+  cursor: grab; touch-action: none; user-select: none;
+}
+.map-reorder span {
+  width: 12px; height: 18px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.4px) 0 0 / 6px 6px;
+}
+.map-reorder-source .map-reorder { color: var(--accent); cursor: grabbing; }
+.map-area[data-swap-target]::before {
+  content: ""; position: absolute; z-index: 3; inset: 2px;
+  border: 2px dashed var(--accent); border-radius: 4px; pointer-events: none;
 }
 .map-period { font-weight: inherit; }
 .caption-model { color: var(--accent); }

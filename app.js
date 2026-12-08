@@ -1,5 +1,5 @@
-import { WeatherMap } from './map.js?v=curve-drawing';
-import { createCurveEditor } from './curve-editor.js?v=curve-drawing';
+import { WeatherMap } from './map.js?v=pane-swap-curve-edit';
+import { createCurveEditor } from './curve-editor.js?v=pane-swap-curve-edit';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=gsm-native-times';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=gsm-native-times';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=gsm-native-times';
@@ -26,7 +26,7 @@ const soundingButton = byId('sounding-mode');
 const sectionButton = byId('section-mode');
 const curveButton = byId('curve-mode');
 const curveToolbar = byId('curve-toolbar');
-const curveEditor = createCurveEditor(curveToolbar, (opened) => {
+const curveEditor = createCurveEditor(curveToolbar, byId('curve-menu'), (opened) => {
   curveButton.setAttribute('aria-pressed', String(opened));
   syncMapCursor();
   renderAnalysisModes();
@@ -209,13 +209,13 @@ function createMapPane(number) {
       if (curveEditor.opened) curveEditor.preview(pane.map, point);
       else syncMapCursor(pane, point);
     },
-    select: (point) => selectPoint(pane, point),
+    select: (point, event) => selectPoint(pane, point, event),
     immediateSelection: () => curveEditor.opened || selectingSection(pane),
     doubleSelect: () => curveEditor.doubleSelect(pane.map),
-    pointDrag: (position, pointerType) => {
+    pointDrag: (position, event) => {
       if (!curveEditor.opened) return null;
       if (pane !== activePane()) selectMapPanel(pane.number, false);
-      return curveEditor.pointDrag(pane.map, position, pointerType);
+      return curveEditor.pointDrag(pane.map, position, event);
     },
     actionKey: (event) => curveEditor.key(pane.map, event),
     paintAnnotations: (context) => curveEditor.paint(pane.map, context),
@@ -262,9 +262,9 @@ function createMapPane(number) {
   get('weather-clear').addEventListener('click', () => clearWeatherLayers(pane));
   get('map-help').addEventListener('click', () => help.showModal());
   get('map-layer-settings').addEventListener('click', () => {
-    selectMapPanel(number);
+    selectMapPanel(pane.number);
     toggleControls(true, false);
-    mapPanelButtons[number].focus({ preventScroll: true });
+    mapPanelButtons[pane.number].focus({ preventScroll: true });
   });
   for (const id of ['detail', 'terrain', 'aerial']) {
     get(id + '-visible').addEventListener('change', () => updateBasemapLayers(pane));
@@ -275,6 +275,12 @@ function createMapPane(number) {
   get('inspect').addEventListener('change', (event) => {
     if (!event.currentTarget.checked && pointPane === pane) clearPoint(false);
     showHover(pane);
+  });
+  bindPaneSwap(pane);
+  canvas.addEventListener('contextmenu', (event) => {
+    if (!curveEditor.opened) return;
+    if (pane !== activePane()) selectMapPanel(pane.number, false);
+    if (curveEditor.contextMenu(pane.map, pane.map.position(event), event)) event.preventDefault();
   });
   if (mapGeometry) pane.map.setGeometry(mapGeometry);
   if (number) pane.map.followView(panes[0].map);
@@ -329,22 +335,13 @@ function setMapCount(count) {
   }
   mapViewport.dataset.count = String(count);
   mapPanelChoice.hidden = count === 1;
-  const labels = count === 3 ? ['左', '中央', '右'] : ['左', '右'];
   for (const pane of panes) {
     const visible = pane.number < count;
     pane.area.hidden = !visible;
     if (visible && pane.number >= previousCount) pane.map.followView(panes[0].map);
-    pane.side = count > 1 ? labels[pane.number] ?? '' : '';
-    pane.area.setAttribute('aria-label', pane.side ? pane.side + 'の地図' : '気象予報地図');
     pane.get('map-layer-settings').hidden = count === 1;
   }
-  for (const [index, button] of mapPanelButtons.entries()) {
-    button.hidden = index >= count;
-    if (button.hidden) continue;
-    const label = labels[index] + 'の地図を操作';
-    button.setAttribute('aria-label', label);
-    button.title = label;
-  }
+  renderMapPositions();
   if (pointPane && pointPane.number >= count) clearPoint(false);
   const nextPanelIndex = count > previousCount ? previousCount : Math.min(panelIndex, count - 1);
   selectMapPanel(nextPanelIndex);
@@ -354,6 +351,96 @@ function setMapCount(count) {
     queueAdjacentFrames(pane);
   }
   updateMapScroll();
+}
+
+function renderMapPositions() {
+  const labels = mapCount === 3 ? ['左', '中央', '右'] : ['左', '右'];
+  for (const pane of panes) {
+    pane.side = mapCount > 1 && pane.number < mapCount ? labels[pane.number] : '';
+    pane.area.setAttribute('aria-label', pane.side ? pane.side + 'の地図' : '気象予報地図');
+    const handle = pane.get('map-reorder');
+    handle.hidden = mapCount !== 2 || pane.number > 1;
+    if (!handle.hidden) handle.setAttribute('aria-label', pane.side + 'の地図を' + labels[1 - pane.number] + 'へ移動');
+  }
+  for (const [index, button] of mapPanelButtons.entries()) {
+    button.hidden = index >= mapCount;
+    if (button.hidden) continue;
+    const label = labels[index] + 'の地図を操作';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+}
+
+function swapMapPanes(handle) {
+  if (mapCount !== 2) return;
+  const selected = activePane();
+  const [left, right] = panes;
+  const restoreFocus = document.activeElement === handle;
+  const position = mapViewport.scrollLeft;
+  syncMapCursor();
+  [panes[0], panes[1]] = [right, left];
+  right.number = 0;
+  left.number = 1;
+  panelIndex = selected.number;
+  mapViewport.insertBefore(right.area, left.area);
+  renderMapPositions();
+  selectMapPanel(panelIndex, false);
+  if (pointPane) renderPoint();
+  mapViewport.scrollLeft = position;
+  if (restoreFocus) handle.focus({ preventScroll: true });
+  updateMapScroll();
+  byId('map-reorder-status').textContent = '左右を入れ替えました。操作中の地図は' + selected.side + 'です。';
+}
+
+function bindPaneSwap(pane) {
+  const handle = pane.get('map-reorder');
+  let drag;
+  let suppressClick = false;
+  const updateDropTarget = (event) => {
+    drag.moved ||= Math.hypot(event.clientX - drag.x, event.clientY - drag.y) >= 6;
+    const { left, right, top, bottom } = drag.other.area.getBoundingClientRect();
+    drag.overTarget = drag.moved && mapCount === 2 && event.clientX >= left && event.clientX < right &&
+      event.clientY >= top && event.clientY < bottom;
+    pane.area.classList.toggle('map-reorder-source', drag.moved);
+    drag.other.area.toggleAttribute('data-swap-target', drag.overTarget);
+  };
+  function endDrag(commit) {
+    if (!drag) return;
+    const { pointer, other, moved, overTarget } = drag;
+    drag = null;
+    suppressClick = moved || !commit;
+    pane.area.classList.remove('map-reorder-source');
+    other.area.removeAttribute('data-swap-target');
+    if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer);
+    if (commit && overTarget) swapMapPanes(handle);
+  }
+  handle.addEventListener('pointerdown', (event) => {
+    if (mapCount !== 2 || drag || !event.isPrimary || event.button !== 0) return;
+    suppressClick = false;
+    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, other: panes[1 - pane.number] };
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener('pointermove', (event) => {
+    if (event.pointerId === drag?.pointer) updateDropTarget(event);
+  });
+  handle.addEventListener('pointerup', (event) => {
+    if (event.pointerId !== drag?.pointer) return;
+    updateDropTarget(event);
+    endDrag(true);
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    handle.addEventListener(type, (event) => {
+      if (event.pointerId === drag?.pointer) endDrag(false);
+    });
+  }
+  handle.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !drag) return;
+    event.stopPropagation();
+    endDrag(false);
+  });
+  handle.addEventListener('click', (event) => {
+    if (!suppressClick || event.detail === 0) swapMapPanes(handle);
+  });
 }
 
 panes.push(createMapPane(0));
@@ -886,10 +973,10 @@ function showHover(pane, pixels) {
   hover.style.transform = 'translate(' + x + 'px, ' + y + 'px)';
 }
 
-function selectPoint(pane, point) {
+function selectPoint(pane, point, event) {
   if (curveEditor.opened) {
     if (pane !== activePane()) selectMapPanel(pane.number, false);
-    curveEditor.selectPoint(pane.map, point);
+    curveEditor.selectPoint(pane.map, point, event);
     return;
   }
   const { get, map, model, modelKey, timeFrames, index } = pane;
@@ -1486,7 +1573,7 @@ async function matchFirstForecast() {
   try {
     const matches = await Promise.allSettled(visible.slice(1).map((pane) => matchForecastRun(pane, first, run, end)));
     if (mapCount !== visible.length || linked !== timeSyncEnabled() || visible.some((pane, i) =>
-      pane.drawVersion !== snapshot[i][0] || pane.pendingRun !== snapshot[i][1])) return;
+      pane !== panes[i] || pane.drawVersion !== snapshot[i][0] || pane.pendingRun !== snapshot[i][1])) return;
     sharedForecastEnd = linked ? end : undefined;
     renderPaneTimeNote(first);
     for (const [i, pane] of visible.slice(1).entries()) {
@@ -1611,6 +1698,7 @@ curveButton.addEventListener('click', () => {
     soundingButton.setAttribute('aria-pressed', 'false');
     sectionButton.setAttribute('aria-pressed', 'false');
     if (!sectionSelection?.route) resetSectionSelection();
+    selectMapPanel(panelIndex);
   }
   curveEditor.toggle(activePane().map);
 });
