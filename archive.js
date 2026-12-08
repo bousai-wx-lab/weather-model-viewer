@@ -1,4 +1,4 @@
-import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=lake-levels-gsm-hourly';
+import { MISSING, cellIndex, dewpointDepression, equivalentPotentialTemperature, fieldAt, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=gsm-native-times';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -298,10 +298,16 @@ export function interpolateGrid(before, after, fraction) {
     ? first + fraction * (after[i] - first) : NaN);
 }
 
-async function weatherGrid(key, model, names, end, interpolate = true) {
+function weatherTimes(key, model, end) {
+  if (!model) return [];
   const { meta, spec } = model.archive;
-  const times = sourceBracket(meta.times, end, spec.interval, interpolate);
+  return sourceBracket(meta.times, end, spec.interval, key === 'msm' && Boolean(spec.levels));
+}
+
+async function weatherGrid(key, model, names, end) {
+  const times = weatherTimes(key, model, end);
   if (!times.length) return null;
+  const { meta } = model.archive;
   if (!names.length) return {};
   const read = (time) => cached(timedGridCache, 12, [meta.path, time, ...names].join('/'), () =>
     readAirGrid(key, model, names, time));
@@ -423,7 +429,7 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
       failed = true;
     }
   }, signal);
-  if (spec.interval > 1) {
+  if (key === 'msm' && domain === 'upper') {
     for (const { fields: values } of rows) {
       for (const [field, samples] of Object.entries(values)) {
         if (!needsElapsedTime(field)) values[field] = interpolatePointSeries(samples, spec.interval);
@@ -514,7 +520,6 @@ export function surfaceTemperatureSeries(key, run, ends) {
 function archiveFrame(key, model, pair, level, element, end) {
   const { source } = model.archive;
   if (end === model.run && needsElapsedTime(element)) return {};
-  const interpolate = !needsElapsedTime(element);
   const showSnow = element === 'snow' || element === 'rain_snow';
   if (!tileCache.has(model)) tileCache.set(model, new Map());
   return cached(tileCache.get(model), 14, [end, level, showSnow ? 'snow' : element].join('/'), async () => {
@@ -526,7 +531,7 @@ function archiveFrame(key, model, pair, level, element, end) {
     try {
       if (element === 'pw') return await water(key, pair, end);
       const names = inputs(element);
-      const raw = await weatherGrid(key, model, names.map((field) => variable(field, level)), end, interpolate);
+      const raw = await weatherGrid(key, model, names.map((field) => variable(field, level)), end);
       if (!raw) return {};
       const packed = names.map((field) => quantize(raw[variable(field, level)], (level ? UPPER : SURFACE)[field]));
       const [first, second] = packed;
@@ -567,8 +572,7 @@ function rainSeries(key, model) {
 async function readIndexInputs(key, run, end, kind, parcel) {
   const pair = await getMapRun(key, run);
   const { surface, upper } = pair;
-  if (!surface || !sourceBracket(surface.archive.meta.times, end, surface.interval, true).length ||
-      !upper || !sourceBracket(upper.archive.meta.times, end, upper.interval, true).length) return null;
+  if (!weatherTimes(key, surface, end).length || !weatherTimes(key, upper, end).length) return null;
   if (kind === 'pw') {
     if (surface.archive.pwReason) {
       if (end === run) return null;
@@ -625,7 +629,7 @@ async function readAirGrid(key, upper, names, end) {
 function calculateIndexRows(inputs, kind, parcel, firstRow, lastRow, signal) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const calculator = new Worker(new URL('./index-grid.js?v=lake-levels-gsm-hourly', import.meta.url), { type: 'module' });
+    const calculator = new Worker(new URL('./index-grid.js?v=gsm-native-times', import.meta.url), { type: 'module' });
     function finish(callback, value) {
       calculator.terminate();
       signal.removeEventListener('abort', abort);
@@ -718,7 +722,7 @@ function terrainElevation(key, grid) {
 
 function calculateSnowFields(input) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./upper-snow.js?v=lake-levels-gsm-hourly', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./upper-snow.js?v=gsm-native-times', import.meta.url), { type: 'module' });
     function finish(callback, result) {
       clearTimeout(timeout);
       worker.terminate();
@@ -736,8 +740,7 @@ export function upperSnowFrame(key, run, end) {
   return cached(upperSnowCache, 5, [key, run, end].join('/'), async () => {
     if (end === run) return {};
     const { surface, upper } = await getMapRun(key, run);
-    if (!surface?.archive.meta.times.includes(end) || !upper ||
-        !sourceBracket(upper.archive.meta.times, end, upper.interval, true).length) {
+    if (!weatherTimes(key, surface, end).length || !weatherTimes(key, upper, end).length) {
       throw new Error('同じ初期値・予報時刻の地上と上層のデータがそろっていません。');
     }
     const namesAt = (p) => [variable('upper_temperature', p), variable('height', p)];
@@ -761,11 +764,10 @@ export function upperSnowFrame(key, run, end) {
 export async function crossSectionFields(key, run, end, signal) {
   const { surface, upper } = await getMapRun(key, run);
   signal.throwIfAborted();
-  const groundTimes = surface && sourceBracket(surface.archive.meta.times, end, surface.interval, true);
-  if (!groundTimes?.length || !upper) {
+  if (!weatherTimes(key, surface, end).length || !upper) {
     throw new Error('この時刻には、同じ初期値の地上・上層データがそろっていません。');
   }
-  const times = sourceBracket(upper.archive.meta.times, end, upper.interval, true);
+  const times = weatherTimes(key, upper, end);
   if (!times.length) throw new Error('この時刻には上層データがありません。');
   const groundNames = ['temperature_2m', 'relative_humidity_2m', 'pressure_msl'];
   if (groundNames.some((name) => !surface.archive.meta.variables.has(name))) {
@@ -780,7 +782,7 @@ export async function crossSectionFields(key, run, end, signal) {
   const airNames = levels.flatMap((p) => [...names(p), ...['u', 'v', 'omega', 'height'].map((field) => variable(field, p))])
     .filter((name) => airVariables.has(name));
   groundNames.push(...[SURFACE.u[0], SURFACE.v[0]].filter((name) => surface.archive.meta.variables.has(name)));
-  if (end !== run && groundTimes.length === 1 && surface.archive.meta.variables.has(SURFACE.rain[0])) {
+  if (end !== run && surface.archive.meta.variables.has(SURFACE.rain[0])) {
     groundNames.push(SURFACE.rain[0]);
   }
   const [ground, { elevation }, air] = await Promise.all([
@@ -790,7 +792,7 @@ export async function crossSectionFields(key, run, end, signal) {
   ]);
   signal.throwIfAborted();
   return { surfaceGrid: surface.grid, upperGrid: upper.grid, levels, elevation, ground, air,
-    heightFactor: UPPER.height[4], rainHours: surface.interval, interpolated: times.length > 1, surfaceInterpolated: groundTimes.length > 1 };
+    heightFactor: UPPER.height[4], rainHours: surface.interval, interpolated: times.length > 1 };
 }
 
 function specificHumidity(pressure, temperature, humidity) {
@@ -799,7 +801,7 @@ function specificHumidity(pressure, temperature, humidity) {
 }
 
 async function water(key, { surface, upper }, end) {
-  if (!upper || !sourceBracket(upper.archive.meta.times, end, upper.interval, true).length) return {};
+  if (!weatherTimes(key, surface, end).length || !weatherTimes(key, upper, end).length) return {};
   const levels = Object.keys(upper.levels).map(Number).filter((level) => level >= 300).sort((a, b) => b - a);
   const [west, south, dx, dy, width, height] = upper.grid;
   const [sw, ss, sdx, sdy, sWidth, sHeight] = surface.grid;

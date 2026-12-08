@@ -232,14 +232,16 @@ export function needsElapsedTime(element) {
   return INITIAL_NO_INTERVAL.has(element);
 }
 
-export function isForecastTime(forecast, end) {
+export function isForecastTime(forecast, key, end) {
   if (end === forecast.run) return true;
+  if (key !== 'msm') return forecast.frames.some((frame) => frame.end === end);
   const hour = (Date.parse(end) - Date.parse(forecast.run)) / HOUR;
   return Number.isInteger(hour) && hour > 0 && Date.parse(end) <= Date.parse(forecast.frames.at(-1)?.end);
 }
 
-export function mapFrames(forecast) {
+export function mapFrames(forecast, key) {
   const { run, frames } = forecast;
+  if (key !== 'msm') return frames[0]?.end === run ? frames : [{ end: run }, ...frames];
   const start = Date.parse(run);
   const hours = (Date.parse(frames.at(-1)?.end) - start) / HOUR;
   return Array.from({ length: (Number.isFinite(hours) ? Math.floor(hours) : 0) + 1 }, (_, hour) =>

@@ -1,5 +1,5 @@
-import { MISSING, colorFor, elementScale, equivalentPotentialTemperature, fieldAt, reading, snowGrid, windDirection } from './layers.js?v=lake-levels-gsm-hourly';
-import { addWindBarb } from './overlays.js?v=lake-levels-gsm-hourly';
+import { MISSING, colorFor, elementScale, equivalentPotentialTemperature, fieldAt, reading, snowGrid, windDirection } from './layers.js?v=gsm-native-times';
+import { addWindBarb } from './overlays.js?v=gsm-native-times';
 import { boundaryLayerStarts, dewPoint, pressureAtElevation, showalterParcel, soundingCurves, soundingProjection,
   surfaceParcel, virtualTemperatureCelsius, wetBulb } from './profile-thermodynamics.js?v=cross-section-wind';
 
@@ -523,7 +523,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     cancelParcelEdit();
     const run = Date.parse(context.run);
     const initialHour = context.hour;
-    const hours = Array.from({ length: context.lastHour + 1 }, (_, hour) => hour);
+    const hours = Array.from({ length: Math.floor(context.lastHour / context.interval) + 1 },
+      (_, index) => index * context.interval);
     session = { ...context, hours, run, runLabel: context.run, sitePending: true,
       dataController: new AbortController(), pendingBands: new Map(), parcelCache: new Map(), position: hours.reduce((best, hour, i) =>
       Math.abs(hour - initialHour) < Math.abs(hours[best] - initialHour) ? i : best, 0) };
@@ -533,7 +534,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     updateLocation(context.point);
     get('profile-interpolation').hidden = false;
     get('profile-interpolation').textContent = context.interval > 1
-      ? '地上・高層は前後の' + context.interval + '時間値から1時間刻みに内挿。降水・降雪は' + context.interval + '時間ごと。'
+      ? '地上・高層ともに' + context.interval + '時間ごとの配信値を表示。'
       : '高層は前後の3時間値から1時間刻みに内挿。';
     groups = {};
     analysis.textContent = '地点データを取得中…';

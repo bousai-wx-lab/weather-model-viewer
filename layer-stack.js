@@ -1,8 +1,8 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=lake-levels-gsm-hourly';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=gsm-native-times';
 import {
   EDITABLE_LAYER_COLORS, heightContourInterval, hasHighlightedContours, highlightedContourLegend,
   HUMIDITY_INTERVAL, ISOBAR_INTERVAL, isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_SPEED_INTERVAL,
-} from './overlays.js?v=lake-levels-gsm-hourly';
+} from './overlays.js?v=gsm-native-times';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
@@ -625,7 +625,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const isIndex = entry.domain === 'indices';
     const position = forecast.frames.findIndex((frame) => frame.end === state.end);
     if (isPeriod && !forecast.rain_series) return { reason: '同じ初期値の積算データなし' };
-    if (!isPeriod && !isForecastTime(forecast, state.end)) return { reason: '同じ対象時刻のデータなし' };
+    if (!isPeriod && !isForecastTime(forecast, state.key, state.end)) return { reason: '同じ対象時刻のデータなし' };
     if (!isPeriod && needsElapsedTime(entry.field) && position < 0) {
       return { reason: forecast.interval + '時間ごとの配信時刻に表示' };
     }
@@ -765,7 +765,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const source = isPeriod ? forecast.rain_series : level ? forecast.levels[level] : forecast.layers;
     const time = isPeriod ? range.join('-') : state.end;
     const upper = state.upper;
-    const interpolated = !isPeriod && (position < 0 || (entry.domain === 'indices' || usesUpperSnow(entry.field)) &&
+    const interpolated = state.key === 'msm' && !isPeriod && (position < 0 || (entry.domain === 'indices' || usesUpperSnow(entry.field)) &&
       upper && !upper.frames.some(({ end }) => end === state.end));
     return {
       ...appearance, id: entry.id, kind: entry.kind, element: entry.field, level, grid: fields.grid ?? forecast.grid,

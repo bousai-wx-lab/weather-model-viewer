@@ -1,5 +1,5 @@
-import { gridContours, paintUpperContours } from './overlays.js?v=lake-levels-gsm-hourly';
-import { cellIndex, elementScale, gridSample, paletteColor } from './layers.js?v=lake-levels-gsm-hourly';
+import { gridContours, paintUpperContours } from './overlays.js?v=gsm-native-times';
+import { cellIndex, elementScale, gridSample, paletteColor } from './layers.js?v=gsm-native-times';
 import { dewPoint, potentialTemperature, pressureAtElevation } from './profile-thermodynamics.js?v=cross-section-wind';
 import { sectionGeography } from './section-geography.js?v=cross-section-layers';
 
@@ -968,8 +968,7 @@ export function createCrossSection(dialog, load, municipalityAt, loadNames) {
       boxes.across.disabled = !data.hasAcross;
       boxes.rain.disabled = !data.hasRain;
       status.textContent = [data.hasAlong && !data.hasOmega ? '鉛直流は欠測。' : '',
-        fields.surfaceInterpolated ? '地上・上層は時間内挿。降水は配信時刻に表示。'
-          : fields.interpolated ? '上層は時間内挿。' : '', geography ? '' : '地名データを取得できません。'].filter(Boolean).join(' ');
+        fields.interpolated ? '上層は時間内挿。' : '', geography ? '' : '地名データを取得できません。'].filter(Boolean).join(' ');
       void labelPlaces(route, data.geography.markers, signal);
       schedulePaint();
     } catch (error) {
