@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cyberjapandata.gsi.go.jp https://cyberjapandata2.gsi.go.jp https://maps.gsi.go.jp https://mreversegeocoder.gsi.go.jp https://openmeteo.s3.amazonaws.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cyberjapandata.gsi.go.jp https://cyberjapandata2.gsi.go.jp https://maps.gsi.go.jp https://mreversegeocoder.gsi.go.jp https://openmeteo.s3.amazonaws.com https://tiles.openfreemap.org; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=volume-1">
-  <script src="app.js?v=volume-1" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=volume-ground-2">
+  <script src="app.js?v=volume-ground-2" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -368,9 +368,10 @@
         <div id="volume-message" role="status" hidden></div>
         <div class="volume-nav">
           <button id="volume-in" aria-label="拡大">＋</button><button id="volume-out" aria-label="縮小">−</button>
-          <button id="volume-north" title="北を上に戻す">北↑</button><button id="volume-home">初期視点</button>
+          <button id="volume-fit" title="モデルの全域を表示">全域</button><button id="volume-north" title="北を上に戻す">北↑</button><button id="volume-home">初期視点</button>
         </div>
         <div id="volume-scale"></div>
+        <div class="volume-credit"><a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a><span id="volume-building-credit" hidden> · <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></span></div>
       </div>
       <aside class="volume-controls" aria-label="3D表示の設定">
         <h3>表示する要素</h3><div id="volume-layers"></div>
@@ -380,12 +381,22 @@
           <div id="volume-colors"></div>
           <label id="volume-wet-control" hidden>湿数の上限 <input type="number" id="volume-threshold" value="3" min="0" max="30" step="0.5"> ℃</label>
         </div>
+        <h3>地表・視点</h3>
+        <label>地図 <select id="volume-map"><option value="aerial">航空写真・衛星画像</option><option value="detail">詳細地図</option><option value="terrain">地形図（色別標高）</option><option value="shade">陰影起伏図</option><option value="simple">簡易地図</option></select></label>
+        <label><input type="checkbox" id="volume-pressure"> 等圧線（2 hPa）</label>
+        <label><input type="checkbox" id="volume-buildings" checked> 近景の建物</label>
+        <small id="volume-ground-info"></small>
+        <label><input type="checkbox" id="volume-solar" checked> 太陽・日照</label>
+        <small id="volume-sun-info"></small>
+        <label><input type="checkbox" id="volume-relief"> 高さを強調</label>
         <h3>中心地点</h3>
         <label>地表からの高さ <input type="range" id="volume-height" value="1500" min="0" max="9500" step="100"></label>
         <div id="volume-key"></div>
         <details><summary>操作・データの読み方</summary>
           <p>ドラッグで移動、Shift＋ドラッグか右ドラッグで回転・傾斜、ホイールでズーム。ダブルクリックでその地点に寄ります。タッチは2本指で拡大・回転・傾斜できます。</p>
-          <p>流線は表示時刻の風をたどります。鉛直流が欠測の区間は水平風を表示します。湿数は気温と露点の差、赤い面は気温0 ℃の面です。高度は気圧面の高度から補間し、地表はモデル標高を使います。</p>
+          <p>表示時刻の流線はモデルの東西風・南北風と、気圧面の鉛直流から換算した上昇・下降速度で計算します。成分が欠ける区間で線を止めます。光点は流れを早送りで示します。通常は縦横同じ縮尺です。湿潤域の境界は気温と相対湿度から求めた湿数の指定値、赤い面は気温0 ℃です。</p>
+          <p>地形には国土地理院の標高を使い、未提供域はモデル標高で補います。等圧線は海面更正気圧です。街区まで拡大すると建物の外形と高さを立体表示します。高さには推定値を含み、建物の周囲の風は予報モデルの解像度です。</p>
+          <p>太陽の方位と高度は中心地点・予報日時から計算し、実時間と同じ速さで進みます。夜間も地図を読める明るさを保ちます。</p>
           <p>降水粒子は推定です。地上降水のある格子で厚さが最大の湿潤層（湿数3 ℃以下）の中ほどから地表までを描き、高度ごとの気温とその上の暖気・寒気から降水相を判定します。</p>
         </details>
       </aside>

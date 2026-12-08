@@ -43,7 +43,9 @@
     "style.css",
     "terrain.json",
     "upper-snow.js",
+    "volume-buildings.js",
     "volume-data.js",
+    "volume-ground.js",
     "volume-render.js",
     "volume-viewer.js"
   ],
@@ -57,13 +59,16 @@
     "media.githubusercontent.com",
     "mreversegeocoder.gsi.go.jp",
     "opendatacommons.org",
+    "openfreemap.org",
     "openmeteo.s3.amazonaws.com",
     "pypi.org",
     "registry.opendata.aws",
+    "tiles.openfreemap.org",
     "web1.gsi.go.jp",
     "www.geoboundaries.org",
     "www.jma.go.jp",
     "www.naturalearthdata.com",
+    "www.openmaptiles.org",
     "www.openstreetmap.org"
   ],
   "allowed_browser_api_fragments": {

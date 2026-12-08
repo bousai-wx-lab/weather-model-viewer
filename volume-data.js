@@ -8,7 +8,7 @@ export const kmLongitude = lat => KM_LAT * Math.cos(lat * Math.PI / 180);
 
 function sampleLevel(pressure, height, temperature, humidity, u, v, omega) {
   const w = -omega * 287.05 * (temperature + 273.15) / (9.80665 * pressure * 100);
-  return { pressure, height, temperature, wet: humidity === 100 && Number.isFinite(temperature) ? 0 : Math.max(0, temperature - dewPoint(temperature, humidity)), u, v, w };
+  return { pressure, height, temperature, humidity, wet: humidity === 100 && Number.isFinite(temperature) ? 0 : Math.max(0, temperature - dewPoint(temperature, humidity)), u, v, w };
 }
 
 export function columnAt(fields, point) {
@@ -20,7 +20,7 @@ export function columnAt(fields, point) {
   const pressure = pressureAtElevation(s(ground.pressure_msl), t, height);
   if (!Number.isFinite(pressure)) return null;
   const profile = [sampleLevel(pressure, height, t, s(ground.relative_humidity_2m),
-    s(ground.wind_u_component_10m), s(ground.wind_v_component_10m), 0)];
+    s(ground.wind_u_component_10m), s(ground.wind_v_component_10m), NaN)];
   for (const p of levels) {
     if (p >= pressure) continue;
     const read = key => a(air[key + '_' + p + 'hPa']);
@@ -35,7 +35,7 @@ export function columnAt(fields, point) {
 }
 
 function bracket(column, height) {
-  if (!column || height < column.height || height > column.top) return null;
+  if (!column || !Number.isFinite(height) || height < column.height || height > column.top) return null;
   const index = column.profile.findIndex(level => level.height >= height);
   const high = column.profile[index], low = column.profile[Math.max(0, index - 1)];
   const f = high === low ? 0 : (height - low.height) / (high.height - low.height);
@@ -50,24 +50,39 @@ function interpolate({ low, high, f }, field) {
 
 export function atHeight(column, height, field) {
   const sample = bracket(column, height);
-  return sample ? interpolate(sample, field) : NaN;
+  if (!sample) return NaN;
+  if (field==='wet') {
+    const t=interpolate(sample,'temperature'), rh=interpolate(sample,'humidity');
+    return rh===100 && Number.isFinite(t) ? 0 : Math.max(0,t-dewPoint(t,rh));
+  }
+  return interpolate(sample,field);
 }
 
 // The accumulation establishes precipitation at the ground. The moist-layer
 // midpoint is a diagnostic origin, not a modeled hydrometeor measurement.
 export function rainSource(column) {
   if (!(column?.rain > 0)) return null;
-  let base, ceiling, depth = 0;
-  for (let z = column.height; z <= column.top; z += 200) {
-    if (atHeight(column, z, 'wet') <= 3) {
-      base ??= z;
-      if (z - base > depth) {
-        depth = z - base;
-        ceiling = (z + base) / 2;
+  let base, ceiling, depth=0;
+  // Find threshold crossings on each model layer, including layers thinner
+  // than a fixed height step. A missing layer separates the moist intervals.
+  for (let i=1;i<column.profile.length;i++) {
+    const low=column.profile[i-1], high=column.profile[i];
+    const a=low.wet, b=high.wet;
+    if (!Number.isFinite(a+b) || (a>3 && b>3)) { base=undefined; continue; }
+    let bottom=low.height, top=high.height;
+    if ((a<=3)!==(b<=3)) {
+      let left=bottom,right=top;
+      for (let n=0;n<14;n++) {
+        const mid=(left+right)/2;
+        if ((atHeight(column,mid,'wet')<=3)===(a<=3)) left=mid; else right=mid;
       }
-    } else base = undefined;
+      if (a<=3) top=(left+right)/2; else bottom=(left+right)/2;
+    }
+    base ??=bottom;
+    if (top-base>depth) {depth=top-base; ceiling=(base+top)/2;}
+    if (b>3) base=undefined;
   }
-  if (!ceiling) return null;
+  if (!Number.isFinite(ceiling)) return null;
   const phases = [];
   for (let z = column.height; z <= ceiling + 100; z += 100) {
     const height = Math.min(z, ceiling);
@@ -90,52 +105,54 @@ export function volumeGrid(fields, lon, lat, radius) {
     const point = [lon + x / kx, lat + y / KM_LAT];
     return { x, y, column: columnAt(fields, point) };
   });
-  const sample = (x, y, z, vector) => {
-    const gx = x / step + (nx - 1) / 2, gy = y / step + (ny - 1) / 2;
-    const i = Math.floor(gx), j = Math.floor(gy);
-    if (i < 0 || j < 0 || i >= nx - 1 || j >= ny - 1) return null;
-    const fx = gx - i, fy = gy - j;
-    const v = [0, 0, 0];
-    let vertical = true;
+  const [west,south,dx,dy,width,height] = fields.upperGrid;
+  const columns = new Map();
+  function nativeColumn(i,j) {
+    const index = j*width+i;
+    if (!columns.has(index)) columns.set(index,columnAt(fields,[west+i*dx,south+j*dy]));
+    return columns.get(index);
+  }
+  function wind(x,y,z) {
+    const point = [lon+x/kx, lat+y/KM_LAT];
+    const gx=(point[0]-west)/dx, gy=(point[1]-south)/dy;
+    if (gx<0 || gy<0 || gx>width-1 || gy>height-1 ||
+        Math.abs(x)>step*(nx-1)/2 || Math.abs(y)>step*(ny-1)/2) return null;
+    const i=Math.min(Math.floor(gx),width-2), j=Math.min(Math.floor(gy),height-2);
+    const fx=gx-i, fy=gy-j, value=[0,0,0];
     for (const [di,dj,weight] of [[0,0,(1-fx)*(1-fy)],[1,0,fx*(1-fy)],[0,1,(1-fx)*fy],[1,1,fx*fy]]) {
-      if (weight === 0) continue;
-      const b = bracket(rows[(j + dj) * nx + i + di].column, z);
+      if (weight<1e-12) continue;
+      const b=bracket(nativeColumn(i+di,j+dj),z);
       if (!b) return null;
-      if (!vector) {
-        v[0] += interpolate(b, 'wet') * weight;
-        continue;
-      }
-      v[0] += interpolate(b, 'u') * weight;
-      v[1] += interpolate(b, 'v') * weight;
-      const w = interpolate(b, 'w');
-      if (Number.isFinite(w)) v[2] += w * weight;
-      else vertical = false;
+      value[0]+=weight*interpolate(b,'u');
+      value[1]+=weight*interpolate(b,'v');
+      value[2]+=weight*interpolate(b,'w');
     }
-    if (!vertical) v[2] = 0;
-    return v.every(Number.isFinite) ? v : null;
-  };
-  return { rows, nx, ny, step, lon, lat, kx,
-    wind: (x,y,z) => sample(x,y,z,true),
-    wet: (x,y,z) => sample(x,y,z,false)?.[0] ?? NaN };
-
+    return value.every(Number.isFinite) ? value : null;
+  }
+  return { rows, nx, ny, step, lon, lat, kx, column:(x,y)=>columnAt(fields,[lon+x/kx,lat+y/KM_LAT]), nativeStep:Math.min(dx*kx,dy*KM_LAT),
+    wind };
 }
 
-// Time along an instantaneous streamline determines the moving highlights.
-// Positions use km horizontally and metres vertically. Time is in seconds.
-export function traceWind(grid, start, spacing) {
-  const path = [];
-  let [x,y,z] = start, time = 0;
-  for (let i = 0; i < 22; i++) {
-    const v = grid.wind(x,y,z);
-    if (!v) break;
-    const speed = Math.hypot(...v);
-    if (speed < .15) break;
-    path.push({ point: [x,y,z], speed, time });
-    const dt = Math.min(1800, spacing * 1000 / speed);
-    const mid = grid.wind(x + v[0]*dt/2000, y + v[1]*dt/2000, z + v[2]*dt/2);
-    if (!mid) break;
-    x += mid[0]*dt/1000; y += mid[1]*dt/1000; z += mid[2]*dt;
-    time += dt;
+// Integrate instantaneous u, v, w in physical seconds. Horizontal scene units
+// are kilometres at the centre latitude, vertical units are metres MSL.
+export function traceWind(grid,start,spacing) {
+  const path=[];
+  let point=start, time=0;
+  function advance([x,y,z], wind, dt) {
+    const zonalScale=grid.kx/kmLongitude(grid.lat+y/KM_LAT);
+    return [x+wind[0]*dt*zonalScale/1000, y+wind[1]*dt/1000, z+wind[2]*dt];
+  }
+  for (let i=0;i<44;i++) {
+    const wind=grid.wind(...point);
+    if (!wind) break;
+    const speed=Math.hypot(...wind);
+    if (speed<.01) break;
+    path.push({point,speed,time});
+    const dt=Math.min(900, 1000*Math.min(spacing,grid.nativeStep*.45)/speed, 100/Math.max(.001,Math.abs(wind[2])));
+    const middle=grid.wind(...advance(point,wind,dt/2));
+    if (!middle) break;
+    point=advance(point,middle,dt);
+    time+=dt;
   }
   return path;
 }
@@ -154,4 +171,18 @@ export function freezingPolygon(vertices) {
     cross(cold[1],warm[1]), cross(cold[1],warm[0])];
   const [single, three] = cold.length === 1 ? [cold,warm] : [warm,cold];
   return three.map(v => cross(single[0],v));
+}
+
+// Low-precision solar ephemeris (J2000), returned in local east/north/up.
+export function sunDirection(utcMs,lon,lat) {
+  const rad=Math.PI/180, d=utcMs/86400000-10957.5;
+  const g=(357.529+.98560028*d)*rad;
+  const l=(280.459+.98564736*d+1.915*Math.sin(g)+.020*Math.sin(2*g))*rad;
+  const e=(23.439-.00000036*d)*rad;
+  const ra=Math.atan2(Math.cos(e)*Math.sin(l),Math.cos(l));
+  const dec=Math.asin(Math.sin(e)*Math.sin(l));
+  const hour=(280.46061837+360.98564736629*d+lon)*rad-ra;
+  const p=lat*rad, h=Math.cos(dec)*Math.cos(hour);
+  return [-Math.cos(dec)*Math.sin(hour), Math.cos(p)*Math.sin(dec)-Math.sin(p)*h,
+    Math.sin(p)*Math.sin(dec)+Math.cos(p)*h];
 }

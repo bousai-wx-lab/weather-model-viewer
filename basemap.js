@@ -3,7 +3,7 @@ const TILE_LIMIT = 3_000_000;
 const MAX_CACHE = 132;
 const CHANNELS = new Set(['WA', 'Cstline', 'AdmBdry', 'AdmArea']);
 
-class Protobuf {
+export class Protobuf {
   constructor(bytes) {
     this.bytes = bytes;
     this.position = 0;
@@ -39,10 +39,10 @@ class Protobuf {
 
 const decodeText = new TextDecoder();
 const signed = (value) => value % 2 ? -(value + 1) / 2 : value / 2;
-const latitude = (tileY, count) => Math.atan(Math.sinh(Math.PI * (1 - 2 * tileY / count))) * (180 / Math.PI);
-const longitude = (tileX, count) => tileX * 360 / count - 180;
-const xIndex = (lon, count) => (lon + 180) * count / 360;
-const yIndex = (lat, count) => {
+export const latitude = (tileY, count) => Math.atan(Math.sinh(Math.PI * (1 - 2 * tileY / count))) * (180 / Math.PI);
+export const longitude = (tileX, count) => tileX * 360 / count - 180;
+export const xIndex = (lon, count) => (lon + 180) * count / 360;
+export const yIndex = (lat, count) => {
   const angle = Math.min(85, Math.max(-85, lat)) * Math.PI / 180;
   return (1 - Math.asinh(Math.tan(angle)) / Math.PI) * count / 2;
 };
@@ -195,7 +195,7 @@ function featureCode(tags, keys, values) {
   return undefined;
 }
 
-function decodeGeometry(bytes, path, extent, project) {
+export function decodeGeometry(bytes, path, extent, project) {
   const stream = new Protobuf(bytes);
   let x = 0;
   let y = 0;
@@ -304,15 +304,15 @@ export async function coastalSeaAt(point) {
   return paths !== null && containsGeographicPoint(paths.sea, point);
 }
 
-const RASTER_ROOT = 'https://cyberjapandata.gsi.go.jp/xyz/';
-const RASTER_STYLES = {
+export const RASTER_ROOT = 'https://cyberjapandata.gsi.go.jp/xyz/';
+export const RASTER_STYLES = {
   detail: { path: 'std', format: 'png', min: 2, max: 18 },
   terrain: { path: 'relief', format: 'png', min: 5, max: 15 },
   shade: { path: 'hillshademap', format: 'png', min: 2, max: 16 },
   aerial: { path: 'seamlessphoto', format: 'jpg', min: 2, max: 18 },
 };
 
-function visibleTiles(map, z) {
+export function visibleTiles(map, z) {
   const count = 2 ** z;
   const [west, north] = map.coordinates([0, 0]);
   const [east, south] = map.coordinates([map.width, map.height]);
@@ -446,7 +446,7 @@ function rasterCache(style, onChange) {
   });
 }
 
-function drawRasterTile(context, map, tile) {
+export function drawRasterTile(context, map, tile) {
   const { image, source } = tile;
   const scale = source.count / tile.count;
   const sx = (tile.x * scale - source.x) * image.width;
