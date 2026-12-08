@@ -1,5 +1,5 @@
 import { WeatherMap } from './map.js?v=combined-snow-presets';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=comparison-tooltips';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=legend-from-selection';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-omega';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=combined-snow-presets';
 import { cellIndex, colorFor, elementFrame, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, usesUpperSnow } from './layers.js?v=combined-snow-presets';

@@ -117,7 +117,7 @@ export const WEATHER_PRESETS = {
     coastlineIndex: 3,
     layers: [
       { domain: 'surface', choice: pressureStamps },
-      { domain: 'upper', level: 850, choice: layerChoice('upper', 'wind', 'barbs') },
+      { domain: 'upper', level: 850, choice: { ...layerChoice('upper', 'wind', 'barbs'), initialBarbDensity: 10 } },
       { domain: 'upper', level: 850, choice: layerChoice('upper', 'wind', 'animation') },
       { domain: 'upper', level: 850, choice: { ...layerChoice('upper', 'theta_e'), initialOpacity: 90 } },
     ],
@@ -214,6 +214,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       const entry = weather[index];
       return entry.enabled.checked && equivalent(entry, domain, choice, level?.toString()) &&
         entry.opacity.valueAsNumber === initialOpacity(choice) &&
+        (choice.initialBarbDensity === undefined || entry.density?.valueAsNumber === choice.initialBarbDensity) &&
         (entry.fillToggle?.checked ?? true) === (choice.initialFill ?? true) &&
         (!entry.color || entry.color.value === initialLayerColor(choice));
     });
@@ -543,6 +544,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (choice.kind === 'barbs') {
       const controls = find('.overlay-density');
       const density = controls.querySelector('input');
+      density.value = choice.initialBarbDensity ?? density.defaultValue;
       entry.density = density;
       entry.densityValue = controls.querySelector('output');
       density.id = id + '-barb-density';
@@ -673,7 +675,6 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       }
     }
     entry.displayName = name;
-    entry.interval = undefined;
     const target = layerShown(entry) ? layerTarget(entry, state) : { reason: '' };
     const { forecast, isPeriod, isIndex, request, reason } = target;
     if (!forecast) {
@@ -684,7 +685,6 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       setStatus(entry, reason);
       return null;
     }
-    entry.interval = forecast.interval;
     const archiveEnd = request.end;
     if (entry.load?.forecast !== forecast || entry.load?.level !== level || entry.load?.archiveEnd !== archiveEnd) {
       entry.load?.controller?.abort();
@@ -830,18 +830,19 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     };
   }
 
-  function describe(entry, view, scale) {
-    if (!view) return entry.status.textContent;
-    if (entry.field === 'rain') return '直前' + entry.interval + '時間の降水量（mm）';
-    if (entry.field === 'snow' || entry.field === 'snow_upper') return '直前' + entry.interval + '時間の降雪量（cm、推定）';
-    if (entry.field === 'precipitation_phase') return '直前' + entry.interval + '時間に降水がある格子の推定';
-    if (combinedSnowField(entry.field)) return '直前' + entry.interval + '時間の降水量（mm）・降雪量（cm、推定）';
-    if (view.periodLabel) return view.periodLabel;
+  function describe(entry, { level, interval, periodLabel, scale }) {
+    const hours = interval ? '直前' + interval + '時間' : '';
+    const prefix = hours ? hours + 'の' : '';
+    if (entry.field === 'rain') return prefix + '降水量（mm）';
+    if (entry.field === 'snow' || entry.field === 'snow_upper') return prefix + '降雪量（cm、推定）';
+    if (entry.field === 'precipitation_phase') return (hours ? hours + 'に' : '') + '降水がある格子の推定';
+    if (combinedSnowField(entry.field)) return prefix + '降水量（mm）・降雪量（cm、推定）';
+    if (periodLabel) return periodLabel;
     if (entry.field === 'pw') return '地表〜300 hPa · 推定（mm）';
     if (entry.kind === 'pressure') return ISOBAR_INTERVAL + ' hPa間隔';
     if (entry.kind === 'pressure-stamps') return '高・低気圧の中心';
-    if (isHighlightedContour(entry.kind)) return highlightedContourLegend(entry.kind, view.level) + '（太点線）';
-    if (entry.field === 'height') return heightContourInterval(view.level) + ' m間隔';
+    if (isHighlightedContour(entry.kind)) return highlightedContourLegend(entry.kind, level) + '（太点線）';
+    if (entry.field === 'height') return heightContourInterval(level) + ' m間隔';
     if (entry.kind === 'barbs') return '短5・長10・旗50 kt';
     if (entry.field === 'wet_area') return 'T−Td < 3 ℃ · 露点に近いほど白';
     if (entry.field === 'omega') return 'Pa/s · 負が上昇、正が下降';
@@ -849,7 +850,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       if (entry.field === 'theta_e') return '等値線 ' + THETA_E_INTERVAL + ' K間隔';
       if (entry.field === 'upper_temperature') return '等温線 ' + TEMPERATURE_INTERVAL + ' ℃間隔';
       if (entry.field === 'upper_humidity') return '等値線 ' + HUMIDITY_INTERVAL + '%間隔';
-      if (entry.field === 'wind') return '等風速線 ' + (ISOTACH_LEVELS.includes(view.level)
+      if (entry.field === 'wind') return '等風速線 ' + (ISOTACH_LEVELS.includes(level)
         ? ISOTACH_INTERVAL + ' kt間隔' : WIND_SPEED_INTERVAL + ' m/s間隔');
     }
     return scale?.unit ? '（' + scale.unit + '）' : '';
@@ -862,21 +863,25 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       if (entry === coast) return coastView();
       return resolve(entry, state);
     });
+    const initialFrame = state && state.end === state.run;
     const visible = layers.flatMap((entry, i) => {
-      if (entry === coast) return [];
-      if (!entry.enabled.checked || entry.opacity.valueAsNumber === 0) return [];
-      const view = views[i];
-      const scale = view?.filled && entry.kind === 'raster' ? elementScale(entry.field, view.level) : null;
-      return [{ entry, view, detail: describe(entry, view, scale), scale }];
+      if (entry === coast || !layerShown(entry)) return [];
+      const level = Number(entry.level) || undefined;
+      const filled = entry.kind === 'raster' && (entry.fillToggle?.checked ?? true);
+      const scale = filled ? elementScale(entry.field, level) : null;
+      const interval = state?.[entry.domain]?.interval;
+      const detail = describe(entry, { level, interval, scale, periodLabel: views[i]?.periodLabel });
+      const status = entry.status.textContent || (initialFrame && needsElapsedTime(entry.field) ? 'FT0では描画なし' : '');
+      return [{ entry, level, detail, status, scale }];
     });
-    const key = JSON.stringify(visible.map(({ entry, view, detail, scale }) =>
-      [entry.id, entry.displayName, view?.level, detail, Boolean(scale)]));
+    const key = JSON.stringify(visible.map(({ entry, level, detail, status, scale }) =>
+      [entry.id, entry.displayName, level, detail, status, Boolean(scale)]));
     legend.hidden = !visible.length;
     legend.classList.toggle('dense-legend', visible.some(({ entry, scale }) => entry.field === 'wind' &&
       scale?.unit === 'm/s'));
     if (legendKey !== key) {
       legendKey = key;
-      byId('overlay-legends-list').replaceChildren(...visible.map(({ entry, detail, scale }) => {
+      byId('overlay-legends-list').replaceChildren(...visible.map(({ entry, detail, status, scale }) => {
         const block = document.createElement('div');
         const title = document.createElement('strong');
         title.textContent = entry.displayName;
@@ -884,6 +889,11 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
         if (detail) {
           const note = document.createElement('small');
           note.textContent = detail;
+          block.append(note);
+        }
+        if (status) {
+          const note = document.createElement('small');
+          note.textContent = status;
           block.append(note);
         }
         if (scale?.labels) {
