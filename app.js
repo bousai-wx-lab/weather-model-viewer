@@ -1,5 +1,5 @@
 import { WeatherMap } from './map.js?v=pane-swap-curve-edit';
-import { createCurveEditor } from './curve-editor.js?v=pane-swap-curve-edit';
+import { createCurveEditor } from './curve-editor.js?v=curve-direct-selection';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=gsm-native-times';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=gsm-native-times';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=gsm-native-times';
@@ -278,9 +278,10 @@ function createMapPane(number) {
   });
   bindPaneSwap(pane);
   canvas.addEventListener('contextmenu', (event) => {
-    if (!curveEditor.opened) return;
+    if (selectingSection(pane) || selectingSounding(pane)) return;
+    if (!curveEditor.contextMenu(pane.map, pane.map.position(event), event)) return;
     if (pane !== activePane()) selectMapPanel(pane.number, false);
-    if (curveEditor.contextMenu(pane.map, pane.map.position(event), event)) event.preventDefault();
+    event.preventDefault();
   });
   if (mapGeometry) pane.map.setGeometry(mapGeometry);
   if (number) pane.map.followView(panes[0].map);
@@ -974,9 +975,8 @@ function showHover(pane, pixels) {
 }
 
 function selectPoint(pane, point, event) {
-  if (curveEditor.opened) {
+  if (!selectingSection(pane) && !selectingSounding(pane) && curveEditor.selectPoint(pane.map, point, event)) {
     if (pane !== activePane()) selectMapPanel(pane.number, false);
-    curveEditor.selectPoint(pane.map, point, event);
     return;
   }
   const { get, map, model, modelKey, timeFrames, index } = pane;

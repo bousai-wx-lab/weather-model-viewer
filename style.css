@@ -305,13 +305,14 @@ h1, h2, h3, p { margin: 0; }
   flex: 0 0 auto; padding: 6px 8px; background: #171f27; border-bottom: 1px solid #455363; font-size: 12px;
 }
 .curve-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
-.curve-controls label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+#curve-style { display: flex; flex-wrap: wrap; gap: 5px 8px; }
+.curve-toolbar label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .curve-controls button, .curve-controls select { min-height: 29px; padding: 2px 6px; }
 .curve-controls input[type="color"] {
   width: 31px; height: 29px; padding: 2px; border: 1px solid var(--edge); border-radius: 5px;
   color: inherit; background: #131921; cursor: pointer;
 }
-#curve-finish:enabled, #curve-insert[aria-pressed="true"] {
+#curve-finish:enabled {
   background: #223735; color: #d4f1ed; border-color: #56817d;
 }
 .curve-menu {
@@ -320,7 +321,9 @@ h1, h2, h3, p { margin: 0; }
   box-shadow: 0 6px 16px #0008;
 }
 .curve-menu button { display: block; width: 100%; min-height: 30px; padding: 0 8px; text-align: left; }
-#curve-status { margin: 4px 0 0; color: var(--muted); line-height: 1.4; }
+.curve-menu label { padding: 4px 8px; }
+.curve-menu select { padding: 3px; }
+#curve-status { margin: 0; color: var(--muted); line-height: 1.4; }
 @media (pointer: coarse) {
   .curve-controls button, .curve-controls select, .curve-controls input[type="color"] { min-height: 34px; }
 }
