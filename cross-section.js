@@ -356,10 +356,10 @@ function createSectionPrecipitation(canvas, reduced) {
     request = 0;
     lastTime = undefined;
   }
-  function symbol(context, shape, x, y, color) {
+  function symbol(context, shape, x, y, color, scale = 1) {
     context.save();
     context.translate(x, y);
-    context.scale(size, size);
+    context.scale(size * scale, size * scale);
     context.lineWidth = shape === snow ? 2.5 : 1.4;
     context.strokeStyle = '#192631';
     context.stroke(shape);
@@ -389,8 +389,8 @@ function createSectionPrecipitation(canvas, reduced) {
         const color = PHASE_SCALE.colors[phase - 1];
         if (!color) continue;
         if (phase === PHASE.SLEET) {
-          symbol(context, snow, x - size * 4, y, PHASE_SCALE.colors[PHASE.SNOW - 1]);
-          symbol(context, drop, x + size * 4, y, color);
+          symbol(context, snow, x - size * .6, y - size * .6, PHASE_SCALE.colors[PHASE.SNOW - 1]);
+          symbol(context, drop, x + size * 1.5, y + size, color, .72);
         } else {
           const shape = phase === PHASE.SNOW ? snow : phase === PHASE.ICE_PELLETS ? ice : drop;
           symbol(context, shape, x, y, color);
