@@ -1,5 +1,6 @@
+import { createPlaceLabels } from './volume-labels.js?v=volume-places';
 import { groundMap,loadElevation,paintImagery,pressureOverlay } from './volume-ground.js?v=volume-horizon';
-import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-ground-2';
+import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { atHeight, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=volume-horizon';
 import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=volume-horizon';
@@ -16,7 +17,7 @@ const initialView = { yaw: 0, pitch: .55, radius: 90 };
 const deg = 180 / Math.PI;
 const format = n => Math.round(n).toLocaleString('ja-JP');
 
-export function createVolumeViewer(dialog, load, municipalityAt) {
+export function createVolumeViewer(dialog, load, municipalityAt, geographicNames) {
   const get = id => dialog.querySelector('#volume-' + id);
   const canvas = get('canvas'), time = get('time'), editor = get('edit');
   const layers = {};
@@ -29,6 +30,11 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
   let scene, solarTimer, clockStart=0, gesture;
   const sceneBuildingLimit=1.4;
   const solarTime=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const places=createPlaceLabels(get('names'),get('labels'),geographicNames,surfaceHeight);
+  get('labels').onchange=()=>{
+    if (scene) places.load(scene);
+    mapStatus();refresh();
+  };
   function updateSun() {
     if (!view || !dialog.open) return;
     const ms=Date.parse(time.value)+(Date.now()-clockStart);
@@ -49,6 +55,7 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
   }
   function stopGround() {
     if (!scene) return;
+    places.clear();
     scene.controller.abort(); scene.cityLoad?.abort();
     for (const band of scene.bands) {
       band.imagery?.abort();
@@ -82,7 +89,7 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
       else if (scene.buildingStatus) status.push(scene.buildingStatus);
     }
     get('ground-info').textContent=status.join(' · ');
-    get('building-credit').hidden=!get('buildings').checked || view.radius>sceneBuildingLimit;
+    get('building-credit').hidden=!get('labels').checked && (!get('buildings').checked || view.radius>sceneBuildingLimit);
   }
   function changeMap() {
     if (!scene) return;
@@ -132,7 +139,10 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
   const message = value => { get('message').textContent = value; get('message').hidden = !value; };
 
   function render() {
-    if (dialog.open && graphics) graphics.render(view,grid,layers,elapsed,scene?.bands);
+    if (dialog.open && graphics) {
+      graphics.render(view,grid,layers,elapsed,scene?.bands);
+      if (scene) places.draw(view);
+    }
   }
   function animate(now) {
     animation = 0;
@@ -324,7 +334,7 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
       graphics.upload('terrain',terrainMesh(g,elevation,world ? 128 : 64),'TRIANGLES',index);
       if (!world) loadElevation(map,target.controller.signal).then(dem=>{
         if (scene!==target) return;
-        band.dem=dem;
+        band.dem=dem; places.invalidate();
         graphics.upload('terrain',terrainMesh(g,elevation,index===0 ? 144 : 64),'TRIANGLES',index);
         if (index===0) {focusHeight();uploadBuildings();readout();}
         refresh();
@@ -346,7 +356,7 @@ export function createVolumeViewer(dialog, load, municipalityAt) {
     }
     addBand({lon:0,lat:0,kx:KM_LAT,nx:65,ny:33,step:360*KM_LAT/64},512,false,null,true);
     graphics.upload('sun',[0,0,0,1,.9,.64,0,0,0,0,0],'POINTS');
-    focusHeight();changeMap();buildings();
+    focusHeight();changeMap();buildings();places.load(target);
     for (const id of Object.keys(layers)) buildLayer(id);
     readout(); legend(); refresh();
   }

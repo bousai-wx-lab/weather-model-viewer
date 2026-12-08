@@ -14,7 +14,7 @@ from privacy_gate import ROOT, scan_text, validate_binary_asset
 STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js', 'layers.js', 'layer-stack.js', 'curve-editor.js',
           'overlays.js', 'index-grid.js', 'point-profile.js', 'cross-section.js', 'profile-thermodynamics.js', 'sounding-cursor.png',
           'boundaries.json', 'section-geography.js', 'section-geography.json', 'bousai-wx-lab-icon.png', '.nojekyll', 'archive.js',
-          'volume-data.js', 'volume-ground.js', 'volume-buildings.js', 'volume-render.js', 'volume-viewer.js',
+          'volume-data.js', 'volume-ground.js', 'volume-buildings.js', 'volume-labels.js', 'volume-render.js', 'volume-viewer.js',
           'upper-snow.js', 'terrain.json', 'draw-arrows.js', 'draw-arrow-presets.js', 'draw-arrow-presets-LICENSE.txt',
           'om-codec/COPYING.txt', 'om-codec/worker.js', 'om-codec/reader.js',
           'om-codec/om_file_format.web.js', 'om-codec/om_file_format.web.wasm')

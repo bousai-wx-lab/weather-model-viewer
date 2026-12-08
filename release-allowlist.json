@@ -46,6 +46,7 @@
     "volume-buildings.js",
     "volume-data.js",
     "volume-ground.js",
+    "volume-labels.js",
     "volume-render.js",
     "volume-viewer.js"
   ],

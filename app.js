@@ -64,6 +64,12 @@ let profilePane;
 let profileMapSession;
 let sectionSelection;
 let sectionNames;
+function geographicNames() {
+  return sectionNames ??= loadJson('section-geography.json?v=section-landmarks').catch(() => {
+    sectionNames=undefined;
+    return null;
+  });
+}
 let mapGeometry;
 const runCatalogs = new Map();
 let runListKey;
@@ -114,10 +120,7 @@ const crossSection = createCrossSection(sectionDialog, async ({ key, run, end },
 }, async ({ key, run, end }, points, signal) => {
   const { sectionPrecipitationFrame } = await archiveModule();
   return sectionPrecipitationFrame(key, run, end, points, signal);
-}, municipalityAt, () => sectionNames ??= loadJson('section-geography.json?v=section-landmarks').catch(() => {
-  sectionNames = undefined;
-  return null;
-}));
+}, municipalityAt, geographicNames);
 const sectionMap = new WeatherMap(byId('section-map'), byId('section-map-annotations'), byId('section-map-scale'), {
   hover: () => {}, select: () => {}, reset: () => fitSectionMap(),
 });
@@ -1838,9 +1841,9 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=volume-horizon');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=volume-places');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'), async (key, run, end, signal) =>
-    (await archiveModule()).crossSectionFields(key, run, end, signal), municipalityAt);
+    (await archiveModule()).crossSectionFields(key, run, end, signal), municipalityAt, geographicNames);
   const { lon, lat } = pane.map.view;
   volumeViewer.open({ key: pane.modelKey, run: pane.model.run, index: pane.index,
     frames: pane.timeFrames, label: MODEL[pane.modelKey].label, formatTime: jst,

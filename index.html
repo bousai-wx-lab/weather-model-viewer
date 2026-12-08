@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=volume-ground-2">
-  <script src="app.js?v=volume-horizon" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=volume-places">
+  <script src="app.js?v=volume-places" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -364,6 +364,7 @@
     <div class="volume-body">
       <div class="volume-stage">
         <canvas id="volume-canvas" tabindex="0" aria-label="気象の立体地図。矢印キーで移動、Shiftと矢印キーで回転、プラスとマイナスでズーム"></canvas>
+        <div id="volume-names" aria-label="地図上の地名"></div>
         <div class="volume-site"><strong id="volume-location"></strong><span id="volume-reading"></span></div>
         <div id="volume-message" role="status" hidden></div>
         <div class="volume-nav">
@@ -384,6 +385,7 @@
         </div>
         <h3>地表・視点</h3>
         <label>地図 <select id="volume-map"><option value="aerial">航空写真・衛星画像</option><option value="detail">詳細地図</option><option value="terrain">地形図（色別標高）</option><option value="shade">陰影起伏図</option><option value="simple">簡易地図</option></select></label>
+        <label><input type="checkbox" id="volume-labels" checked> 地名・施設名</label>
         <label><input type="checkbox" id="volume-pressure"> 等圧線（2 hPa）</label>
         <label><input type="checkbox" id="volume-buildings" checked> 近景の建物</label>
         <small id="volume-ground-info"></small>

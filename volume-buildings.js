@@ -4,7 +4,7 @@ import { KM_LAT } from './volume-data.js?v=volume-ground-2';
 
 const host='https://tiles.openfreemap.org';
 let template;
-async function tileTemplate(signal) {
+export async function tileTemplate(signal) {
   if (template) return template;
   const json=await (await fetchTile(host+'/planet',signal)).json();
   const url=json.tiles?.[0];
@@ -12,8 +12,9 @@ async function tileTemplate(signal) {
   return template=url;
 }
 const decoder=new TextDecoder();
-function attribute(bytes) {
+export function tileValue(bytes) {
   for (const [type,val] of new Protobuf(bytes).fields()) {
+    if (type===1) return decoder.decode(val);
     if (type===2 || type===3) {
       const data=new DataView(val.buffer,val.byteOffset,val.byteLength);
       return type===2 ? data.getFloat32(0,true) : data.getFloat64(0,true);
@@ -29,7 +30,7 @@ function footprints(buffer,tile,grid) {
     const fields=[...new Protobuf(layer).fields()];
     if (decoder.decode(fields.find(([tag])=>tag===1)?.[1])!=='building') continue;
     const keys=fields.filter(([tag])=>tag===3).map(([,s])=>decoder.decode(s));
-    const values=fields.filter(([tag])=>tag===4).map(([,s])=>attribute(s));
+    const values=fields.filter(([tag])=>tag===4).map(([,s])=>tileValue(s));
     const extent=fields.find(([tag])=>tag===5)?.[1] ?? 4096;
     const project=(x,y)=>[(longitude(tile.x+x/extent,tile.count)-grid.lon)*grid.kx,
       (latitude(tile.y+y/extent,tile.count)-grid.lat)*KM_LAT];
