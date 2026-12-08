@@ -1,6 +1,6 @@
 import { WeatherMap } from './map.js?v=surface-weather';
 import { createCurveEditor } from './curve-editor.js?v=curve-hover-cursor';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=compact-map-tooltip';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=map-tooltip-names';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=surface-weather';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-defaults';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=surface-weather';
@@ -1024,18 +1024,23 @@ function showHover(pane, pixels) {
   }
   const values = [];
   const repeatedReadings = new Set();
-  for (const { hoverName, grid, element, fields, level } of views.slice().reverse()) {
+  for (const { hoverName, name, grid, element, fields, level } of views.slice().reverse()) {
     const cell = cellIndex(grid, point);
     if (!cell) continue;
     const { label, colorElement } = reading(element, fields, cell, level);
     if (label === '欠測') continue;
 
     const snowField = combinedSnowField(element);
-    let text = hoverName + ' ' + label;
+    let text;
     if (snowField) {
       const method = snowField === 'snow_upper' ? '上空考慮' : '地上雪水比';
       const snowOnly = colorElement === snowField ? '' : '雪は';
       text = label + '（' + snowOnly + method + '）';
+    } else {
+      const title = hoverName ?? (element === 'pressure' ? '海面更正気圧' :
+        name?.replace(/^(?:Surface|指数) · /, '').replace(' hPa · ', ' hPa '));
+      if (!title) continue;
+      text = title + ' ' + label;
     }
     if (element === 'wind' || element === 'pressure') {
       if (repeatedReadings.has(text)) continue;

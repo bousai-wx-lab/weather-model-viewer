@@ -743,8 +743,9 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       return null;
     }
     setStatus(entry, entry.load.fields.snowUnavailable ? '降雪量は判定不能。降水量を表示' : entry.load.fields.weatherStatus ?? '');
+    // Cached app versions still use name for the map tooltip.
     return {
-      ...view, hoverName: hoverLayerName(entry, level), periodLabel: entry.load.periodLabel,
+      ...view, name, hoverName: hoverLayerName(entry, level), periodLabel: entry.load.periodLabel,
       fieldsAt(end) {
         if (end === state.end) return view.fields;
         if (isPeriod || (end === state.run && needsElapsedTime(entry.field))) return null;
