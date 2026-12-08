@@ -207,10 +207,17 @@ function paintFront(context, geometry, line) {
     const [dx, dy] = after.point.map((value, axis) => value - before.point[axis]);
     const fraction = (along - before.length) / (after.length - before.length);
     const mark = symbols[index % symbols.length];
+    let side = mark.side;
+    if (line.front === 'cold') {
+      // Choose the lower map side, independent of the direction in which the line was drawn.
+      // On a vertical tangent, keep the symbol on the right instead.
+      const vertical = Math.abs(dx) <= Math.abs(dy) * 1e-6;
+      side = (vertical ? dy > 0 : dx < 0) ? -1 : 1;
+    }
     context.save();
     context.translate(before.point[0] + dx * fraction, before.point[1] + dy * fraction);
     context.rotate(Math.atan2(dy, dx));
-    context.scale(1, mark.side * (line.flipped ? -1 : 1));
+    context.scale(1, side * (line.flipped ? -1 : 1));
     context.fillStyle = mark.color;
     context.beginPath();
     if (mark.triangle) {
@@ -344,10 +351,15 @@ export function createCurveEditor(panel, menu, changed) {
   const fillColor = byId('fill-color');
   const actions = byId('actions');
   const pointType = byId('point-type');
+  const toolbarPointType = byId('toolbar-point-type');
+  const pointTypes = [pointType, toolbarPointType].filter(Boolean);
   const menuActions = [...menu.querySelectorAll('[data-curve-action]')];
+  const toolbarActions = [...panel.querySelectorAll('[data-draw-action]')];
+  const selectTool = byId('select');
   const add = byId('new');
   const shapeButtons = [...panel.querySelectorAll('[data-draw-shape]')];
   const front = byId('front');
+  const frontMenu = byId('front-menu');
   const finish = byId('finish');
   const cancel = byId('cancel');
   const status = byId('status');
@@ -375,7 +387,26 @@ export function createCurveEditor(panel, menu, changed) {
 
   function closeMenu() {
     if (menu.matches(':popover-open')) menu.hidePopover();
+    if (frontMenu?.matches(':popover-open')) frontMenu.hidePopover();
     menuPoint = undefined;
+  }
+
+  function updateActions(buttons, state, position) {
+    const line = state.selected;
+    const onVertex = state.editing && state.vertex >= 0;
+    for (const button of buttons) {
+      const action = button.dataset.curveAction ?? button.dataset.drawAction;
+      button.hidden = !line || (action === 'edit' && (state.editing || Boolean(line.shape))) ||
+        (action === 'insert' && (!state.editing || onVertex && Boolean(position))) ||
+        (action === 'remove' && !onVertex) || (action === 'flip' && !line.front);
+      button.disabled = action === 'remove' && !canRemoveVertex(state);
+      if (action === 'insert') button.textContent = position ? 'ここに頂点を追加' : '頂点を追加';
+      if (action === 'delete' && line) {
+        const label = (line.shape ? '図形' : line.front ? '前線' : '曲線') + 'を削除';
+        if (button.dataset.curveAction) button.textContent = label;
+        else button.setAttribute('aria-label', label);
+      }
+    }
   }
 
   function update(state = stateFor(map)) {
@@ -393,24 +424,31 @@ export function createCurveEditor(panel, menu, changed) {
     style.hidden = !line;
     color.closest('label').hidden = pattern.closest('label').hidden = Boolean(line?.front);
     if (fillControls) fillControls.hidden = !line?.shape;
-    add.hidden = Boolean(state.draft);
-    if (front) front.hidden = add.hidden;
+    add.hidden = false;
+    add.setAttribute('aria-pressed', String(Boolean(state.draft && !state.draft.front)));
+    if (selectTool) {
+      selectTool.hidden = false;
+      selectTool.setAttribute('aria-pressed', String(!state.draft && !state.shapeTool));
+    }
+    if (front) front.hidden = false;
     for (const button of shapeButtons) {
-      button.hidden = add.hidden;
+      button.hidden = false;
       button.setAttribute('aria-pressed', String(state.shapeTool === button.dataset.drawShape));
     }
     finish.hidden = !state.draft && !state.editing;
     finish.textContent = state.editing ? '編集を終了' : '確定';
     finish.disabled = Boolean(state.draft && state.draft.points.length < 2);
     cancel.hidden = !state.draft && !state.shapeTool;
-    actions.hidden = !state.selected;
-    pointType.value = line?.handles?.[state.vertex]?.type ?? 'aligned';
+    if (actions) actions.hidden = !state.selected;
+    for (const input of pointTypes) input.value = line?.handles?.[state.vertex]?.type ?? 'aligned';
+    if (toolbarPointType) toolbarPointType.closest('label').hidden = !state.editing || state.vertex < 0;
+    updateActions(toolbarActions, state);
     const message = state.draft ? 'クリックで点を置き、終点でダブルクリック。始点を押すと閉じます。'
       : state.shapeTool ? SHAPE_NAMES[state.shapeTool] + 'をドラッグで作図。Shiftで真円・正方形。'
       : state.addingVertex ? '曲線上を押すと頂点が追加されます。'
       : state.editing ? '頂点をドラッグして移動します。'
       : state.selected?.shape ? 'ドラッグで移動し、枠のハンドルで拡大・縮小。'
-      : state.selected ? '右クリックで編集・削除。Deleteキーでも削除できます。'
+      : state.selected ? '作図バーで編集・削除。Deleteキーでも削除できます。'
       : '地図上の図形や線をクリックすると選べます。';
     if (status.textContent !== message) status.textContent = message;
     updateCursor(map, state);
@@ -427,6 +465,7 @@ export function createCurveEditor(panel, menu, changed) {
   }
 
   function newLine(state, frontType) {
+    keepDraft(state);
     state.selected = null;
     state.draft = { ...state.lineStyle, points: [], handles: [], closed: false };
     if (frontType) state.draft.front = frontType;
@@ -438,16 +477,22 @@ export function createCurveEditor(panel, menu, changed) {
     update(state);
   }
 
+  function keepDraft(state, closed = false) {
+    const line = state.draft;
+    state.draft = state.preview = null;
+    if (!line || line.points.length < 2) return null;
+    line.closed = closed;
+    state.drawings.push(line);
+    return line;
+  }
+
   function finishLine(state, closed = false) {
     if (!state.draft) {
       if (state.editing) selectDrawing(state, null);
       return;
     }
     if (state.draft.points.length < 2) return;
-    const line = state.draft;
-    line.closed = closed;
-    state.drawings.push(line);
-    state.draft = state.preview = null;
+    const line = keepDraft(state, closed);
     selectDrawing(state, line.front ? line : null);
   }
 
@@ -695,27 +740,20 @@ export function createCurveEditor(panel, menu, changed) {
     return true;
   }
 
+  function showPopoverAt(popup, x, y) {
+    popup.style.left = '0px';
+    popup.style.top = '0px';
+    popup.showPopover();
+    popup.style.left = Math.max(5, Math.min(x, window.innerWidth - popup.offsetWidth - 5)) + 'px';
+    popup.style.top = Math.max(5, Math.min(y, window.innerHeight - popup.offsetHeight - 5)) + 'px';
+  }
+
   function showMenu(state, x, y, position) {
     const onVertex = state.editing && state.vertex >= 0;
     menuPoint = onVertex ? undefined : position;
-    for (const button of menuActions) {
-      const { curveAction } = button.dataset;
-      button.hidden = (curveAction === 'edit' && (state.editing || Boolean(state.selected?.shape))) ||
-        (curveAction === 'insert' && (!state.editing || onVertex && Boolean(position))) ||
-        (curveAction === 'remove' && !onVertex) ||
-        (curveAction === 'flip' && !state.selected?.front);
-      button.disabled = curveAction === 'remove' && !canRemoveVertex(state);
-      if (curveAction === 'insert') button.textContent = position ? 'ここに頂点を追加' : '頂点を追加';
-      if (curveAction === 'delete') {
-        button.textContent = (state.selected?.shape ? '図形' : state.selected?.front ? '前線' : '曲線') + 'を削除';
-      }
-    }
+    updateActions(menuActions, state, position);
     pointType.closest('label').hidden = !onVertex;
-    menu.style.left = '0px';
-    menu.style.top = '0px';
-    menu.showPopover();
-    menu.style.left = Math.max(5, Math.min(x, window.innerWidth - menu.offsetWidth - 5)) + 'px';
-    menu.style.top = Math.max(5, Math.min(y, window.innerHeight - menu.offsetHeight - 5)) + 'px';
+    showPopoverAt(menu, x, y);
     menuActions.find((button) => !button.hidden && !button.disabled)?.focus({ preventScroll: true });
   }
 
@@ -778,7 +816,7 @@ export function createCurveEditor(panel, menu, changed) {
             const adjusted = { ...handles };
             adjustHandle(adjusted, side, offset(pixel, start), pixels[vertex], type);
             line.handles[vertex] = { ...handleOffsets(owner, line.points[vertex], adjusted), type };
-            pointType.value = type;
+            for (const input of pointTypes) input.value = type;
             owner.draw();
           },
           end(commit) {
@@ -848,7 +886,7 @@ export function createCurveEditor(panel, menu, changed) {
   function escape() {
     if (!opened) return false;
     const state = stateFor(map);
-    if (menu.matches(':popover-open')) closeMenu();
+    if (menu.matches(':popover-open') || frontMenu?.matches(':popover-open')) closeMenu();
     else if (state.draft || state.shapeTool) cancelLine(state);
     else if (state.addingVertex) {
       state.addingVertex = false;
@@ -894,7 +932,7 @@ export function createCurveEditor(panel, menu, changed) {
     selectDrawing(state, null);
   }
 
-  actions.addEventListener('click', () => {
+  actions?.addEventListener('click', () => {
     if (menu.matches(':popover-open')) {
       closeMenu();
       return;
@@ -902,19 +940,19 @@ export function createCurveEditor(panel, menu, changed) {
     const rect = actions.getBoundingClientRect();
     showMenu(stateFor(map), rect.left, rect.bottom + 4);
   });
-  menu.addEventListener('toggle', () => actions.setAttribute('aria-expanded', String(menu.matches(':popover-open'))));
-  menu.addEventListener('click', (event) => {
-    const action = event.target.dataset.curveAction;
-    if (!action) return;
+  menu.addEventListener('toggle', () => actions?.setAttribute('aria-expanded', String(menu.matches(':popover-open'))));
+
+  function performAction(action, position) {
     const state = stateFor(map);
+    if (!state.selected) return;
     if (action === 'edit') selectDrawing(state, state.selected, true);
     if (action === 'delete') removeDrawing(state);
-    if (action === 'flip') {
+    if (action === 'flip' && state.selected.front) {
       state.selected.flipped = !state.selected.flipped;
       map.draw();
     }
     if (action === 'insert') {
-      if (menuPoint) insertVertex(map, state, menuPoint);
+      if (position) insertVertex(map, state, position);
       else {
         state.addingVertex = true;
         update(state);
@@ -923,30 +961,69 @@ export function createCurveEditor(panel, menu, changed) {
     if (action === 'remove') removeVertex(state);
     closeMenu();
     focusMap();
+  }
+
+  menu.addEventListener('click', (event) => {
+    const action = event.target.dataset.curveAction;
+    if (action) performAction(action, menuPoint);
   });
-  pointType.addEventListener('change', () => {
+  for (const button of toolbarActions) {
+    button.addEventListener('click', () => performAction(button.dataset.drawAction));
+  }
+  for (const input of pointTypes) {
+    input.addEventListener('change', () => {
+      const state = stateFor(map);
+      const { selected: line, vertex } = state;
+      if (!state.editing || vertex < 0) return;
+      const geometry = projectCurve(map, line);
+      const handles = handlesAt(geometry, vertex);
+      const type = input.value;
+      const side = handles.out ? 'out' : 'in';
+      adjustHandle(handles, side, handles[side], geometry.pixels[vertex], type);
+      line.handles[vertex] = { ...handleOffsets(map, line.points[vertex], handles), type };
+      update(state);
+    });
+  }
+  selectTool?.addEventListener('click', () => {
     const state = stateFor(map);
-    const { selected: line, vertex } = state;
-    const geometry = projectCurve(map, line);
-    const handles = handlesAt(geometry, vertex);
-    const type = pointType.value;
-    const side = handles.out ? 'out' : 'in';
-    adjustHandle(handles, side, handles[side], geometry.pixels[vertex], type);
-    line.handles[vertex] = { ...handleOffsets(map, line.points[vertex], handles), type };
-    map.draw();
-  });
-  add.addEventListener('click', () => { newLine(stateFor(map)); focusMap(); });
-  front?.addEventListener('change', () => {
-    if (!FRONTS[front.value]) return;
-    newLine(stateFor(map), front.value);
-    front.value = '';
+    closeMenu();
+    keepDraft(state);
+    selectDrawing(state, null);
     focusMap();
   });
+  add.addEventListener('click', () => { newLine(stateFor(map)); focusMap(); });
+
+  function drawFront(type) {
+    if (!FRONTS[type]) return;
+    closeMenu();
+    newLine(stateFor(map), type);
+    focusMap();
+  }
+  if (frontMenu) {
+    front.addEventListener('click', () => {
+      if (frontMenu.matches(':popover-open')) {
+        closeMenu();
+        return;
+      }
+      closeMenu();
+      const rect = front.getBoundingClientRect();
+      showPopoverAt(frontMenu, rect.left, rect.bottom + 4);
+      frontMenu.querySelector('button')?.focus({ preventScroll: true });
+    });
+    frontMenu.addEventListener('toggle', () => front.setAttribute('aria-expanded', String(frontMenu.matches(':popover-open'))));
+    frontMenu.addEventListener('click', (event) => drawFront(event.target.dataset.drawFront));
+  } else {
+    front?.addEventListener('change', () => {
+      drawFront(front.value);
+      front.value = '';
+    });
+  }
   for (const button of shapeButtons) {
     button.addEventListener('click', () => {
       const state = stateFor(map);
       const shape = state.shapeTool === button.dataset.drawShape ? null : button.dataset.drawShape;
       closeMenu();
+      keepDraft(state);
       state.selected = state.shapePreview = null;
       state.editing = state.addingVertex = false;
       state.vertex = -1;

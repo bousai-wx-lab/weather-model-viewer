@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=draw-shapes-fronts">
-  <script src="app.js?v=draw-shapes-fronts" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=draw-toolbar">
+  <script src="app.js?v=draw-toolbar" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -198,16 +198,11 @@
       </div>
       <section class="curve-toolbar" id="curve-toolbar" aria-label="作図と編集" hidden>
         <div class="curve-controls">
-          <button id="curve-new" type="button">＋ 曲線を描く</button>
+          <button id="curve-select" type="button" aria-pressed="true" hidden>選択</button>
+          <button id="curve-new" type="button" aria-pressed="false">曲線</button>
           <button type="button" data-draw-shape="ellipse" aria-pressed="false" hidden>楕円</button>
           <button type="button" data-draw-shape="rectangle" aria-pressed="false" hidden>四角</button>
-          <select id="curve-front" aria-label="描く前線の種類" hidden>
-            <option value="">前線</option>
-            <option value="cold">寒冷前線</option>
-            <option value="warm">温暖前線</option>
-            <option value="occluded">閉塞前線</option>
-            <option value="stationary">停滞前線</option>
-          </select>
+          <button id="curve-front" type="button" aria-controls="curve-front-menu" aria-expanded="false" hidden>前線 <span aria-hidden="true">▾</span></button>
           <button id="curve-finish" type="button">確定</button>
           <button id="curve-cancel" type="button">取消</button>
           <div id="curve-style" role="group" aria-label="線の書式">
@@ -225,9 +220,22 @@
               <input id="curve-fill-color" type="color" aria-label="塗りの色" value="#ff3737">
             </span>
           </div>
-          <button id="curve-actions" type="button" aria-controls="curve-menu" aria-expanded="false">操作</button>
+          <button type="button" data-draw-action="edit" hidden>頂点を編集</button>
+          <button type="button" data-draw-action="insert" hidden>頂点を追加</button>
+          <button type="button" data-draw-action="remove" hidden>頂点を削除</button>
+          <label hidden>頂点の種類 <select id="curve-toolbar-point-type">
+            <option value="aligned">直線</option><option value="smooth">滑らか</option><option value="corner">コーナー</option>
+          </select></label>
+          <button type="button" data-draw-action="flip" hidden>記号の側を反転</button>
+          <button type="button" data-draw-action="delete" hidden>削除</button>
           <button id="curve-close" type="button">作図を閉じる</button>
           <p id="curve-status" role="status"></p>
+        </div>
+        <div id="curve-front-menu" class="curve-menu" popover="auto" role="group" aria-label="前線の種類">
+          <button type="button" data-draw-front="cold">寒冷前線</button>
+          <button type="button" data-draw-front="warm">温暖前線</button>
+          <button type="button" data-draw-front="occluded">閉塞前線</button>
+          <button type="button" data-draw-front="stationary">停滞前線</button>
         </div>
         <div id="curve-menu" class="curve-menu" popover="auto" role="group" aria-label="作図の操作">
           <button type="button" data-curve-action="edit">頂点の編集</button>
@@ -552,8 +560,8 @@
     <p>「Tools」のマルチビューで最大3枚の地図を並べられます。左の操作パネル上部の細い線で対象を選ぶと、その地図のモデルと初期値を設定できます。2画面では、地図の時刻表示横の取っ手をもう一方へドラッグするかクリックすると、左右を入れ替えられます。「Sync」がオンの間は、全画面の予報対象時刻が連動します。同じ時刻の配信がない地図には、最も近い予報と同期先の時刻を表示します。ヘッダーの前・次、再生・停止は常に全画面に適用されます。「Sync」をオフにすると、各地図がそれぞれの時刻から進みます。地図内の矢印と再生・停止は、その地図だけを操作します。「Match」は、同じ初期値とFTの予報がある地図を1枚目に揃えます。地図の位置と拡大率は連動します。比較表示では各地図の上部に有効な気象レイヤーが並びます。マウスを地図に置くと、各地図が表示している予報の値を同じ地点で確認できます。ほかの地図には青灰色の目印も出ます。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
     <p>FT0はモデルの計算開始時刻です。直前の時間幅が必要な降水量・降雪量・短波日射量などはFT0で着色しません。MSMの地図は1時間ごとに選べます。高層データの間は前後の3時間値から時間内挿し、片側が欠ける格子は欠測とします。GSMは地上・高層ともに6時間ごとの配信値を表示します。</p>
     <p>Surfaceの「降雪（地上雪水比）」はモデルの地上2 m気温を、「降雪（上空考慮）」は実標高に補間した上層気温と、それより上で最も高い気温のうち高い方を使います。どちらも同じ雪水比の式による推定です。「降水相」は上下の気温分布と地上2 m気温から雨・雪・みぞれ・着氷性の雨（低／高）・凍雨を推定します。着氷性の雨と凍雨を分ける寒気層の面積は暫定基準です。降水なしの格子と判定に必要なデータが欠ける格子は着色しません。実標高は<a href="https://maps.gsi.go.jp/development/hyokochi.html">国土地理院の標高タイル（DEMGM）</a>を予報格子に加工しています。標高が欠ける格子のうち、<a href="https://maps.gsi.go.jp/development/vt.html">国土地理院最適化ベクトルタイル</a>またはNatural Earthで海域と判定した格子は0 mとします。</p>
-    <p>「Tools」から「Draw（作図）」を開きます。曲線や前線は地図に点を置き、終点でダブルクリックするか「確定」を押します。始点を押すと閉じた線になります。線を選び、「操作」または右クリックから頂点を編集できます。前線の三角や半円を反対側に移すときは「記号の側を反転」を選びます。</p>
-    <p>楕円と四角はドラッグで描き、Shiftを押しながら描くと真円・正方形になります。図形をドラッグして移動し、枠のハンドルで拡大・縮小できます。角のハンドルではShiftで縦横比を保ち、OptionまたはCtrlで中心を保ちます。選んだ図形の線や塗りを変えられます。Deleteキーまたは「操作」から削除できます。作図は画面ごとに保持され、ページを再読み込みすると消えます。</p>
+    <p>「Tools」から「Draw（作図）」を開きます。「曲線」または「前線」を選び、地図に点を置いて、終点のダブルクリックか「確定」で仕上げます。始点を押すと閉じた線になります。「選択」や別の道具に切り替えると、2点以上置いた線は地図に残ります。線を選ぶと、作図バーや右クリックから頂点を編集できます。寒冷前線の三角は描く順番にかかわらず既定で線の下側（垂直な箇所は右側）に付きます。「記号の側を反転」で、前線記号の向きを手動で変えられます。</p>
+    <p>楕円と四角はドラッグで描き、Shiftを押しながら描くと真円・正方形になります。図形をドラッグして移動し、枠のハンドルで拡大・縮小できます。角のハンドルではShiftで縦横比を保ち、OptionまたはCtrlで中心を保ちます。選んだ図形の線や塗りを変えられます。作図バーの「削除」またはDeleteキーで消せます。作図は画面ごとに保持され、ページを再読み込みすると消えます。</p>
     <p>「Tools」の「Cross section」で同じ地図上の始点 A と終点 B を選ぶと、モデルの地表から300 hPaまでの鉛直断面が開きます。上の時刻を変えると、断面図と右下の地図が同じ予報時刻に切り替わります。断面図はホイールで拡大・縮小し、拡大後はドラッグで移動できます。「×」で地図へ戻り、「断面を表示」で同じ断面を開けます。「地点リセット」で A と B を選び直せます。</p>
     <p>右の「レイヤー調整」では上にある要素ほど手前に描き、選んだ要素の濃さや色、等値線の間隔などを調整できます。湿数は気温と露点の差で、指定した値以下を塗ります。断面内の風は沿断面の水平風と鉛直流を合成し、直交風の正は画面の奥から手前へ、負は手前から奥への風です。右の高度は断面中央のモデル値です。下端は茶色が陸、青が海です。山頂・谷底・麓、海岸や近海、通過する主な都市に引き出し線を付けます。山名と座標は<a href="https://web1.gsi.go.jp/kihonjohochousa/kihonjohochousa41139.html">国土地理院「日本の主な山岳標高」</a>を加工し、都市と人口の目安には<a href="https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-populated-places/">Natural Earth</a>を使っています。</p>
     <p>断面内の風は、線の密度とアニメーションの速度を調整できます。線のない場所には、粒子が通っていない場所や欠測も含まれます。風の値はカーソルを置くと確認できます。</p>

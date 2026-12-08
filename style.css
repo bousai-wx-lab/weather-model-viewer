@@ -309,9 +309,10 @@ h1, h2, h3, p { margin: 0; }
 #curve-fill-controls { display: inline-flex; align-items: center; gap: 4px; }
 .curve-toolbar label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .curve-controls button, .curve-controls select { min-height: 29px; padding: 2px 6px; }
-.curve-controls [data-draw-shape][aria-pressed="true"] {
+.curve-controls button[aria-pressed="true"], #curve-front[aria-expanded="true"] {
   background: #223735; color: #d4f1ed; border-color: #56817d;
 }
+.curve-controls [data-draw-action="delete"] { color: #ffb3b3; border-color: #795558; }
 .curve-controls input[type="color"] {
   width: 31px; height: 29px; padding: 2px; border: 1px solid var(--edge); border-radius: 5px;
   color: inherit; background: #131921; cursor: pointer;
