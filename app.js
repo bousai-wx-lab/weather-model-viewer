@@ -326,7 +326,8 @@ function setMapCount(count) {
     button.title = label;
   }
   if (pointPane && pointPane.number >= count) clearPoint(false);
-  selectMapPanel(Math.min(panelIndex, count - 1));
+  const nextPanelIndex = count > previousCount ? previousCount : Math.min(panelIndex, count - 1);
+  selectMapPanel(nextPanelIndex);
   for (const pane of shownPanes()) {
     if (followForecastTime(pane)) continue;
     paintSelectedFrame(pane);
