@@ -43,5 +43,6 @@ GitHub Actionsは日本時間の毎時11・26・41・56分に確認する設定�
 - GFSの地上はOpen-Meteoの約13 km。海面更正気圧は0.25°から地上格子へ補間する。上層はOpen-Meteoの0.25°を3時間刻みで選び、幾何鉛直速度を同じ気圧面の気温で圧力鉛直速度へ換算する。
 - 地上と上層は同じ初期値を組にする。ECMWFの降水は90時間先まで1時間、144時間先まで3時間、配信が延びる回は以後6時間幅。GFSの降水は120時間先まで1時間、以後384時間先まで3時間幅。地図の凡例はその時刻の積算幅を表示する。上層は配信間隔の両端に値がある格子を1時間ごとに線形内挿する。ECMWFは144時間先まで3時間値、以後は6時間値を使う。
 - ECMWFは現在配備した初期値を表示する。GFSの過去初期値はOpen-Meteoに地上・上層がそろう回を選べる。必要な気圧面・要素がない場合は欠測として扱う。
+- GFSの上層地図は配信のある気圧面を選べる。複数の気圧面をまとめて使うSounding・鉛直断面・3D・降水相・指数は、MSMでも使う気圧面を対象とする。
 
 元データはECMWF、NOAA/NCEPおよびOpen-Meteo。Bousai Wx Labで切り出し、単位換算・補間・作図を行う。データはCC BY 4.0。 [ECMWF Open Data](https://www.ecmwf.int/en/forecasts/datasets/open-data) · [Open-Meteo on AWS](https://registry.opendata.aws/open-meteo/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)

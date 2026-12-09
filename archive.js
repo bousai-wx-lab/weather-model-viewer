@@ -8,6 +8,7 @@ const DAY = 24 * HOUR;
 const JST = 9 * HOUR;
 const LEVELS = [1000, 925, 850, 700, 600, 500, 400, 300, 250, 200, 150, 100];
 const MSM_LEVELS = [1000, 975, 950, 925, 900, 850, 800, ...LEVELS.slice(3)];
+const analysisLevels = (spec) => spec.name === 'ncep_gfs025' ? MSM_LEVELS : spec.levels;
 const GSM = { name: 'jma_gsm', shape: [361, 720], bounds: [-90, -180, 90, 179.5], start: [227, 603],
   grid: [121.5, 23.5, .5, .5, 59, 49], interval: 6 };
 const SPEC = {
@@ -267,7 +268,7 @@ export async function openHistory(key, { run, source = 'data_spatial' }) {
     pair[domain] = runModel;
   }
   if (pair.surface) {
-    const needed = specs.upper.levels.filter((level) => level >= 300);
+    const needed = (key === 'gfs' ? LEVELS : specs.upper.levels).filter((level) => level >= 300);
     const missing = needed.filter((level) => [
       'temperature_' + level + 'hPa', 'relative_humidity_' + level + 'hPa',
     ].some((name) => !upperMeta?.variables.has(name)));
@@ -515,7 +516,7 @@ async function batch(items, read, signal) {
 export async function pointFields(key, domain, run, point, fields, [minLevel, maxLevel], signal, lastHour = PROFILE_LAST_HOUR) {
   const spec = SPEC[key][domain];
   const cell = cellIndex(spec.grid, point);
-  const rowLevels = spec.levels?.filter((level) => level >= minLevel && level <= maxLevel) ?? [null];
+  const rowLevels = analysisLevels(spec)?.filter((level) => level >= minLevel && level <= maxLevel) ?? [null];
   const rows = rowLevels.map((level) => ({ level, fields: {} }));
   if (!cell || !fields.length) return { rows, cell, failed: false };
   const runTime = Date.parse(run);
@@ -748,7 +749,7 @@ async function readIndexInputs(key, run, end, kind, parcel) {
     required = isobaric ? [launchPressure] : parcel === 'sfc' ? [] : LEVELS.filter((p) => p >= 300);
   }
   const levels = kind === 'ssi' || (kind === 'lcl' && (isobaric || parcel === 'sfc')) ? required
-    : upper.archive.spec.levels.filter((p) => hasLevel(p) && (kind !== 'lcl' || p >= 300));
+    : analysisLevels(upper.archive.spec).filter((p) => hasLevel(p) && (kind !== 'lcl' || p >= 300));
   const upperNames = levels.flatMap((p) => [temperature(p), ...(
     kind === 'ssi' ? p === 850 ? [humidity(p)] : []
       : airVariables.has(humidity(p)) ? [humidity(p)] : [])]);
@@ -771,6 +772,13 @@ async function readIndexInputs(key, run, end, kind, parcel) {
 
 async function readAirGrid(key, upper, names, end) {
   if (!names.length) return {};
+  if (key === 'gfs' && upper.archive.spec.levels && names.length > 6) {
+    const chunks = [];
+    for (let i = 0; i < names.length; i += 6) chunks.push(names.slice(i, i + 6));
+    const fields = {};
+    await batch(chunks, async (chunk) => Object.assign(fields, await sourceGrid(key, upper, chunk, [end])));
+    return fields;
+  }
   if (upper.archive.source === 'data_spatial' && !upper.archive.spec.regional) return sourceGrid(key, upper, names, [end]);
   const air = {};
   for (let i = 0; i < names.length; i += 4) {
@@ -901,7 +909,8 @@ function calculateSnowFields(input) {
 const snowInputNames = (p) => [variable('upper_temperature', p), variable('height', p)];
 
 function snowLevels(upper) {
-  return upper.archive.spec.levels.filter((p) => snowInputNames(p).every((name) => upper.archive.meta.variables.has(name)));
+  return analysisLevels(upper.archive.spec)
+    .filter((p) => snowInputNames(p).every((name) => upper.archive.meta.variables.has(name)));
 }
 
 export function upperSnowFrame(key, run, end) {
@@ -1062,10 +1071,10 @@ export async function crossSectionFields(key, run, end, signal, { fullColumn = f
     throw new Error('地上の気温・湿度・海面更正気圧がそろっていません。');
   }
   const airVariables = upper.archive.meta.variables;
-  const levels = fullColumn ? [...new Set([...airVariables]
+  const levels = fullColumn && key !== 'gfs' ? [...new Set([...airVariables]
     .map(name => /^(?:geopotential_height|temperature|wind_[uv]_component|vertical_velocity)_(\d+)hPa$/.exec(name))
     .filter(Boolean).map(match => Number(match[1])))].sort((a,b) => b-a)
-    : upper.archive.spec.levels.filter(p => p >= 300);
+    : analysisLevels(upper.archive.spec).filter(p => fullColumn || p >= 300);
   const names = (p) => ['temperature_' + p + 'hPa', 'relative_humidity_' + p + 'hPa'];
   if (!fullColumn && names(300).some((name) => !airVariables.has(name))) {
     throw new Error('300 hPaの気温・湿度がそろっていません。');
@@ -1093,7 +1102,7 @@ function specificHumidity(pressure, temperature, humidity) {
 
 async function water(key, { surface, upper }, end) {
   if (!weatherTimes(key, surface, end).length || !weatherTimes(key, upper, end).length) return {};
-  const levels = Object.keys(upper.levels).map(Number).filter((level) => level >= 300).sort((a, b) => b - a);
+  const levels = analysisLevels(upper.archive.spec).filter(level => level >= 300 && upper.levels[level]);
   const [west, south, dx, dy, width, height] = upper.grid;
   const [sw, ss, sdx, sdy, sWidth, sHeight] = surface.grid;
   const { spec } = surface.archive;
