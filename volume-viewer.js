@@ -3,7 +3,7 @@ import { groundMap,loadElevation,paintImagery,pressureOverlay } from './volume-g
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=ground-precipitation';
-import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=ground-precipitation';
+import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=streamline-flow';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -30,7 +30,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const pointers = new Map();
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let context, graphics, data, grid, view, controller, locationRequest;
-  let elapsed = 0, windClock = 0, last = 0, animation = 0, settled, city, cityPoint;
+  let elapsed = 0, windClock = 0, lineClock = 0, last = 0, animation = 0, settled, city, cityPoint;
   const counts = {};
   const windStrata=new Set();
   let seededHeight;
@@ -173,25 +173,31 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
 
   function render() {
     if (dialog.open && graphics) {
-      graphics.render(view,grid,layers,elapsed,scene?.bands,windClock);
+      graphics.render(view,grid,layers,elapsed,scene?.bands,windClock,
+        layers.wind.lineSpeed && !reduceMotion.matches ? lineClock : null);
       if (scene) places.draw(view);
     }
   }
+  function isAnimated() {
+    return !reduceMotion.matches && (layers.rain.on ||
+      (layers.wind.on && (layers.wind.lineSpeed > 0 || layers.wind.markers)));
+  }
   function animate(now) {
     animation = 0;
-    if (!dialog.open || !grid || document.hidden) return;
+    if (!dialog.open || !grid || document.hidden || !isAnimated()) return;
     if (now - last >= 1000/30) {
       const delta=last ? (now-last)/1000 : 0;
       elapsed+=delta;
       windClock+=delta*windPace();
+      if (layers.wind.on) lineClock+=delta*Math.min(1800,automaticWindPace())*layers.wind.lineSpeed;
       last = now;
       render();
     }
-    if (!reduceMotion.matches && ((layers.wind.on && layers.wind.markers) || layers.rain.on)) animation = requestAnimationFrame(animate);
+    animation = requestAnimationFrame(animate);
   }
   function refresh() {
     render();
-    if (!animation && grid && dialog.open && !document.hidden) {
+    if (!animation && grid && dialog.open && !document.hidden && isAnimated()) {
       last = 0;
       animation = requestAnimationFrame(animate);
     }
@@ -200,9 +206,11 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   reduceMotion.addEventListener('change',refresh);
   new ResizeObserver(refresh).observe(canvas);
 
-  function windPace() {
-    if (get('pace').value!=='auto') return Number(get('pace').value);
+  function automaticWindPace() {
     return Math.round(clamp((view?.radius ?? 6)*28,1,2400));
+  }
+  function windPace() {
+    return get('pace').value==='auto' ? automaticWindPace() : Number(get('pace').value);
   }
   function legend() {
     const key = get('key');
@@ -295,6 +303,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     get('wet-control').hidden=id!=='wet';
     get('marker-control').hidden=id!=='wind';
     get('scope-control').hidden=id!=='wind';
+    get('line-speed-control').hidden=id!=='wind';
     get('plan').hidden=id!=='wind' || layers.wind.scope==='all';
     get('pace-control').hidden=id!=='wind';
     colors.replaceChildren();
@@ -339,6 +348,16 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     cameraChanged(); rebuild();
   };
   layers.wind.markers=get('markers').checked;
+  const lineSpeed=get('line-speed');
+  function updateLineSpeed() {
+    layers.wind.lineSpeed=lineSpeed.valueAsNumber/100;
+    const label=layers.wind.lineSpeed ? lineSpeed.value+'%' : '停止';
+    get('line-speed-out').value=label;
+    lineSpeed.setAttribute('aria-valuetext',label);
+    refresh();
+  }
+  lineSpeed.oninput=updateLineSpeed;
+  updateLineSpeed();
   get('markers').onchange=()=>{
     layers.wind.markers=get('markers').checked;
     get('pace').disabled=!layers.wind.markers;
@@ -760,6 +779,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       select.value=String(layers.wind.scope);
       showStyle();
       windClock=0;
+      lineClock=0;
       void prepareGroundPhase();
       cameraChanged(); rebuild(); message('');
       get('model').textContent=context.label+(fields.interpolated?' · 上層は時間補間':'');

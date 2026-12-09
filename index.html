@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=initialization-alerts">
-  <script src="app.js?v=initialization-alert-status" type="module"></script>
+  <script src="app.js?v=streamline-flow" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -406,6 +406,7 @@
           <div id="volume-colors"></div>
           <label id="volume-scope-control">風の表示 <select id="volume-scope"><option value="all">全層の空気粒子</option><option value="10m">地上10 m</option></select></label>
           <button id="volume-plan" hidden>北を上にして面を俯瞰</button>
+          <label id="volume-line-speed-control">流線の速さ <input type="range" id="volume-line-speed" min="0" max="300" step="5" value="100" aria-label="流線の速さ" aria-valuetext="100%"><output id="volume-line-speed-out" for="volume-line-speed" aria-hidden="true">100%</output></label>
           <label id="volume-marker-control"><input type="checkbox" id="volume-markers" checked> 移動する粒を表示</label>
           <label id="volume-pace-control">粒の速さ <select id="volume-pace"><option value="auto">自動</option><option value="1">実時間</option><option value="10">10倍</option><option value="100">100倍</option></select></label>
           <label id="volume-wet-control" hidden>湿数の上限 <input type="number" id="volume-threshold" value="3" min="0" max="30" step="0.5"> ℃</label>

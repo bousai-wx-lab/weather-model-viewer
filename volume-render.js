@@ -1,5 +1,7 @@
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
+const windPulseSeconds = 600;
+
 const vertex = `
 attribute vec3 position, color;
 attribute vec4 extra;
@@ -73,7 +75,7 @@ precision highp float;
 uniform sampler2D basemap, outerBasemap;
 uniform vec4 outerUV;
 varying vec2 uv;
-uniform float kind, alpha;
+uniform float kind, alpha, windPhase;
 uniform vec2 innerCenter, innerExtent;
 varying vec2 localPoint;
 varying vec3 ink;
@@ -87,6 +89,12 @@ void main() {
     pigment=ink.z>.5 ? vec3(.9,.94,1.) : glow;
   }
   if (kind == 1. || kind == 6.) a *= mix(.38,1.,distanceFade);
+  if (kind == 1. && windPhase >= 0.) {
+    float phase = fract(elapsed-windPhase);
+    float pulse = smoothstep(.04,.40,phase)*(1.-smoothstep(.40,.55,phase));
+    a *= mix(.35,1.,pulse);
+    pigment = mix(pigment,vec3(1.),.30*pulse);
+  }
   if (kind == 2. || kind == 4. || kind == 6. || kind == 7.) {
     vec2 xy = gl_PointCoord * 2. - 1.;
     float r = length(xy);
@@ -138,7 +146,7 @@ export function volumeGraphics(canvas) {
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error('3D描画を初期化できません。');
   gl.useProgram(program);
   const attrs = ['position','color','extra','symbol','pace'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight']
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight']
     .map(k => [k,gl.getUniformLocation(program,k)]));
   const textures = new Map();
   const anisotropy=gl.getExtension('EXT_texture_filter_anisotropic');
@@ -171,7 +179,7 @@ export function volumeGraphics(canvas) {
     gl.bufferData(gl.ARRAY_BUFFER,vertices instanceof Float32Array ? vertices : new Float32Array(vertices),gl.STATIC_DRAW);
     buffers.set(name,{ buffer, stride, count: vertices.length / stride, mode: gl[mode] });
   }
-  function render(view, grid, layers, clock, bands, windClock) {
+  function render(view, grid, layers, clock, bands, windClock, lineClock) {
     const ratio = Math.min(devicePixelRatio || 1, 2);
     const width = Math.max(1,Math.round(canvas.clientWidth * ratio));
     const height = Math.max(1,Math.round(canvas.clientHeight * ratio));
@@ -209,6 +217,7 @@ export function volumeGraphics(canvas) {
     gl.uniform2f(uniforms.lens,view.lens*height/width,view.lens);
     gl.uniform2f(uniforms.clip,view.distance,view.near);
     gl.uniform1f(uniforms.clock,clock);
+    gl.uniform1f(uniforms.windPhase,lineClock === null ? -1 : (lineClock % windPulseSeconds)/windPulseSeconds);
     const draw = (name,kind,alpha,pixels=1) => {
       const batch = buffers.get(activeBand+'/'+name);
       if (!batch?.count || !alpha) return;
@@ -392,10 +401,10 @@ export function weatherGeometry(id, grid, style, levels, threshold, inner, eyeHe
         seeded.set(stratum,(seeded.get(stratum) ?? 0)+1);
         const total=path.at(-1).time;
         const mark=style.markers;
-        // Segment times are physical seconds along this path.
+        // Use equal intervals of travel time so the highlight follows the local wind speed.
         for (let i=1; i<path.length; i++) {
           const a=path[i-1], b=path[i];
-          for (const v of [a,b]) add(out,v.point,ink(v));
+          for (const v of [a,b]) add(out,v.point,ink(v),[v.time/windPulseSeconds+offset,0,0,0]);
           if (mark) {
             const delta=b.point.map((value,k)=>value-a.point[k]);
             add(motion,a.point,constraint ? [0,0,1] : [a.vertical,b.vertical,0],[...delta,a.time/total+offset],(b.time-a.time)/total);
