@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=volume-places">
-  <script src="app.js?v=volume-places" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=volume-observer">
+  <script src="app.js?v=volume-observer" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -363,7 +363,7 @@
     </header>
     <div class="volume-body">
       <div class="volume-stage">
-        <canvas id="volume-canvas" tabindex="0" aria-label="気象の立体地図。矢印キーで移動、Shiftと矢印キーで回転、プラスとマイナスでズーム"></canvas>
+        <canvas id="volume-canvas" tabindex="0" aria-label="気象の立体地図。空中視点ではドラッグで見回し、矢印キーで前後左右に移動します。"></canvas>
         <div id="volume-names" aria-label="地図上の地名"></div>
         <div class="volume-site"><strong id="volume-location"></strong><span id="volume-reading"></span></div>
         <div id="volume-message" role="status" hidden></div>
@@ -375,11 +375,16 @@
         <div class="volume-credit"><a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a><span id="volume-building-credit" hidden> · <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></span></div>
       </div>
       <aside class="volume-controls" aria-label="3D表示の設定">
+        <label>視点 <select id="volume-view"><option value="eye">空中視点</option><option value="orbit">俯瞰</option></select></label>
+        <label for="volume-height">地表からの高さ <output id="volume-agl"></output></label>
+        <input type="range" id="volume-height" min="2" max="20000" value="1500" step="1" aria-label="視点の地表からの高さ（m）">
+        <div id="volume-look"><button id="volume-zenith">真上</button><button id="volume-horizon">水平</button><button id="volume-nadir">真下</button></div>
         <h3>表示する要素</h3><div id="volume-layers"></div>
         <div id="volume-format"><label>調整する要素 <select id="volume-edit"></select></label>
           <label>濃さ <input type="range" id="volume-opacity" min="5" max="100" step="1"><output id="volume-opacity-out"></output></label>
           <label><span id="volume-density-label">密度</span> <input type="range" id="volume-density" min="25" max="200" step="5"><output id="volume-density-out"></output></label>
           <div id="volume-colors"></div>
+          <label id="volume-pace-control">光点の速さ <select id="volume-pace"><option value="auto">自動</option><option value="1">実時間</option><option value="10">10倍</option><option value="100">100倍</option></select></label>
           <label id="volume-halo-control"><input type="checkbox" id="volume-halo" checked> 鉛直風の光の縁</label>
           <label id="volume-wet-control" hidden>湿数の上限 <input type="number" id="volume-threshold" value="3" min="0" max="30" step="0.5"> ℃</label>
         </div>
@@ -392,12 +397,12 @@
         <label><input type="checkbox" id="volume-solar" checked> 太陽・日照</label>
         <small id="volume-sun-info"></small>
         <label>高さの倍率 <select id="volume-relief" aria-label="高さの倍率"><option value="1">実寸（1倍）</option><option value="2">2倍</option><option value="5">5倍</option><option value="10">10倍</option><option value="20">20倍</option><option value="50">50倍</option></select></label>
-        <h3>中心地点</h3>
-        <label>地表からの高さ <input type="range" id="volume-height" value="1500" min="0" max="9500" step="100"></label>
         <div id="volume-key"></div>
         <details><summary>操作・データの読み方</summary>
-          <p>ドラッグで移動、Shift・Ctrl＋ドラッグまたは右ドラッグで回転・傾斜（上へ引くと水平線、下へ引くと真上から見る視点へ）、ホイールでズーム。ダブルクリックでその地点に寄ります。タッチは2本指で拡大・回転・傾斜できます。</p>
-          <p>表示時刻の流線はモデルの東西風・南北風と、気圧面の鉛直流から換算した上昇・下降速度で計算します。成分が欠ける区間で線を止めます。光点は各流線の始点から終点まで進み、繰り返します。高さの倍率を上げると、地形や流線の高低差を強調できます。地点の高度と風速は実寸の値です。湿潤域の境界は気温と相対湿度から求めた湿数の指定値、赤い面は気温0 ℃です。</p>
+          <p>空中視点ではドラッグで見回し、矢印キーまたはW・A・S・Dで前後左右へ移動します。Shift＋ドラッグで平行移動、ホイールやピンチで画角を変更できます。地面をダブルクリックすると、その地点の同じ対地高度へ移動します。</p>
+          <p>「全域」でモデルを俯瞰できます。俯瞰中はドラッグで移動、Shift＋ドラッグまたは右ドラッグで回転・傾斜します。高さを動かすと中心地点の空中視点に戻ります。</p>
+          <p>流線は表示時刻の予報場を表します。各気圧面の東西風・南北風と、気圧鉛直速度から換算した上昇・下降速度を格子間・高度間で補間して描きます。鉛直流が欠ける区間で立体の線を止めます。地上10 mの水平風には光の縁が付きません。光点は同じ倍率で進みます。「実時間」にすると表示時刻の風速で空気の動きを追えます。高さの倍率で地形と風の高低差を強調できます。</p>
+          <p>湿潤域はモデルの気温と相対湿度から求めた湿数の指定値、赤い面は気温0 ℃です。</p>
           <p>地形には国土地理院の標高を使い、未提供域はモデル標高で補います。等圧線は海面更正気圧です。街区まで拡大すると建物の外形と高さを立体表示します。高さには推定値を含み、建物の周囲の風は予報モデルの解像度です。</p>
           <p>太陽の方位と高度は中心地点・予報日時から計算し、実時間と同じ速さで進みます。夜間も地図を読める明るさを保ちます。</p>
           <p>降水粒子は推定です。地上降水のある格子で厚さが最大の湿潤層（湿数3 ℃以下）の中ほどから地表までを描き、高度ごとの気温とその上の暖気・寒気から降水相を判定します。</p>

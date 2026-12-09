@@ -1,9 +1,9 @@
-import { createPlaceLabels } from './volume-labels.js?v=volume-places';
+import { createPlaceLabels } from './volume-labels.js?v=volume-observer';
 import { groundMap,loadElevation,paintImagery,pressureOverlay } from './volume-ground.js?v=volume-horizon';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
-import { atHeight, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=volume-horizon';
-import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=volume-horizon';
+import { atHeight, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=volume-observer';
+import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=volume-observer';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -13,7 +13,7 @@ const definitions = {
   freezing: ['フリージングレベル', ['#ff979e'], ['0 ℃面'], .24],
 };
 const modes = { wind: 'LINES', rain: 'POINTS', wet: 'TRIANGLES', freezing: 'TRIANGLES' };
-const initialView = { yaw: 0, pitch: .55, radius: 90 };
+const initialView = { yaw: 0, pitch: .18, radius: 6, mode: 'eye', lens: 1.65 };
 const deg = 180 / Math.PI;
 const format = n => Math.round(n).toLocaleString('ja-JP');
 
@@ -24,8 +24,10 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   const pointers = new Map();
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let context, graphics, data, grid, view, controller, locationRequest;
-  let elapsed = 0, last = 0, animation = 0, settled, city, cityPoint;
+  let elapsed = 0, windClock = 0, last = 0, animation = 0, settled, city, cityPoint;
   const counts = {};
+  const windStrata=new Set();
+  let seededHeight;
   const minRadius=.12, maxRadius=7500;
   let scene, solarTimer, clockStart=0, gesture;
   const sceneBuildingLimit=1.4;
@@ -51,7 +53,11 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   }
   function focusHeight() {
     const h=surfaceHeight([view.lon,view.lat]);
-    view.focusHeight=(Number.isFinite(h) ? h : 0)+Math.min(2200,view.radius*30);
+    const agl=get('height').valueAsNumber;
+    const eye=view.mode==='eye';
+    view.focusHeight=(Number.isFinite(h) ? h : 0)+(eye ? agl : Math.min(2200,view.radius*30));
+    view.distance=eye ? 0 : view.radius*2.15;
+    view.near=eye ? clamp(agl/1e6,.0005,.012) : view.radius*.04;
   }
   function stopGround() {
     if (!scene) return;
@@ -140,7 +146,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
 
   function render() {
     if (dialog.open && graphics) {
-      graphics.render(view,grid,layers,elapsed,scene?.bands);
+      graphics.render(view,grid,layers,elapsed,scene?.bands,windClock);
       if (scene) places.draw(view);
     }
   }
@@ -148,7 +154,9 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     animation = 0;
     if (!dialog.open || !grid || document.hidden) return;
     if (now - last >= 1000/30) {
-      elapsed += last ? Math.min(.15,(now-last)/1000) : 0;
+      const delta=last ? (now-last)/1000 : 0;
+      elapsed+=delta;
+      windClock+=delta*windPace();
       last = now;
       render();
     }
@@ -165,6 +173,9 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   reduceMotion.addEventListener('change',refresh);
   new ResizeObserver(refresh).observe(canvas);
 
+  function windPace() {
+    return get('pace').value==='auto' ? Math.round(clamp((view?.radius ?? 6)*28,1,2400)) : Number(get('pace').value);
+  }
   function legend() {
     const key = get('key');
     key.replaceChildren();
@@ -179,6 +190,11 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       const ramp = entry('');
       ramp.className = 'volume-ramp';
       ramp.style.background = 'linear-gradient(90deg,'+layers.wind.colors.join(',')+')';
+      if (grid && windStrata.size) {
+        const pressures=data.levels.filter(p=>windStrata.has(p));
+        const description=pressures.length ? pressures.length+'気圧面（'+pressures[0]+'～'+pressures.at(-1)+' hPa）' : '';
+        entry([windStrata.has('10m') ? '地上10 m' : '',description].filter(Boolean).join(' ＋ '));
+      }
       if (layers.wind.halo) {
         const key=entry('');
         key.className='volume-phase-key';
@@ -208,13 +224,15 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   function buildLayer(id) {
     if (!grid || !layers[id].on) return;
     counts[id]=0;
+    if (id==='wind') { windStrata.clear(); seededHeight=get('height').valueAsNumber; }
     for (const band of scene?.bands ?? []) {
       if (!band.weather) continue;
-      const vertices=weatherGeometry(id,band.grid,layers[id],data.levels,get('threshold').valueAsNumber,band.inner);
+      const vertices=weatherGeometry(id,band.grid,layers[id],data.levels,get('threshold').valueAsNumber,band.inner,view.mode==='eye' ? view.focusHeight : NaN);
       const primary=id==='wind' ? vertices.lines : vertices;
       counts[id]+=primary.length/11;
       graphics.upload(id,primary,modes[id],band.index);
       if (id==='wind') {
+        for (const layer of vertices.seeded.keys()) windStrata.add(layer);
         graphics.upload('windMotion',vertices.motion,'POINTS',band.index);
         graphics.upload('halo',vertices.halo,'TRIANGLES',band.index);
       }
@@ -232,6 +250,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     for (const key of ['opacity','density']) get(key+'-out').value=get(key).value+'%';
     get('wet-control').hidden=id!=='wet';
     get('halo-control').hidden=id!=='wind';
+    get('pace-control').hidden=id!=='wind';
     colors.replaceChildren();
     style.colors.forEach((value,i)=>{
       const label=document.createElement('label'), input=document.createElement('input');
@@ -273,6 +292,8 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
 
   function readout() {
     const agl=get('height').valueAsNumber;
+    get('agl').value=format(agl)+' m';
+    get('height').setAttribute('aria-valuetext',format(agl)+' m');
     const point=[view.lon,view.lat];
     const name=city && cityPoint?.every((n,i)=>Math.abs(n-point[i])<.0001) ?
       city.prefecture+' '+city.municipality : view.lat.toFixed(2)+'°N '+view.lon.toFixed(2)+'°E';
@@ -287,7 +308,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       const wind=grid?.wind((view.lon-grid.lon)*grid.kx,(view.lat-grid.lat)*KM_LAT,z);
       if (wind) {
         const w=wind[2];
-        readings.push('風速 '+Math.hypot(...wind).toFixed(1)+' m/s',w===0 ? '鉛直 0 cm/s' : (w>0?'上昇 ':'下降 ')+Math.abs(w*100).toFixed(1)+' cm/s');
+        readings.push('風速 '+Math.hypot(...wind).toFixed(1)+' m/s',Math.abs(w*100)<.05 ? '鉛直 0.0 cm/s' : (w>0?'上昇 ':'下降 ')+Math.abs(w*100).toFixed(1)+' cm/s');
       } else if (Number.isFinite(u+v)) readings.push('水平風 '+Math.hypot(u,v).toFixed(1)+' m/s · 鉛直流欠測');
       if (layers.wet.on) {
         const wet=atHeight(c,z,'wet');
@@ -299,7 +320,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     if (grid) {
       const x=(view.lon-grid.lon)*grid.kx, y=(view.lat-grid.lat)*KM_LAT;
       const cross=view.radius*.011, probe=[];
-      if (c && Number.isFinite(z)) for (const p of [[x,y,ground],[x,y,z],[x-cross,y,z],[x+cross,y,z],[x,y-cross,z],[x,y+cross,z]]) {
+      if (view.mode==='orbit' && c && Number.isFinite(z)) for (const p of [[x,y,ground],[x,y,z],[x-cross,y,z],[x+cross,y,z],[x,y-cross,z],[x,y+cross,z]]) {
         probe.push(...p,1,.84,.54,0,0,0,0,0);
       }
       graphics.upload('probe',probe,'LINES');
@@ -367,17 +388,23 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       view.lon=clamp(view.lon,bounds[0],bounds[0]+bounds[2]*(bounds[4]-1));
       view.lat=clamp(view.lat,bounds[1],bounds[1]+bounds[3]*(bounds[5]-1));
     }
+    const eye=view.mode==='eye';
+    if (eye) view.radius=(.23+get('height').valueAsNumber*.004)*1.65/view.lens;
     view.radius=clamp(view.radius,minRadius,maxRadius);
-    view.pitch=clamp(view.pitch,.13,1.54);
+    get('pace').options[0].text='自動（'+format(windPace())+'倍）';
+    view.pitch=eye ? clamp(view.pitch,-Math.PI/2,Math.PI/2) : clamp(view.pitch,.13,Math.PI/2);
     view.exaggeration=Number(get('relief').value);
     focusHeight(); updateSun(); mapStatus();
-    get('scale').textContent='方位 '+(Math.round((360-view.yaw*deg%360)%360)%360)+'° · 高さ ×'+view.exaggeration.toFixed(1);
+    get('scale').textContent='方位 '+(Math.round((360-view.yaw*deg%360)%360)%360)+'° · '+(view.pitch<0?'仰角 ':'俯角 ')+Math.round(Math.abs(view.pitch)*deg)+'° · 高さ ×'+view.exaggeration.toFixed(1);
     readout(); refresh();
     clearTimeout(settled);
     settled=setTimeout(()=>{
       if (!dialog.open) return;
       if (grid && (Math.abs((grid.lon-view.lon)*grid.kx)>grid.step || Math.abs((grid.lat-view.lat)*KM_LAT)>grid.step ||
         Math.abs(grid.step*(grid.ny-1)/2/view.radius/1.42-1)>.14)) rebuild();
+      else if (grid && eye && layers.wind.on && seededHeight!==get('height').valueAsNumber) {
+        buildLayer('wind'); legend(); refresh();
+      }
       if (!cityPoint || cityPoint[0]!==view.lon || cityPoint[1]!==view.lat) resolveLocation();
     },220);
   }
@@ -387,18 +414,29 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     view.lon+=(x*Math.cos(view.yaw)-y*Math.sin(view.yaw))/kmLongitude(view.lat);
     view.lat+=(x*Math.sin(view.yaw)+y*Math.cos(view.yaw))/KM_LAT;
   }
-  function zoom(f) { view.radius*=f; cameraChanged(); }
+  function zoom(f) {
+    if (view.mode==='eye') view.lens=clamp(view.lens/f,.85,8);
+    else view.radius*=f;
+    cameraChanged();
+  }
+  function move(right,forward) {
+    const east=right*Math.cos(view.yaw)-forward*Math.sin(view.yaw);
+    const north=right*Math.sin(view.yaw)+forward*Math.cos(view.yaw);
+    view.lon+=east/kmLongitude(view.lat);
+    view.lat+=north/KM_LAT;
+  }
   // Intersect the camera ray with terrain so the point under the cursor
   // stays in place during a wheel zoom or a ground drag.
   function groundPoint(clientX,clientY) {
     if (!data) return null;
     const rect=canvas.getBoundingClientRect();
-    const h=(2*(clientX-rect.left)-rect.width)/rect.height/2.7;
-    const v=(1-2*(clientY-rect.top)/rect.height)/2.7;
+    const h=(2*(clientX-rect.left)-rect.width)/rect.height/view.lens;
+    const v=(1-2*(clientY-rect.top)/rect.height)/view.lens;
     return groundIntersection(view,h,v,surfaceHeight);
   }
   canvas.onwheel=e=>{
     e.preventDefault();
+    if (view.mode==='eye') { zoom(Math.exp(clamp(e.deltaY,-200,200)*.0025)); return; }
     const before=groundPoint(e.clientX,e.clientY);
     view.radius=clamp(view.radius*Math.exp(clamp(e.deltaY,-200,200)*.0025),minRadius,maxRadius);
     view.exaggeration=Number(get('relief').value);
@@ -409,7 +447,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   };
   canvas.ondblclick=e=>{
     const point=groundPoint(e.clientX,e.clientY);
-    if (point) { [view.lon,view.lat]=point; zoom(1/1.6); }
+    if (point) { [view.lon,view.lat]=point; if (view.mode==='eye') cameraChanged(); else zoom(1/1.6); }
   };
   canvas.oncontextmenu=e=>e.preventDefault();
   canvas.onpointerdown=e=>{
@@ -418,7 +456,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     pointers.set(e.pointerId,[e.clientX,e.clientY]);
     if (pointers.size===2) {
       const [a,b]=pointers.values();
-      gesture={a,b,yaw:view.yaw,pitch:view.pitch,radius:view.radius};
+      gesture={a,b,yaw:view.yaw,pitch:view.pitch,radius:view.radius,lens:view.lens};
     }
   };
   canvas.onpointermove=e=>{
@@ -429,12 +467,16 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     if (pointers.size===2 && gesture) {
       const [a,b]=pointers.values();
       const ax=gesture.b[0]-gesture.a[0],ay=gesture.b[1]-gesture.a[1],bx=b[0]-a[0],by=b[1]-a[1];
-      view.radius=gesture.radius*Math.max(5,Math.hypot(ax,ay))/Math.max(5,Math.hypot(bx,by));
+      const spread=Math.max(5,Math.hypot(bx,by))/Math.max(5,Math.hypot(ax,ay));
+      if (view.mode==='eye') view.lens=clamp(gesture.lens*spread,.85,8);
+      else view.radius=gesture.radius/spread;
       view.yaw=gesture.yaw+Math.atan2(ax*by-ay*bx,ax*bx+ay*by);
       const da=a[1]-gesture.a[1],db=b[1]-gesture.b[1];
       const tilt=da*db>0 ? Math.sign(da)*Math.min(Math.abs(da),Math.abs(db)) : 0;
       view.pitch=gesture.pitch+tilt*.006;
-    } else if (e.shiftKey || e.ctrlKey || (e.buttons & 2)) {
+    } else if (view.mode==='eye' && e.shiftKey) {
+      move(-dx*view.radius/canvas.clientHeight,dy*view.radius/canvas.clientHeight);
+    } else if (view.mode==='eye' || e.shiftKey || e.ctrlKey || (e.buttons & 2)) {
       view.yaw-=dx*.007; view.pitch+=dy*.006;
     } else {
       const from=groundPoint(...prev), to=groundPoint(x,y);
@@ -446,17 +488,33 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   canvas.onlostpointercapture=e=>pointers.delete(e.pointerId);
   canvas.onpointerup=canvas.onpointercancel=e=>pointers.delete(e.pointerId);
   canvas.onkeydown=e=>{
-    const motion={ArrowLeft:[50,0],ArrowRight:[-50,0],ArrowUp:[0,50],ArrowDown:[0,-50]}[e.key];
+    const key=({w:'ArrowUp',a:'ArrowLeft',s:'ArrowDown',d:'ArrowRight'})[e.key.toLowerCase()] ?? e.key;
+    const motion={ArrowLeft:[50,0],ArrowRight:[-50,0],ArrowUp:[0,50],ArrowDown:[0,-50]}[key];
     if (motion) {
       if (e.shiftKey) { view.yaw+=motion[0]*.003; view.pitch-=motion[1]*.003; }
+      else if (view.mode==='eye') move(-motion[0]*view.radius*.0008,motion[1]*view.radius*.0008);
       else pan(...motion);
       e.preventDefault(); cameraChanged();
     } else if (['+','=','-'].includes(e.key)) { e.preventDefault(); zoom(e.key==='-'?1.3:1/1.3); }
   };
   get('in').onclick=()=>zoom(1/1.4);
   get('out').onclick=()=>zoom(1.4);
+  function setMode(mode) {
+    view.mode=mode; get('view').value=mode;
+    view.lens=mode==='eye' ? initialView.lens : 2.7;
+    if (mode==='orbit') { view.radius=Math.max(3,view.radius); view.pitch=.65; }
+    else view.pitch=initialView.pitch;
+  }
+  get('view').onchange=()=>{setMode(get('view').value); cameraChanged();};
+  for (const [id,angle] of [['zenith',-Math.PI/2],['horizon',0],['nadir',Math.PI/2]]) {
+    get(id).onclick=()=>{
+      if (view.mode!=='eye') setMode('eye');
+      view.pitch=angle; cameraChanged();
+    };
+  }
   get('fit').onclick=()=>{
     if (!data) return;
+    setMode('orbit');
     const [west,south,dx,dy,nx,ny]=data.surfaceGrid;
     view.lon=west+dx*(nx-1)/2; view.lat=south+dy*(ny-1)/2;
     view.yaw=0; view.pitch=1.54;
@@ -466,11 +524,15 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   };
   get('north').onclick=()=>{ view.yaw=0; cameraChanged(); };
   function home() {
+    get('view').value='eye'; get('height').value=1500;
     view={...initialView,lon:context.point[0],lat:context.point[1]};
     cameraChanged();
   }
   get('home').onclick=home;
-  get('height').oninput=()=>{ readout(); refresh(); };
+  get('height').oninput=()=>{
+    if (view.mode!=='eye') setMode('eye');
+    cameraChanged();
+  };
   get('close').onclick=()=>dialog.close();
   async function frame() {
     controller?.abort(); stopGround(); clockStart=Date.now(); updateSun();

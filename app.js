@@ -51,7 +51,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=section-precipitation-height');
+const archiveModule = () => import('./archive.js?v=volume-observer');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation'];
@@ -1841,9 +1841,9 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=volume-places');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=volume-observer');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'), async (key, run, end, signal) =>
-    (await archiveModule()).crossSectionFields(key, run, end, signal), municipalityAt, geographicNames);
+    (await archiveModule()).crossSectionFields(key, run, end, signal, { fullColumn:true }), municipalityAt, geographicNames);
   const { lon, lat } = pane.map.view;
   volumeViewer.open({ key: pane.modelKey, run: pane.model.run, index: pane.index,
     frames: pane.timeFrames, label: MODEL[pane.modelKey].label, formatTime: jst,

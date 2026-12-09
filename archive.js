@@ -898,7 +898,7 @@ export async function pointWeatherForecast(key, run, point, times, signal, onSur
   return forecast();
 }
 
-export async function crossSectionFields(key, run, end, signal) {
+export async function crossSectionFields(key, run, end, signal, { fullColumn = false } = {}) {
   const { surface, upper } = await getMapRun(key, run);
   signal.throwIfAborted();
   if (!weatherTimes(key, surface, end).length || !upper) {
@@ -910,10 +910,13 @@ export async function crossSectionFields(key, run, end, signal) {
   if (groundNames.some((name) => !surface.archive.meta.variables.has(name))) {
     throw new Error('地上の気温・湿度・海面更正気圧がそろっていません。');
   }
-  const levels = upper.archive.spec.levels.filter((p) => p >= 300);
-  const names = (p) => ['temperature_' + p + 'hPa', 'relative_humidity_' + p + 'hPa'];
   const airVariables = upper.archive.meta.variables;
-  if (names(300).some((name) => !airVariables.has(name))) {
+  const levels = fullColumn ? [...new Set([...airVariables]
+    .map(name => /^(?:geopotential_height|temperature|wind_[uv]_component|vertical_velocity)_(\d+)hPa$/.exec(name))
+    .filter(Boolean).map(match => Number(match[1])))].sort((a,b) => b-a)
+    : upper.archive.spec.levels.filter(p => p >= 300);
+  const names = (p) => ['temperature_' + p + 'hPa', 'relative_humidity_' + p + 'hPa'];
+  if (!fullColumn && names(300).some((name) => !airVariables.has(name))) {
     throw new Error('300 hPaの気温・湿度がそろっていません。');
   }
   const airNames = levels.flatMap((p) => [...names(p), ...['u', 'v', 'omega', 'height'].map((field) => variable(field, p))])

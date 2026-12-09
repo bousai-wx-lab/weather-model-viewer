@@ -21,14 +21,18 @@ export function columnAt(fields, point) {
   if (!Number.isFinite(pressure)) return null;
   const profile = [sampleLevel(pressure, height, t, s(ground.relative_humidity_2m),
     s(ground.wind_u_component_10m), s(ground.wind_v_component_10m), NaN)];
+  let missingHeight=false;
   for (const p of levels) {
     if (p >= pressure) continue;
     const read = key => a(air[key + '_' + p + 'hPa']);
     const z = read('geopotential_height') * heightFactor;
-    if (!Number.isFinite(z)) break;
+    if (!Number.isFinite(z)) { missingHeight=true; continue; }
     if (z <= profile.at(-1).height) continue;
-    profile.push(sampleLevel(p, z, read('temperature'), read('relative_humidity'),
-      read('wind_u_component'), read('wind_v_component'), read('vertical_velocity')));
+    const level=sampleLevel(p, z, read('temperature'), read('relative_humidity'),
+      read('wind_u_component'), read('wind_v_component'), read('vertical_velocity'));
+    level.gapBelow=missingHeight;
+    missingHeight=false;
+    profile.push(level);
   }
   const rain = ground.precipitation?.[cellIndex(surfaceGrid, point)?.index];
   return { profile, rain, height, top: profile.at(-1).height };
@@ -45,10 +49,21 @@ function bracket(column, height) {
 function interpolate({ low, high, f }, field) {
   if (f === 0) return low[field];
   if (f === 1) return high[field];
+  if (high.gapBelow) return NaN;
   return low[field] + f * (high[field] - low[field]);
 }
 
 export function atHeight(column, height, field) {
+  if (column && (field==='u' || field==='v')) {
+    const surface=column.profile[0], at10=column.height+10;
+    if (height===at10) return surface[field];
+    if (height<at10) return NaN;
+    const first=column.profile.find((layer,i)=>i>0 && layer.height>at10);
+    if (first && height<first.height) {
+      if (first.gapBelow) return NaN;
+      return surface[field]+(first[field]-surface[field])*(height-at10)/(first.height-at10);
+    }
+  }
   const sample = bracket(column, height);
   if (!sample) return NaN;
   if (field==='wet') {
@@ -68,7 +83,7 @@ export function rainSource(column) {
   for (let i=1;i<column.profile.length;i++) {
     const low=column.profile[i-1], high=column.profile[i];
     const a=low.wet, b=high.wet;
-    if (!Number.isFinite(a+b) || (a>3 && b>3)) { base=undefined; continue; }
+    if (high.gapBelow || !Number.isFinite(a+b) || (a>3 && b>3)) { base=undefined; continue; }
     let bottom=low.height, top=high.height;
     if ((a<=3)!==(b<=3)) {
       let left=bottom,right=top;
@@ -129,27 +144,41 @@ export function volumeGrid(fields, lon, lat, radius, ny=33) {
     }
     return value.every(Number.isFinite) ? value : null;
   }
+  function surfaceWind(x,y) {
+    if (Math.abs(x)>step*(nx-1)/2 || Math.abs(y)>step*(ny-1)/2) return null;
+    const sample=gridSample(fields.surfaceGrid,[lon+x/kx,lat+y/KM_LAT]);
+    const u=sample(fields.ground.wind_u_component_10m), v=sample(fields.ground.wind_v_component_10m);
+    const z=sample(fields.elevation)+10;
+    return Number.isFinite(u+v+z) ? {u,v,z} : null;
+  }
   return { rows, nx, ny, step, lon, lat, kx, column:(x,y)=>columnAt(fields,[lon+x/kx,lat+y/KM_LAT]), nativeStep:Math.min(dx*kx,dy*KM_LAT),
-    wind };
+    wind, surfaceWind };
 }
 
 // Integrate instantaneous u, v, w in physical seconds. Horizontal scene units
 // are kilometres at the centre latitude, vertical units are metres MSL.
-export function traceWind(grid,start,spacing) {
+export function traceWind(grid,start,spacing,surface=false) {
   const path=[];
   let point=start, time=0;
+  function sample(point) {
+    if (!surface) return grid.wind(...point);
+    const value=grid.surfaceWind(point[0],point[1]);
+    if (!value) return null;
+    point[2]=value.z;
+    return [value.u,value.v,0];
+  }
   function advance([x,y,z], wind, dt) {
     const zonalScale=grid.kx/kmLongitude(grid.lat+y/KM_LAT);
     return [x+wind[0]*dt*zonalScale/1000, y+wind[1]*dt/1000, z+wind[2]*dt];
   }
   for (let i=0;i<96;i++) {
-    const wind=grid.wind(...point);
+    const wind=sample(point);
     if (!wind) break;
     const speed=Math.hypot(...wind);
     if (speed<.01) break;
-    path.push({point,speed,time,vertical:wind[2]});
+    path.push({point,speed,time,vertical:surface ? NaN : wind[2]});
     const dt=Math.min(900, 1000*Math.min(spacing,grid.nativeStep*.45)/speed, 100/Math.max(.001,Math.abs(wind[2])));
-    const middle=grid.wind(...advance(point,wind,dt/2));
+    const middle=sample(advance(point,wind,dt/2));
     if (!middle) break;
     point=advance(point,middle,dt);
     time+=dt;
@@ -193,7 +222,7 @@ export const earthRadius=KM_LAT*180/Math.PI;
 // east/north/up tangent frame. An upward ray may still hit a mountain.
 export function groundIntersection(view,h,v,elevation) {
   const rad=Math.PI/180, sp=Math.sin(view.pitch), cp=Math.cos(view.pitch);
-  const sy=Math.sin(view.yaw), cy=Math.cos(view.yaw), distance=view.radius*2.15;
+  const sy=Math.sin(view.yaw), cy=Math.cos(view.yaw), distance=view.distance;
   const lat=view.lat*rad, sl=Math.sin(lat), cl=Math.cos(lat);
   const eyeE=distance*cp*sy, eyeN=-distance*cp*cy;
   const eyeU=distance*sp+view.focusHeight*view.exaggeration/1000;

@@ -50,7 +50,7 @@ function tileNames(data,tile) {
 function projector(view,width,height,elevation) {
   const lat=view.lat*radians,sl=Math.sin(lat),cl=Math.cos(lat);
   const sy=Math.sin(view.yaw),cy=Math.cos(view.yaw),sp=Math.sin(view.pitch),cp=Math.cos(view.pitch);
-  const distance=view.radius*2.15,focus=view.focusHeight*view.exaggeration/1000;
+  const distance=view.distance,focus=view.focusHeight*view.exaggeration/1000;
   const eye=[distance*cp*sy,-distance*cp*cy,earthRadius+focus+distance*sp];
   return point=>{
     const dlat=point[1]*radians-lat,dlon=(point[0]-view.lon)*radians,c=Math.cos(point[1]*radians);
@@ -61,8 +61,8 @@ function projector(view,width,height,elevation) {
     const east=r*normal[0],north=r*normal[1],up=(terrain-view.focusHeight)*view.exaggeration/1000-r*drop;
     const right=cy*east+sy*north,ahead=-sy*east+cy*north;
     const depth=distance+ahead*cp-up*sp;
-    if (depth<=view.radius*.04) return null;
-    const x=width/2+right*1.35*height/depth,y=height/2-(ahead*sp+up*cp)*1.35*height/depth;
+    if (depth<=view.near) return null;
+    const x=width/2+right*(view.lens*.5)*height/depth,y=height/2-(ahead*sp+up*cp)*(view.lens*.5)*height/depth;
     if (x<4 || x>width-10 || y<10 || y>height-15) return null;
     const visible=()=>{
       const target=normal.map(v=>r*v);
@@ -126,7 +126,7 @@ export function createPlaceLabels(host,toggle,geography,elevation) {
     currentView=view;
     if (!scene || !toggle.checked) return;
     const width=host.clientWidth,height=host.clientHeight;
-    const key=[version,width,height,view.lat,view.lon,view.radius,view.yaw,view.pitch,view.exaggeration,view.focusHeight].join('/');
+    const key=[version,width,height,view.lat,view.lon,view.radius,view.yaw,view.pitch,view.exaggeration,view.focusHeight,view.lens,view.distance].join('/');
     if (key===stamp) return;
     stamp=key;
     const project=projector(view,width,height,elevation);
@@ -135,7 +135,7 @@ export function createPlaceLabels(host,toggle,geography,elevation) {
       if (label.placeClass==='country' && view.radius<500) continue;
       const p=project(label.point);
       if (!p) continue;
-      const kmPerPixel=p.depth/(1.35*height);
+      const kmPerPixel=p.depth/((view.lens*.5)*height);
       const limit=[Infinity,35,10,2,.65,.25,.12,.065,.018][label.rank];
       if (kmPerPixel>limit) continue;
       candidates.push({...label,...p});

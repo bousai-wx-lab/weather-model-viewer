@@ -931,6 +931,10 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .volume-controls input[type="color"] { width: 36px; height: 25px; margin-left: auto; }
 .volume-controls input[type="number"] { width: 65px; }
 .volume-controls select { max-width: 120px; }
+#volume-agl { margin-left: auto; font-variant-numeric: tabular-nums; }
+.volume-controls #volume-height { width: 100%; margin: 0; }
+#volume-look { display: flex; gap: 4px; margin: 3px 0 12px; }
+#volume-look button { flex: 1; }
 #volume-layers label { cursor: pointer; }
 .volume-controls details p { font-size: 12px; }
 #volume-key { display: grid; gap: 5px; color: #c5d1d9; }
