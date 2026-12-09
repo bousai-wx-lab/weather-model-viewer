@@ -620,14 +620,22 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     height.valueAsNumber=Math.round(limited);
     grab.remainder=limited-height.valueAsNumber;
   }
-  function dragGround(x,y,previousY) {
+  function flightScale() {
+    return Math.max(view.radius,get('height').valueAsNumber*view.exaggeration/1000/view.lens) /
+      Math.max(1,canvas.clientHeight);
+  }
+  function dragGround(x,y,dx,dy) {
     const elevation=()=>grab.height;
     const origin=groundPoint(x,y,elevation);
     if (!origin) return false;
     const height=get('height');
     const before=[view.lon,view.lat,height.valueAsNumber,grab.remainder];
-    if (view.mode==='eye' && y!==previousY) {
-      const prior=groundPoint(x,previousY,elevation);
+    const eye=view.mode==='eye';
+    // Close to the horizon a small drag can move the ray intersection
+    // by tens of kilometres. Let the camera-relative drag take over there.
+    const limit=eye ? flightScale()*Math.max(2,Math.hypot(dx,dy))*8 : Infinity;
+    if (eye && dy) {
+      const prior=groundPoint(x,y-dy,elevation);
       if (prior) {
         const east=(prior[0]-origin[0])*kmLongitude(view.lat), north=(prior[1]-origin[1])*KM_LAT;
         flyVertically(north*Math.cos(view.yaw)-east*Math.sin(view.yaw));
@@ -638,13 +646,15 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     // frame so the original terrain point follows the pointer.
     for (let pass=0;pass<3;pass++) {
       const point=groundPoint(x,y,elevation);
-      if (!point) {
+      const lon=point && view.lon+grab.point[0]-point[0];
+      const lat=point && view.lat+grab.point[1]-point[1];
+      if (!point || Math.hypot((lon-before[0])*kmLongitude(before[1]),(lat-before[1])*KM_LAT)>limit) {
         [view.lon,view.lat,height.valueAsNumber,grab.remainder]=before;
         focusHeight();
         return false;
       }
-      view.lon+=grab.point[0]-point[0];
-      view.lat+=grab.point[1]-point[1];
+      view.lon=lon;
+      view.lat=lat;
       keepViewInBounds();
       focusHeight();
     }
@@ -698,13 +708,12 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       view.yaw-=dx*.007; view.pitch+=dy*.006;
     } else {
       if (grab?.id!==e.pointerId) grab=startGrab(e.pointerId,...prev);
-      if (!grab.point || !dragGround(x,y,prev[1])) {
+      if (!grab.point || !dragGround(x,y,dx,dy)) {
         // A ray that crosses the horizon loses its ground anchor. Keep the
         // same gesture moving using the camera-relative drag until release.
         grab.point=null;
         if (view.mode==='eye') {
-          const kmPerPixel=Math.max(view.radius,get('height').valueAsNumber*view.exaggeration/1000/view.lens) /
-            Math.max(1,canvas.clientHeight);
+          const kmPerPixel=flightScale();
           const forward=dy*kmPerPixel;
           move(-dx*kmPerPixel,forward);
           flyVertically(forward);
