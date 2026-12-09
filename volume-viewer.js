@@ -2,8 +2,8 @@ import { createPlaceLabels } from './volume-labels.js?v=volume-observer';
 import { groundMap,loadElevation,paintImagery,pressureOverlay } from './volume-ground.js?v=volume-horizon';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
-import { atHeight, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, traceWind, volumeGrid } from './volume-data.js?v=parcel-wind';
-import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=terrain-surface';
+import { atHeight, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=parcel-wind';
+import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=wind-particles';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -33,7 +33,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   let elapsed = 0, windClock = 0, last = 0, animation = 0, settled, city, cityPoint;
   const counts = {};
   const windStrata=new Set();
-  let seededHeight, tracked;
+  let seededHeight;
   const minRadius=.12;
   const maxRadius=()=>Math.max(7500,6000*canvas.clientHeight/Math.max(1,canvas.clientWidth));
   let scene, solarTimer, clockStart=0, gesture, grab;
@@ -171,62 +171,9 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
 
   const message = value => { get('message').textContent = value; get('message').hidden = !value; };
 
-  function stopTracking() {
-    tracked=null;
-    get('track').textContent='中心の空気粒子を追跡';
-    get('tracked').textContent='';
-    get('pace').disabled=!layers.wind.markers;
-  }
-  function uploadTrack() {
-    if (!tracked || !grid) return;
-    const line=[], motion=[], {path,origin,total}=tracked;
-    const relative=p=>[(origin.lon-grid.lon+p[0]/origin.kx)*grid.kx,(origin.lat-grid.lat)*KM_LAT+p[1],p[2]];
-    const rgb=color=>[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255);
-    const [slow,fast]=layers.wind.colors.map(rgb);
-    for (let i=1;i<path.length;i++) {
-      const a=path[i-1], b=path[i], start=relative(a.point), stop=relative(b.point);
-      for (const sample of [a,b]) {
-        const ink=slow.map((v,j)=>v+(fast[j]-v)*Math.min(1,sample.speed/45));
-        line.push(...relative(sample.point),...ink,0,0,0,0,0);
-      }
-      motion.push(...start,a.vertical,b.vertical,0,...stop.map((v,j)=>v-start[j]),a.time/total,(b.time-a.time)/total,1/total);
-    }
-    graphics.upload('trackLine',line,'LINES');
-    graphics.upload('trackMotion',motion,'POINTS');
-  }
-  get('track').onclick=()=>{
-    if (tracked) { stopTracking();cameraChanged();return; }
-    if (!data) return;
-    const origin=volumeGrid(data,view.lon,view.lat,1800,3);
-    const z=surfaceHeight([view.lon,view.lat])+get('height').valueAsNumber;
-    const path=traceWind(origin,[0,0,z],1,null,false,720);
-    if (path.length<2) { get('tracked').textContent='この高度では追跡に必要な風の成分がそろいません。';return; }
-    tracked={path,origin:{lon:origin.lon,lat:origin.lat,kx:origin.kx},start:windClock,total:path.at(-1).time};
-    get('track').textContent='粒子の追跡を終了';
-    get('pace').disabled=false;
-    const xs=path.map(v=>v.point[0]), ys=path.map(v=>v.point[1]), zs=path.map(v=>v.point[2]);
-    const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
-    setMode('orbit');
-    view.lon=origin.lon+(x0+x1)/2/origin.kx; view.lat=origin.lat+(y0+y1)/2/KM_LAT;
-    view.pitch=1.30;view.yaw=0;
-    view.radius=Math.max(4,(x1-x0)*canvas.clientHeight/canvas.clientWidth,y1-y0,Math.max(...zs)*view.exaggeration/1000)*1.25;
-    cameraChanged(); rebuild();
-    last=performance.now();
-  };
-  function trackTime() {
-    if (!tracked) return;
-    const t=Math.min(tracked.total,Math.max(0,windClock-tracked.start));
-    const i=tracked.path.findIndex(s=>s.time>=t);
-    const b=tracked.path[i],a=tracked.path[Math.max(0,i-1)];
-    const f=b.time>a.time ? (t-a.time)/(b.time-a.time) : 0;
-    const speed=a.speed+f*(b.speed-a.speed), height=a.point[2]+f*(b.point[2]-a.point[2]);
-    const info=(t>=tracked.total ? '到達' : '追跡中')+' · '+Math.floor(t/60)+'分'+Math.floor(t%60)+'秒 · 海抜 '+format(height)+' m · '+speed.toFixed(1)+' m/s（出発時 '+tracked.path[0].speed.toFixed(1)+' m/s）';
-    if (get('tracked').textContent!==info) get('tracked').textContent=info;
-    return Math.min(t,tracked.total*.999999);
-  }
   function render() {
     if (dialog.open && graphics) {
-      graphics.render(view,grid,layers,elapsed,scene?.bands,windClock,trackTime());
+      graphics.render(view,grid,layers,elapsed,scene?.bands,windClock);
       if (scene) places.draw(view);
     }
   }
@@ -240,7 +187,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       last = now;
       render();
     }
-    if (!reduceMotion.matches && ((layers.wind.on && (layers.wind.markers || tracked)) || layers.rain.on)) animation = requestAnimationFrame(animate);
+    if (!reduceMotion.matches && ((layers.wind.on && layers.wind.markers) || layers.rain.on)) animation = requestAnimationFrame(animate);
   }
   function refresh() {
     render();
@@ -255,7 +202,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
 
   function windPace() {
     if (get('pace').value!=='auto') return Number(get('pace').value);
-    return Math.round(clamp(tracked ? tracked.total/60 : (view?.radius ?? 6)*28,1,2400));
+    return Math.round(clamp((view?.radius ?? 6)*28,1,2400));
   }
   function legend() {
     const key = get('key');
@@ -279,7 +226,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
         const description=pressures.length===1 ? pressures[0]+' hPa' : pressures.length ? pressures.length+'気圧面（'+pressures[0]+'～'+pressures.at(-1)+' hPa）' : '';
         entry([windStrata.has('10m') ? '地上10 m' : '',description].filter(Boolean).join(' ＋ '));
       }
-      if (!compare && (layers.wind.markers || layers.wind.halo)) {
+      if (!compare && layers.wind.markers) {
         const key=entry('');
         key.className='volume-phase-key';
         for (const [name,color] of [['上昇','#ff6352'],['ほぼ水平','#54df86'],['下降','#4899ff']]) {
@@ -318,7 +265,6 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       if (id==='wind') {
         for (const layer of vertices.seeded.keys()) windStrata.add(layer);
         graphics.upload('windMotion',vertices.motion,'POINTS',band.index);
-        graphics.upload('halo',vertices.halo,'TRIANGLES',band.index);
       }
     }
   }
@@ -333,7 +279,6 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     get('density').value=Math.round(style.density*100);
     for (const key of ['opacity','density']) get(key+'-out').value=get(key).value+'%';
     get('wet-control').hidden=id!=='wet';
-    get('halo-control').hidden=id!=='wind';
     get('marker-control').hidden=id!=='wind';
     get('scope-control').hidden=id!=='wind';
     get('plan').hidden=id!=='wind' || layers.wind.scope==='all';
@@ -347,7 +292,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       colors.append(label);
       input.onchange=()=>{
         style.colors[i]=input.value;
-        buildLayer(id); if (id==='wind') uploadTrack(); legend(); refresh();
+        buildLayer(id); legend(); refresh();
       };
     });
   }
@@ -359,14 +304,12 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     editor.add(new Option(name,id));
     box.onchange=()=>{
       layers[id].on=box.checked;
-      if (id==='wind' && !box.checked) stopTracking();
       if (box.checked) { editor.value=id; showStyle(); buildLayer(id); }
       readout(); legend(); refresh();
     };
   }
   layers.wind.scope='all';
   get('scope').onchange=()=>{
-    stopTracking();
     const value=get('scope').value;
     layers.wind.scope=/^\d+$/.test(value) ? Number(value) : value;
     showStyle(); buildLayer('wind'); readout(); legend(); refresh();
@@ -378,15 +321,10 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     view.pitch=Math.PI/2; view.yaw=0;
     cameraChanged(); rebuild();
   };
-  layers.wind.halo=get('halo').checked;
   layers.wind.markers=get('markers').checked;
   get('markers').onchange=()=>{
     layers.wind.markers=get('markers').checked;
-    get('pace').disabled=!layers.wind.markers && !tracked;
-    buildLayer('wind'); legend(); refresh();
-  };
-  get('halo').onchange=()=>{
-    layers.wind.halo=get('halo').checked;
+    get('pace').disabled=!layers.wind.markers;
     buildLayer('wind'); legend(); refresh();
   };
   editor.onchange=showStyle;
@@ -503,7 +441,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     graphics.upload('sun',[0,0,0,1,.9,.64,0,0,0,0,0],'POINTS');
     focusHeight();changeMap();buildings();places.load(target);
     for (const id of Object.keys(layers)) buildLayer(id);
-    uploadTrack(); readout(); legend(); refresh();
+    readout(); legend(); refresh();
   }
   function keepViewInBounds() {
     const bounds=data?.surfaceGrid;
@@ -564,15 +502,15 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       view.lens=eyeScale()/start+(lens-eyeScale()/start)*transition.blend;
     }
   }
-  // All zoom gestures use one scale. The widest first-person field of view
-  // is the point at which the camera starts backing away from the observer.
+  // Optical zoom and the wheel's retreat share the transition to overview.
   function setZoomRadius(target) {
     const radius=clamp(target,minRadius,maxRadius());
     if (view.mode==='orbit' && (!view.pullback || view.pullback.outer)) {
       zoomFromOverview(radius);
       return;
     }
-    const wideLens=.85, start=eyeScale()/wideLens;
+    const wideLens=view.pullback?.eyeLens ?? .85;
+    const start=view.pullback?.start ?? eyeScale()/wideLens;
     if (radius<=start) {
       if (view.pullback) view.pitch-=view.pullback.blend*(Math.PI/2-view.pullback.pitch);
       view.pullback=null;
@@ -596,8 +534,32 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     view.lon+=east/kmLongitude(view.lat);
     view.lat+=north/KM_LAT;
   }
-  // Intersect the camera ray with terrain so the point under the cursor
-  // stays in place during a wheel zoom or a ground drag.
+  function flyOnWheel(amount) {
+    const height=get('height');
+    const agl=height.valueAsNumber+(view.wheelRemainder ?? 0);
+    const ground=surfaceHeight([view.lon,view.lat]) || 0;
+    const distance=-amount*Math.max(.12,agl*view.exaggeration/1000);
+    move(0,distance*Math.cos(view.pitch));
+    keepViewInBounds();
+    const nextGround=surfaceHeight([view.lon,view.lat]) || 0;
+    const target=ground+agl-nextGround-distance*Math.sin(view.pitch)*1000/view.exaggeration;
+    const limited=clamp(target,Number(height.min),Number(height.max));
+    height.valueAsNumber=Math.round(limited);
+    view.wheelRemainder=limited-height.valueAsNumber;
+  }
+  function wheelEye(amount) {
+    const retreat=Math.log(2), previous=view.wheelRetreat ?? 0;
+    const flight=Math.min(amount,retreat-previous);
+    if (flight) flyOnWheel(flight);
+    view.wheelRetreat=Math.max(0,previous+flight);
+    if (amount>flight) {
+      const start=eyeScale()/view.lens;
+      view.pullback={start,pitch:view.pitch,blend:0,eyeLens:view.lens};
+      setZoomRadius(start*Math.exp(amount-flight));
+    }
+    cameraChanged();
+  }
+  // Keep a ground point under the pointer during overview zoom or a drag.
   function groundPoint(clientX,clientY,elevation=surfaceHeight) {
     if (!data) return null;
     const rect=canvas.getBoundingClientRect();
@@ -608,17 +570,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   function startGrab(id,x,y) {
     const point=groundPoint(x,y,renderedHeight);
     const height=point ? renderedHeight(point) : NaN;
-    return {id,point:Number.isFinite(height) ? point : null,height,remainder:0};
-  }
-  function flyVertically(forward) {
-    const height=get('height');
-    // Part of the forward motion follows the viewing tilt. Convert the
-    // vertical travel from the exaggerated scene to metres above the ground.
-    const slope=Math.tan(clamp(view.pitch,-Math.PI/4,Math.PI/4));
-    const target=height.valueAsNumber+grab.remainder-forward*slope*500/view.exaggeration;
-    const limited=clamp(target,Number(height.min),Number(height.max));
-    height.valueAsNumber=Math.round(limited);
-    grab.remainder=limited-height.valueAsNumber;
+    return {id,point:Number.isFinite(height) ? point : null,height};
   }
   function flightScale() {
     return Math.max(view.radius,get('height').valueAsNumber*view.exaggeration/1000/view.lens) /
@@ -626,30 +578,17 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   }
   function dragGround(x,y,dx,dy) {
     const elevation=()=>grab.height;
-    const origin=groundPoint(x,y,elevation);
-    if (!origin) return false;
-    const height=get('height');
-    const before=[view.lon,view.lat,height.valueAsNumber,grab.remainder];
-    const eye=view.mode==='eye';
+    const before=[view.lon,view.lat];
     // Close to the horizon a small drag can move the ray intersection
     // by tens of kilometres. Let the camera-relative drag take over there.
-    const limit=eye ? flightScale()*Math.max(2,Math.hypot(dx,dy))*8 : Infinity;
-    if (eye && dy) {
-      const prior=groundPoint(x,y-dy,elevation);
-      if (prior) {
-        const east=(prior[0]-origin[0])*kmLongitude(view.lat), north=(prior[1]-origin[1])*KM_LAT;
-        flyVertically(north*Math.cos(view.yaw)-east*Math.sin(view.yaw));
-        focusHeight();
-      }
-    }
-    // Recheck the position after changing the camera's height and its local
-    // frame so the original terrain point follows the pointer.
+    const limit=view.mode==='eye' ? flightScale()*Math.max(2,Math.hypot(dx,dy))*8 : Infinity;
+    // Reproject after moving the camera's local frame to retain the grab point.
     for (let pass=0;pass<3;pass++) {
       const point=groundPoint(x,y,elevation);
       const lon=point && view.lon+grab.point[0]-point[0];
       const lat=point && view.lat+grab.point[1]-point[1];
       if (!point || Math.hypot((lon-before[0])*kmLongitude(before[1]),(lat-before[1])*KM_LAT)>limit) {
-        [view.lon,view.lat,height.valueAsNumber,grab.remainder]=before;
+        [view.lon,view.lat]=before;
         focusHeight();
         return false;
       }
@@ -663,7 +602,10 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   canvas.onwheel=e=>{
     e.preventDefault();
     const unit=e.deltaMode===1 ? 16 : e.deltaMode===2 ? canvas.clientHeight : 1;
-    const factor=Math.exp(clamp(e.deltaY*unit,-240,240)*.0025);
+    const amount=clamp(e.deltaY*unit,-240,240)*.0025;
+    if (!amount) return;
+    if (view.mode==='eye' && !e.ctrlKey) { wheelEye(amount); return; }
+    const factor=Math.exp(amount);
     if (view.mode==='eye' || view.pullback) { zoom(factor); return; }
     const before=groundPoint(e.clientX,e.clientY);
     setZoomRadius(view.radius*factor);
@@ -714,9 +656,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
         grab.point=null;
         if (view.mode==='eye') {
           const kmPerPixel=flightScale();
-          const forward=dy*kmPerPixel;
-          move(-dx*kmPerPixel,forward);
-          flyVertically(forward);
+          move(-dx*kmPerPixel,dy*kmPerPixel);
         } else pan(dx,dy);
       }
     }
@@ -773,11 +713,13 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   get('home').onclick=home;
   get('height').oninput=()=>{
     if (view.mode!=='eye') setMode('eye');
+    view.wheelRemainder=0;
+    view.wheelRetreat=0;
     cameraChanged();
   };
   get('close').onclick=()=>dialog.close();
   async function frame() {
-    stopTracking(); controller?.abort(); stopGround(); clockStart=Date.now(); updateSun();
+    controller?.abort(); stopGround(); clockStart=Date.now(); updateSun();
     const start=time.value, hour=3600000;
     get('ft').textContent='FT'+Math.round((Date.parse(start)-Date.parse(context.run))/hour);
     const request=new AbortController();
@@ -810,7 +752,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   time.onchange=frame;
   dialog.addEventListener('close',()=>{
     if (dialog.open) return;
-    stopTracking(); clearInterval(solarTimer); stopGround();
+    clearInterval(solarTimer); stopGround();
     controller?.abort(); locationRequest?.abort(); clearTimeout(settled);
     cancelAnimationFrame(animation); animation=0; pointers.clear(); grab=null;
     data=grid=null; graphics?.clear(); context=null;

@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=tool-forecast">
-  <script src="app.js?v=tokyo-drag" type="module"></script>
+  <script src="app.js?v=wheel-flight" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -381,7 +381,7 @@
       <div class="volume-stage">
         <canvas id="volume-canvas" tabindex="0" aria-label="気象の立体地図。ドラッグで移動、Shift＋ドラッグで見回せます。"></canvas>
         <div id="volume-names" aria-label="地図上の地名"></div>
-        <div class="volume-site"><strong id="volume-location"></strong><span id="volume-reading"></span><span id="volume-tracked"></span></div>
+        <div class="volume-site"><strong id="volume-location"></strong><span id="volume-reading"></span></div>
         <div id="volume-message" role="status" hidden></div>
         <div class="volume-nav">
           <button id="volume-in" aria-label="拡大">＋</button><button id="volume-out" aria-label="縮小">−</button>
@@ -401,11 +401,9 @@
           <label><span id="volume-density-label">密度</span> <input type="range" id="volume-density" min="25" max="200" step="5"><output id="volume-density-out"></output></label>
           <div id="volume-colors"></div>
           <label id="volume-scope-control">風の表示 <select id="volume-scope"><option value="all">全層の空気粒子</option><option value="10m">地上10 m</option></select></label>
-          <button id="volume-track">中心の空気粒子を追跡</button>
           <button id="volume-plan" hidden>北を上にして面を俯瞰</button>
           <label id="volume-marker-control"><input type="checkbox" id="volume-markers" checked> 移動する粒を表示</label>
           <label id="volume-pace-control">粒の速さ <select id="volume-pace"><option value="auto">自動</option><option value="1">実時間</option><option value="10">10倍</option><option value="100">100倍</option></select></label>
-          <label id="volume-halo-control"><input type="checkbox" id="volume-halo"> 鉛直風の光の縁</label>
           <label id="volume-wet-control" hidden>湿数の上限 <input type="number" id="volume-threshold" value="3" min="0" max="30" step="0.5"> ℃</label>
         </div>
         <h3>地表・視点</h3>
@@ -419,8 +417,8 @@
         <label>高さの倍率 <select id="volume-relief" aria-label="高さの倍率"><option value="1">実寸（1倍）</option><option value="2">2倍</option><option value="5">5倍</option><option value="10" selected>10倍</option><option value="20">20倍</option><option value="50">50倍</option></select></label>
         <div id="volume-key"></div>
         <details><summary>操作・データの読み方</summary>
-          <p>地面をドラッグすると、つかんだ地点が指やポインターに付いてきます。空中視点で手前に引くと前進し、下を向いているときは高度も下がります。Shift＋ドラッグまたは右ドラッグで見回せます。タッチは1本指で移動、2本指で回転・傾斜します。矢印キーまたはW・A・S・Dでも移動できます。「−」・ホイール・ピンチで引き続けると俯瞰に移ります。地面をダブルクリックすると、その地点の同じ対地高度へ移動します。</p>
-          <p>「全域」でモデルを俯瞰できます。縮小すると俯瞰へ移り、拡大すると空中視点へ戻ります。高さを動かしても中心地点の空中視点に戻れます。</p>
+          <p>空中視点ではホイールで視線の方向へ前進・後退します。下を向いて前進すると高度が下がります。地面をドラッグすると、地表からの高さを保ちながら、つかんだ地点が指やポインターに付いてきます。Shift＋ドラッグまたは右ドラッグで見回せます。タッチは1本指で移動、2本指で回転・傾斜します。矢印キーまたはW・A・S・Dでも移動できます。地面をダブルクリックすると、その地点の同じ対地高度へ移動します。</p>
+          <p>「全域」でモデルを俯瞰できます。ホイールで後退を続けるか、「−」やピンチで縮小すると俯瞰へ移ります。拡大すると空中視点に戻ります。</p>
           <p>全層では、地上10 mと上空の各気圧面・層間から粒を出します。上空では粒の位置と経過時間に応じて東西風・南北風・鉛直風を補間します。次の予報があるときは、その時刻までの風の変化も使います。線の色はその区間の風速です。粒は風が強い区間ほど速く進み、上昇で赤、下降で青、ほぼ水平で緑になります。各粒は出発の位相をずらして経路を繰り返します。</p>
           <p>地上10 mと気圧面を選ぶと、選択時刻の水平風を2D地図と比較できます。白い粒は面に沿った水平風です。左上の数値は表示地点の値です。</p>
           <p>湿潤域はモデルの気温と相対湿度から求めた湿数の指定値、赤い面は気温0 ℃です。</p>

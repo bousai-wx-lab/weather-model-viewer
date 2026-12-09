@@ -5,7 +5,7 @@ attribute vec3 position, color;
 attribute vec4 extra;
 attribute float symbol, pace;
 uniform vec4 camera; // yaw, pitch, view radius in km, vertical exaggeration
-uniform vec2 originDelta, radiansPerKm, meridian, lens, clip, extent, viewport;
+uniform vec2 originDelta, radiansPerKm, meridian, lens, clip, extent;
 varying vec2 localPoint;
 varying vec2 uv;
 uniform float kind, clock, pixels, focusHeight, solarLight;
@@ -56,15 +56,6 @@ void main() {
     gl_PointSize = pixels*mix(.75,1.,distanceFade);
     elapsed = verticalWind;
   }
-  if (kind == 9.) {
-    vec4 other = project(extra.xyz);
-    vec2 direction = (other.xy/max(.0001,other.w) - gl_Position.xy/max(.0001,gl_Position.w))*viewport;
-    vec2 normal = vec2(-direction.y,direction.x)/max(length(direction),.0001);
-    if (abs(symbol)>1.5) normal = -normal;
-    glyph = sign(symbol);
-    elapsed = extra.w;
-    gl_Position.xy += normal*glyph*pixels*distanceFade*2./viewport*gl_Position.w;
-  }
   if ((kind == 5. || kind == 8.) && solarLight > .5) {
     float daylight = smoothstep(-.12,.15,sun.z);
     ink *= .46 + .36*daylight + .27*daylight*max(0.,dot(normalize(extra.xyz),sun));
@@ -91,10 +82,9 @@ void main() {
   float a = alpha;
   if (all(lessThan(abs(localPoint-innerCenter),innerExtent))) discard;
   vec3 pigment=ink;
-  if (kind == 9. || kind == 6.) {
+  if (kind == 6.) {
     vec3 glow = elapsed > .01 ? vec3(1.,.388,.322) : elapsed < -.01 ? vec3(.282,.600,1.) : vec3(.329,.875,.525);
-    pigment=kind==6. && ink.z>.5 ? vec3(.9,.94,1.) : glow;
-    if (kind == 9.) a *= distanceFade*(1.-smoothstep(.06,1.,abs(glyph)));
+    pigment=ink.z>.5 ? vec3(.9,.94,1.) : glow;
   }
   if (kind == 1. || kind == 6.) a *= mix(.38,1.,distanceFade);
   if (kind == 2. || kind == 4. || kind == 6. || kind == 7.) {
@@ -148,7 +138,7 @@ export function volumeGraphics(canvas) {
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error('3D描画を初期化できません。');
   gl.useProgram(program);
   const attrs = ['position','color','extra','symbol','pace'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','viewport','innerCenter','innerExtent','clip','lens','kind','clock','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight']
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight']
     .map(k => [k,gl.getUniformLocation(program,k)]));
   const textures = new Map();
   const anisotropy=gl.getExtension('EXT_texture_filter_anisotropic');
@@ -174,14 +164,14 @@ export function volumeGraphics(canvas) {
   }
   function upload(layer, vertices, mode, band=0) {
     const name=band+'/'+layer;
-    const stride=(layer==='windMotion' || layer==='trackMotion') ? 12 : 11;
+    const stride=layer==='windMotion' ? 12 : 11;
     if (buffers.has(name)) gl.deleteBuffer(buffers.get(name).buffer);
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
     gl.bufferData(gl.ARRAY_BUFFER,vertices instanceof Float32Array ? vertices : new Float32Array(vertices),gl.STATIC_DRAW);
     buffers.set(name,{ buffer, stride, count: vertices.length / stride, mode: gl[mode] });
   }
-  function render(view, grid, layers, clock, bands, windClock, trackedTime) {
+  function render(view, grid, layers, clock, bands, windClock) {
     const ratio = Math.min(devicePixelRatio || 1, 2);
     const width = Math.max(1,Math.round(canvas.clientWidth * ratio));
     const height = Math.max(1,Math.round(canvas.clientHeight * ratio));
@@ -200,7 +190,6 @@ export function volumeGraphics(canvas) {
     gl.uniform1f(uniforms.focusHeight,view.focusHeight);
     gl.uniform4f(uniforms.camera,view.yaw,view.pitch,view.radius,view.exaggeration);
     const rad=Math.PI/180;
-    gl.uniform2f(uniforms.viewport,width,height);
     gl.uniform2f(uniforms.meridian,Math.sin(view.lat*rad),Math.cos(view.lat*rad));
     let activeBand=0;
     function selectBand(band, terrain = false) {
@@ -269,27 +258,20 @@ export function volumeGraphics(canvas) {
     gl.disable(gl.POLYGON_OFFSET_FILL);
     draw('buildings',8,1);
     gl.depthMask(false);
-    for (const layer of ['freezing','wet','halo','wind','windMotion','rain']) {
-      const style=layers[layer==='halo' || layer==='windMotion' ? 'wind' : layer];
-      if (!style.on || (layer==='halo' && !style.halo) || (layer==='windMotion' && !style.markers)) continue;
+    for (const layer of ['freezing','wet','wind','windMotion','rain']) {
+      const style=layers[layer==='windMotion' ? 'wind' : layer];
+      if (!style.on || (layer==='windMotion' && !style.markers)) continue;
       gl.uniform1f(uniforms.clock,layer==='windMotion' ? windClock : clock);
       for (let i=bands.length-1;i>=0;i--) {
         if (!bands[i].weather) continue;
         selectBand(bands[i]);
-        if (layer==='halo') draw('halo',9,style.opacity*.40,1.05);
-        else if (layer==='wind') draw(layer,1,style.opacity*(trackedTime==null ? 1 : .22));
-        else if (layer==='windMotion' && trackedTime==null) draw(layer,6,style.opacity,3);
-        else if (layer==='windMotion') continue;
+        if (layer==='wind') draw(layer,1,style.opacity);
+        else if (layer==='windMotion') draw(layer,6,style.opacity,3);
         else if (layer==='rain') draw(layer,4,style.opacity,14);
         else draw(layer,3,style.opacity*(layer==='wet' ? .72 : 1));
       }
     }
     selectBand(bands[0]);
-    if (trackedTime!=null && layers.wind.on) {
-      gl.uniform1f(uniforms.clock,trackedTime);
-      draw('trackLine',0,1);
-      draw('trackMotion',6,1,5);
-    }
     draw('probe',0,.9);
   }
   return { clear, upload, render, setBasemap };
@@ -371,7 +353,7 @@ export function weatherGeometry(id, grid, style, levels, threshold, inner, eyeHe
   const out=[], rand=randomSource(), colors=style.colors.map(rgb), { rows,nx,ny,step }=grid;
   const density=style.density;
   if (id === 'wind') {
-    const motion=[], halo=[], seeded=new Map();
+    const motion=[], seeded=new Map();
     const ink=v=>mix(colors[0],colors[1],clamp(v.speed/45,0,1));
     // Give every supplied pressure surface its own seeds at every zoom.
     // The additional eye-height seeds make nearby air visible even in a wide layer.
@@ -381,7 +363,7 @@ export function weatherGeometry(id, grid, style, levels, threshold, inner, eyeHe
     const rx=(nx-1)*step/2, ry=(ny-1)*step/2;
     const [west,south,east,north]=grid.windBounds;
     const x0=Math.max(-rx,west), y0=Math.max(-ry,south), x1=Math.min(rx,east), y1=Math.min(ry,north);
-    if (x1<=x0 || y1<=y0) return {lines:out,motion,halo,seeded};
+    if (x1<=x0 || y1<=y0) return {lines:out,motion,seeded};
     for (const stratum of strata) {
       const budget=stratum==='eye' ? 48 : compare ? (inner ? 140 : 420) : (inner ? 26 : 60);
       const attempts=Math.max(inner ? 6 : 12,Math.ceil(budget*density));
@@ -414,10 +396,6 @@ export function weatherGeometry(id, grid, style, levels, threshold, inner, eyeHe
         for (let i=1; i<path.length; i++) {
           const a=path[i-1], b=path[i];
           for (const v of [a,b]) add(out,v.point,ink(v));
-          for (const side of (style.halo && !constraint ? [-1,1,2,-1,2,-2] : [])) {
-            const [here,other]=Math.abs(side)===1 ? [a,b] : [b,a];
-            add(halo,here.point,[0,0,0],[...other.point,here.vertical],side);
-          }
           if (mark) {
             const delta=b.point.map((value,k)=>value-a.point[k]);
             add(motion,a.point,constraint ? [0,0,1] : [a.vertical,b.vertical,0],[...delta,a.time/total+offset],(b.time-a.time)/total);
@@ -426,7 +404,7 @@ export function weatherGeometry(id, grid, style, levels, threshold, inner, eyeHe
         }
       }
     }
-    return { lines:out, motion, halo, seeded };
+    return { lines:out, motion, seeded };
   }
   if (id === 'freezing' || id === 'wet') {
     const wet=id==='wet', stride=density<.7 ? 3 : density<1.3 && !wet ? 2 : 1;
