@@ -73,8 +73,8 @@ function cached(cache, limit, key, load) {
   return pending;
 }
 
-async function get(url) {
-  return fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(12000) });
+async function get(url, { cache = 'default' } = {}) {
+  return fetch(url, { cache, credentials: 'omit', signal: AbortSignal.timeout(12000) });
 }
 
 function historyStart(now) {
@@ -122,7 +122,7 @@ export async function historyCatalog(key, latest, now = Date.now()) {
 }
 
 async function regionalIFS() {
-  const response = await get(new URL('./data/ifs-upper.json', import.meta.url));
+  const response = await get(new URL('./data/ifs-upper.json', import.meta.url), { cache: 'no-cache' });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error('ECMWF上層の初期値を取得できませんでした。');
   const { run, times, files } = await response.json();
@@ -138,22 +138,24 @@ async function regionalIFS() {
   return { run, times, variables: new Set(variables), files, path: 'ifs-upper/' + stamp };
 }
 
-export async function latestExternal(key) {
+export async function latestSourceRun(key, after = '') {
   if (key === 'ecmwf') {
     const metadata = await regionalIFS();
-    return metadata ? openHistory(key, { run: metadata.run }) : {};
+    return metadata?.run > after ? openHistory(key, { run: metadata.run }) : {};
   }
-  // The two distributions can finish in different cycles. Publish a pair only for a shared initialization.
-  const urls = Object.values(SPEC.gfs).map(({ name }) => SOURCE + '/data_spatial/' + name + '/latest.json');
-  const runs = await Promise.all(urls.map(async (url) => {
-    const response = await get(url);
-    if (!response.ok) throw new Error('GFS最新初期値を取得できませんでした。');
+  // Surface and upper-air data can finish in different cycles.
+  const sources = new Set(Object.values(SPEC[key]).map(({ name }) => name));
+  const runs = await Promise.all([...sources].map(async (name) => {
+    const response = await get(SOURCE + '/data_spatial/' + name + '/latest.json', { cache: 'no-cache' });
+    if (!response.ok) throw new Error('配信元の最新初期値を取得できませんでした。');
     return Date.parse((await response.json()).reference_time);
   }));
-  const first = Math.min(Date.now(), ...runs);
-  if (!Number.isFinite(first)) throw new Error('GFS最新初期値の形式が不正です。');
+  const first = Math.min(...runs);
+  if (!Number.isFinite(first) || first > Date.now()) throw new Error('配信元の最新初期値の形式が不正です。');
+  const step = key === 'msm' ? 3 : 6;
   for (let offset = 0; offset < 4; offset += 1) {
-    const run = iso(first - offset * 6 * HOUR);
+    const run = iso(first - offset * step * HOUR);
+    if (run <= after) break;
     const pair = await openHistory(key, { run, source: 'data_spatial' });
     if (pair.surface && pair.upper && !pair.missingData) return pair;
   }

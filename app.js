@@ -54,7 +54,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, year: 'numeric', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=surface-icing');
+const archiveModule = () => import('./archive.js?v=latest-initialization');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation-upper'];
@@ -76,8 +76,8 @@ function geographicNames() {
 }
 let mapGeometry;
 const runCatalogs = new Map();
-const externalRuns = new Map();
-const externalPending = new Map();
+const sourceRuns = new Map();
+const sourcePending = new Map();
 let runListKey;
 let runItems = [];
 let activeRunItem;
@@ -158,7 +158,18 @@ async function loadJson(url) {
 
 const ft = (frame, model) => Math.round((Date.parse(frame.end) - Date.parse(model.run)) / HOUR);
 const coords = ([lon, lat]) => lat.toFixed(3) + '°N  ' + lon.toFixed(3) + '°E';
-const surfaceRuns = (key) => [externalRuns.get(key)?.surface ?? forecasts.models?.[key], ...(forecasts.history?.[key] ?? [])].filter(Boolean);
+function latestReadyRun(key) {
+  const published = forecasts.models?.[key]?.run;
+  const source = sourceRuns.get(key)?.surface.run;
+  return source > (published ?? '') ? source : published;
+}
+
+function includeSourceRun(runs, source) {
+  return source && !runs.some(({ run }) => run === source.run) ? [source, ...runs] : runs;
+}
+
+const surfaceRuns = (key) => includeSourceRun([forecasts.models?.[key], ...(forecasts.history?.[key] ?? [])]
+  .filter(Boolean), sourceRuns.get(key)?.surface);
 function runOptions(pane, domain) {
   const key = pane.modelKey;
   if (!domain) {
@@ -181,8 +192,8 @@ function runOptions(pane, domain) {
       return [forecast];
     });
   }
-  const external = externalRuns.get(key)?.upper;
-  const available = domain === 'upper' ? external ? [external] : forecasts.upper?.[key] ?? [] : surfaceRuns(key);
+  const available = domain === 'upper'
+    ? includeSourceRun(forecasts.upper?.[key] ?? [], sourceRuns.get(key)?.upper) : surfaceRuns(key);
   const archived = pane.archives[key]?.[domain];
   if (!archived || available.some((run) => run.run === archived.run)) return available;
   return [...available, archived];
@@ -510,9 +521,8 @@ function reconcileModel(pane, preferred = pane.requestedEnd) {
   clearTimeout(pane.prefetchTimeout);
   ++pane.drawVersion;
   const { modelKey, selectedRuns } = pane;
-  const available = runOptions(pane);
-  const remembered = selectedRuns[modelKey];
-  pane.model = remembered ? available.find((run) => run.run === remembered) : available[0];
+  const target = selectedRuns[modelKey] || latestReadyRun(modelKey);
+  pane.model = runOptions(pane).find(({ run }) => run === target);
   const domains = pane.model ? ['surface', 'upper'].map((domain) => overlayForecast(pane, domain)).filter(Boolean) : [];
   pane.timeFrames = forecastFrames(domains, modelKey);
   pane.timeMatchNotice = '';
@@ -543,10 +553,10 @@ function showStatus(pane) {
   const notice = archiveRunNotice(pane);
   if (notice) {
     setStatus(pane, notice, true);
-  } else if (model.archive && !Object.values(externalRuns.get(modelKey) ?? {}).includes(model)) {
+  } else if (model.archive && !Object.values(sourceRuns.get(modelKey) ?? {}).includes(model)) {
     const source = model.archive.source;
     setStatus(pane, '過去予報 · ' + (source === 'data_spatial' ? '直近7日（data_spatial）' : '7日より前（data_run）'));
-  } else if (model.run !== runOptions(pane)[0].run) {
+  } else if (model.run !== latestReadyRun(modelKey)) {
     setStatus(pane, '過去の初期値を表示中');
   } else {
     const stale = Date.now() - Date.parse(model.run) > MODEL[modelKey].age * HOUR;
@@ -1537,9 +1547,7 @@ function renderRunControl(pane = activePane()) {
   for (const run of available) names.add(run.run);
   if (selection) names.add(selection);
   const days = [...names].sort().reverse();
-  const latestRun = (modelKey === 'gfs' ? externalRuns.get(modelKey)?.surface?.run : null) ??
-    days.find((run) => run !== missingRun);
-  latestRunButton.value = latestRun ?? '';
+  const latestRun = latestReadyRun(modelKey);
   latestRunButton.disabled = !latestRun || pendingRun?.run === latestRun;
   const key = [modelKey, missingRun, ...days].join('/');
   if (runListKey !== key) {
@@ -1667,7 +1675,8 @@ function loadRunCatalog(key) {
   const entry = runCatalogs.get(key) ?? {};
   if (entry.pending || (entry.expires ?? 0) > Date.now()) return entry.pending;
   runCatalogs.set(key, entry);
-  const latest = { surface: surfaceRuns(key)[0]?.run, upper: forecasts.upper?.[key]?.[0]?.run };
+  const readyRun = latestReadyRun(key);
+  const latest = { surface: readyRun, upper: readyRun };
   entry.pending = archiveModule().then(({ historyCatalog }) => historyCatalog(key, latest)).then((runs) => {
     entry.runs = runs;
     entry.failed = false;
@@ -1683,19 +1692,22 @@ function loadRunCatalog(key) {
   return entry.pending;
 }
 
-function refreshExternal(key) {
-  if (!mixedCadence(key)) return;
-  if (externalPending.has(key)) return externalPending.get(key);
-  const job = archiveModule().then(({ latestExternal }) => latestExternal(key)).then((pair) => {
-    if (!pair.surface || !pair.upper || pair.surface.run === externalRuns.get(key)?.surface?.run) return;
-    externalRuns.set(key, pair);
-    for (const pane of panes.filter(pane => pane.modelKey === key)) reconcileModel(pane);
+function refreshSourceRun(key) {
+  if (sourcePending.has(key)) return sourcePending.get(key);
+  const job = archiveModule().then(({ latestSourceRun }) => latestSourceRun(key, latestReadyRun(key))).then((pair) => {
+    if (pair.surface && pair.upper && pair.surface.run > (latestReadyRun(key) ?? '')) sourceRuns.set(key, pair);
+    const latest = latestReadyRun(key);
+    for (const pane of panes) {
+      if (pane.modelKey === key && !pane.selectedRuns[key] && !pane.pendingRun &&
+          !playingMaps.has(pane) && latest && pane.model?.run !== latest) reconcileModel(pane);
+    }
+    if (activePane().modelKey === key) renderRunControl();
   }).catch(() => {
-    if (!externalRuns.has(key)) for (const pane of panes.filter(pane => pane.modelKey === key)) {
+    if (!latestReadyRun(key)) for (const pane of panes.filter(pane => pane.modelKey === key && !pane.pendingRun)) {
       setStatus(pane, '地上・上層のそろった初期値を取得できませんでした。', true);
     }
-  }).finally(() => externalPending.delete(key));
-  externalPending.set(key, job);
+  }).finally(() => sourcePending.delete(key));
+  sourcePending.set(key, job);
   return job;
 }
 
@@ -1713,7 +1725,7 @@ async function selectRun(pane, run) {
   if (!retryPartial && available.some((item) => item.run === run)) {
     const pair = pane.archives[key];
     const archived = pair?.surface?.run === run || pair?.upper?.run === run;
-    pane.selectedRuns[key] = run === available[0]?.run && !archived ? '' : run;
+    pane.selectedRuns[key] = run === latestReadyRun(key) ? '' : run;
     reconcileModel(pane, archived ? run : pane.requestedEnd);
     return;
   }
@@ -1836,7 +1848,7 @@ for (const key of Object.keys(MODEL)) {
     stopPlayback(pane);
     pane.modelKey = key;
     reconcileModel(pane);
-    if (mixedCadence(key)) refreshExternal(key);
+    refreshSourceRun(key);
   });
 }
 runControl.addEventListener('keydown', (event) => {
@@ -1845,7 +1857,14 @@ runControl.addEventListener('keydown', (event) => {
   if (!runMenu.matches(':popover-open')) runControl.click();
 });
 runControl.addEventListener('focus', () => { if (forecasts) loadRunCatalog(activePane().modelKey); });
-latestRunButton.addEventListener('click', () => selectRun(activePane(), latestRunButton.value));
+latestRunButton.addEventListener('click', () => {
+  const pane = activePane();
+  cancelRunSelection(pane);
+  stopPlayback(pane);
+  pane.selectedRuns[pane.modelKey] = '';
+  reconcileModel(pane);
+  refreshSourceRun(pane.modelKey);
+});
 timeSync.addEventListener('click', () => {
   clearTimeout(seekTimeout);
   stopPlayback();
@@ -1999,7 +2018,7 @@ byId('help-close').addEventListener('click', () => help.close());
 
 async function updateForecast() {
   if (document.hidden || playback) return;
-  for (const key of new Set(panes.map(pane => pane.modelKey))) refreshExternal(key);
+  for (const key of new Set(shownPanes().map(pane => pane.modelKey))) refreshSourceRun(key);
   loadRunCatalog(activePane().modelKey);
   try {
     const latest = await loadJson('data/forecast.json');
@@ -2011,7 +2030,7 @@ async function updateForecast() {
     );
     if (changed) {
       forecasts = latest;
-      for (const pane of panes) reconcileModel(pane);
+      for (const pane of panes) if (!pane.pendingRun) reconcileModel(pane);
     } else {
       for (const pane of panes) showStatus(pane);
     }
@@ -2026,6 +2045,7 @@ Promise.all([loadJson('boundaries.json'), loadJson('data/forecast.json')]).then(
   forecasts = data;
   panes[0].stack.replaceOverlays(DEFAULT_PRESET.layers, DEFAULT_PRESET);
   for (const pane of panes) reconcileModel(pane);
+  refreshSourceRun(activePane().modelKey);
   if (timeSyncEnabled() && !sharedForecastEnd) setForecastTime(activePane(), activePane().index);
   setInterval(updateForecast, 5 * 60 * 1000);
 }).catch(() => {
