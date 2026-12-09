@@ -14,6 +14,7 @@ const definitions = {
 };
 const modes = { wind: 'LINES', rain: 'POINTS', wet: 'TRIANGLES', freezing: 'TRIANGLES' };
 const initialView = { yaw: 0, pitch: .18, radius: 6, mode: 'eye', lens: 1.65 };
+const tokyoBayView = { lon: 139.79, lat: 35.57, yaw: .14, pitch: .18, radius: 18, mode: 'orbit', lens: 2.7 };
 const deg = 180 / Math.PI;
 function horizontalWind(u,v) {
   const speed=Math.hypot(u,v);
@@ -35,9 +36,8 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   let seededHeight, tracked;
   const minRadius=.12;
   const maxRadius=()=>Math.max(7500,6000*canvas.clientHeight/Math.max(1,canvas.clientWidth));
-  let scene, solarTimer, clockStart=0, gesture;
+  let scene, solarTimer, clockStart=0, gesture, grab;
   const sceneBuildingLimit=1.4;
-  const solarTime=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const places=createPlaceLabels(get('names'),get('labels'),geographicNames,surfaceHeight);
   get('labels').onchange=()=>{
     if (scene) places.load(scene);
@@ -48,7 +48,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     const ms=Date.parse(time.value)+(Date.now()-clockStart);
     view.sun=get('solar').checked && Number.isFinite(ms) ? sunDirection(ms,view.lon,view.lat) : null;
     const sun=view.sun;
-    get('sun-info').textContent=sun ? solarTime.format(ms)+' JST · 方位 '+Math.round((Math.atan2(sun[0],sun[1])*deg+360)%360)+'° · 高度 '+(Math.asin(sun[2])*deg).toFixed(1)+'°' : '';
+    get('sun-info').textContent=sun ? context.formatTime(ms)+' JST · 方位 '+Math.round((Math.atan2(sun[0],sun[1])*deg+360)%360)+'° · 高度 '+(Math.asin(sun[2])*deg).toFixed(1)+'°' : '';
   }
   function surfaceHeight(point) {
     for (const band of scene?.bands ?? []) {
@@ -56,6 +56,13 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       if (Number.isFinite(h)) return h;
     }
     return data ? gridSample(data.surfaceGrid,point)(data.elevation) : NaN;
+  }
+  function renderedHeight(point) {
+    for (const band of scene?.bands ?? []) {
+      const height=band.terrainHeight?.(point);
+      if (Number.isFinite(height)) return height;
+    }
+    return surfaceHeight(point);
   }
   function eyeScale() {
     return (.23+get('height').valueAsNumber*.004)*initialView.lens;
@@ -73,12 +80,8 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     const ground=Number.isFinite(h) ? h : 0;
     view.focusHeight=ground+base+lift;
     if (eye || transition) {
-      for (const band of scene?.bands ?? []) {
-        const renderedHeight=band.terrainHeight?.(point);
-        if (!Number.isFinite(renderedHeight)) continue;
-        view.focusHeight=Math.max(view.focusHeight,renderedHeight+2+lift);
-        break;
-      }
+      const terrain=renderedHeight(point);
+      if (Number.isFinite(terrain)) view.focusHeight=Math.max(view.focusHeight,terrain+2+lift);
     }
     view.near=Math.max(clamp(agl/1e6,.0005,.012),view.distance*(.04/2.15));
   }
@@ -501,13 +504,16 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     for (const id of Object.keys(layers)) buildLayer(id);
     uploadTrack(); readout(); legend(); refresh();
   }
-  function cameraChanged() {
-    if (!view) return;
+  function keepViewInBounds() {
     const bounds=data?.surfaceGrid;
     if (bounds) {
       view.lon=clamp(view.lon,bounds[0],bounds[0]+bounds[2]*(bounds[4]-1));
       view.lat=clamp(view.lat,bounds[1],bounds[1]+bounds[3]*(bounds[5]-1));
     }
+  }
+  function cameraChanged() {
+    if (!view) return;
+    keepViewInBounds();
     const eye=view.mode==='eye';
     if (eye) view.radius=eyeScale()/view.lens;
     view.radius=clamp(view.radius,minRadius,maxRadius());
@@ -565,12 +571,56 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   }
   // Intersect the camera ray with terrain so the point under the cursor
   // stays in place during a wheel zoom or a ground drag.
-  function groundPoint(clientX,clientY) {
+  function groundPoint(clientX,clientY,elevation=surfaceHeight) {
     if (!data) return null;
     const rect=canvas.getBoundingClientRect();
     const h=(2*(clientX-rect.left)-rect.width)/rect.height/view.lens;
     const v=(1-2*(clientY-rect.top)/rect.height)/view.lens;
-    return groundIntersection(view,h,v,surfaceHeight);
+    return groundIntersection(view,h,v,elevation);
+  }
+  function startGrab(id,x,y) {
+    const point=groundPoint(x,y,renderedHeight);
+    const height=point ? renderedHeight(point) : NaN;
+    return {id,point:Number.isFinite(height) ? point : null,height,remainder:0};
+  }
+  function flyVertically(forward) {
+    const height=get('height');
+    // Part of the forward motion follows the viewing tilt. Convert the
+    // vertical travel from the exaggerated scene to metres above the ground.
+    const slope=Math.tan(clamp(view.pitch,-Math.PI/4,Math.PI/4));
+    const target=height.valueAsNumber+grab.remainder-forward*slope*500/view.exaggeration;
+    const limited=clamp(target,Number(height.min),Number(height.max));
+    height.valueAsNumber=Math.round(limited);
+    grab.remainder=limited-height.valueAsNumber;
+  }
+  function dragGround(x,y,previousY) {
+    const elevation=()=>grab.height;
+    const origin=groundPoint(x,y,elevation);
+    if (!origin) return;
+    const height=get('height');
+    const before=[view.lon,view.lat,height.valueAsNumber,grab.remainder];
+    if (view.mode==='eye' && y!==previousY) {
+      const prior=groundPoint(x,previousY,elevation);
+      if (prior) {
+        const east=(prior[0]-origin[0])*kmLongitude(view.lat), north=(prior[1]-origin[1])*KM_LAT;
+        flyVertically(north*Math.cos(view.yaw)-east*Math.sin(view.yaw));
+        focusHeight();
+      }
+    }
+    // Recheck the position after changing the camera's height and its local
+    // frame so the original terrain point follows the pointer.
+    for (let pass=0;pass<3;pass++) {
+      const point=groundPoint(x,y,elevation);
+      if (!point) {
+        [view.lon,view.lat,height.valueAsNumber,grab.remainder]=before;
+        focusHeight();
+        return;
+      }
+      view.lon+=grab.point[0]-point[0];
+      view.lat+=grab.point[1]-point[1];
+      keepViewInBounds();
+      focusHeight();
+    }
   }
   canvas.onwheel=e=>{
     e.preventDefault();
@@ -594,6 +644,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     if (e.button!==0 && e.button!==2) return;
     canvas.focus(); canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId,[e.clientX,e.clientY]);
+    grab=pointers.size===1 && e.button===0 && !e.shiftKey && !e.ctrlKey ? startGrab(e.pointerId,e.clientX,e.clientY) : null;
     if (pointers.size===2) {
       const [a,b]=pointers.values();
       gesture={a,b,yaw:view.yaw,radius:view.radius,tilt:0};
@@ -615,19 +666,26 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       view.pitch+=(tilt-gesture.tilt)*.006;
       gesture.tilt=tilt;
     } else if (e.shiftKey || e.ctrlKey || (e.buttons & 2)) {
+      grab=null;
       view.yaw-=dx*.007; view.pitch+=dy*.006;
-    } else if (view.mode==='eye') {
-      const kmPerPixel=view.radius/Math.max(1,canvas.clientHeight);
-      move(-dx*kmPerPixel,dy*kmPerPixel);
     } else {
-      const from=groundPoint(...prev), to=groundPoint(x,y);
-      if (from && to) { view.lon+=from[0]-to[0]; view.lat+=from[1]-to[1]; }
-      else pan(dx,dy);
+      if (grab?.id!==e.pointerId) grab=startGrab(e.pointerId,...prev);
+      if (grab.point) dragGround(x,y,prev[1]);
+      else if (view.mode==='eye') {
+        const kmPerPixel=Math.max(view.radius,get('height').valueAsNumber*view.exaggeration/1000/view.lens) /
+          Math.max(1,canvas.clientHeight);
+        const forward=dy*kmPerPixel;
+        move(-dx*kmPerPixel,forward);
+        flyVertically(forward);
+      } else pan(dx,dy);
     }
     cameraChanged();
   };
-  canvas.onlostpointercapture=e=>pointers.delete(e.pointerId);
-  canvas.onpointerup=canvas.onpointercancel=e=>pointers.delete(e.pointerId);
+  function releasePointer(e) {
+    pointers.delete(e.pointerId);
+    if (grab?.id===e.pointerId) grab=null;
+  }
+  canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=releasePointer;
   canvas.onkeydown=e=>{
     const key=({w:'ArrowUp',a:'ArrowLeft',s:'ArrowDown',d:'ArrowRight'})[e.key.toLowerCase()] ?? e.key;
     const motion={ArrowLeft:[50,0],ArrowRight:[-50,0],ArrowUp:[0,50],ArrowDown:[0,-50]}[key];
@@ -666,8 +724,10 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   };
   get('north').onclick=()=>{ view.yaw=0; cameraChanged(); };
   function home() {
-    get('view').value='eye'; get('height').value=1500;
-    view={...initialView,lon:context.point[0],lat:context.point[1]};
+    const point=context.point;
+    view=point ? {...initialView,lon:point[0],lat:point[1]} : {...tokyoBayView};
+    get('view').value=view.mode;
+    get('height').value=1500;
     cameraChanged();
   }
   get('home').onclick=home;
@@ -678,6 +738,8 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   get('close').onclick=()=>dialog.close();
   async function frame() {
     stopTracking(); controller?.abort(); stopGround(); clockStart=Date.now(); updateSun();
+    const start=time.value, hour=3600000;
+    get('ft').textContent='FT'+Math.round((Date.parse(start)-Date.parse(context.run))/hour);
     const request=new AbortController();
     controller=request;
     data=grid=null;
@@ -686,7 +748,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     message('風・気温・湿度の鉛直分布を読み込み中…');
     try {
       graphics??=volumeGraphics(canvas);
-      const start=time.value, hour=3600000, interval=context.key==='msm' ? 3 : 6;
+      const interval=context.key==='msm' ? 3 : 6;
       const next=context.frames.find(({end})=>end>start && Date.parse(end)-Date.parse(start)<=interval*hour);
       const fields=await load(context.key,context.run,start,request.signal);
       if (request.signal.aborted) return;
@@ -710,12 +772,14 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     if (dialog.open) return;
     stopTracking(); clearInterval(solarTimer); stopGround();
     controller?.abort(); locationRequest?.abort(); clearTimeout(settled);
-    cancelAnimationFrame(animation); animation=0; pointers.clear();
+    cancelAnimationFrame(animation); animation=0; pointers.clear(); grab=null;
     data=grid=null; graphics?.clear(); context=null;
   });
   return { open(next) {
     context=next; city=cityPoint=null;
     get('model').textContent=next.label;
+    get('init').dateTime=next.run;
+    get('init').textContent=next.formatTime(next.run)+' JST';
     time.replaceChildren(...next.frames.map(f=>new Option(next.formatTime(f.end)+' JST',f.end)));
     time.selectedIndex=next.index;
     dialog.showModal(); home(); frame();

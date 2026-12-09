@@ -27,8 +27,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 85954,
-      "sha256": "7ec188dcbb872e5fc0989ceba3022b4c1a2fc3462ee847d3472641330be5a789",
+      "bytes": 86000,
+      "sha256": "788f848f0f14a46536f25f3eba5cde03e9578becacdfce77e23aeede7d8c9235",
       "mime_type": "text/javascript"
     },
     {
@@ -99,8 +99,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 75234,
-      "sha256": "8fee2862c8b47c99116d7d57e546297600dadc1c39ace5e7835165b8e301a78c",
+      "bytes": 76130,
+      "sha256": "5bb26925f9c6a48e348c6ffeb322cc6ad2b1775de07cb04691a45bd91b84ea81",
       "mime_type": "text/html"
     },
     {
@@ -159,8 +159,8 @@
     },
     {
       "path": "point-profile.js",
-      "bytes": 70450,
-      "sha256": "f4f1c4621bdc46c6deaa256da8b81774ba959b1e2d0b5341f9b8453a9331163d",
+      "bytes": 70524,
+      "sha256": "db7b99d9e30babe675ab6cffc4caae3cc79c9e01255bef1da2cf2cb4d171a44d",
       "mime_type": "text/javascript"
     },
     {
@@ -237,8 +237,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 60353,
-      "sha256": "8dc8a02ba5119af8b915d014621f8ff91d3076a83d94f73090e427a246b596c5",
+      "bytes": 61141,
+      "sha256": "8920cc8b086b7c1baea598305296517fbc881aaf063700c7c88141f6b1d0d102",
       "mime_type": "text/css"
     },
     {
@@ -285,8 +285,8 @@
     },
     {
       "path": "volume-viewer.js",
-      "bytes": 34545,
-      "sha256": "2bffe5060ffa25111382fdb9ba948c3977a0913c506cfc7b6bd7a61ffd4bbb59",
+      "bytes": 37130,
+      "sha256": "83ea5762f0713b95630c9486269caf7e05a7bbb045e43c523489d37dcb033173",
       "mime_type": "text/javascript"
     }
   ]

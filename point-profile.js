@@ -554,7 +554,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     for (const body of [...table.tBodies]) body.remove();
     viewport.hidden = scroll.hidden = true;
     previous.disabled = next.disabled = true;
-    get('profile-ft').textContent = '';
+    get('profile-ft').replaceChildren(...timeLabel(hours[session.position], { zone: ' JST' }));
     if (!dialog.open) dialog.showModal();
     notifyTime();
     load();
@@ -718,7 +718,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       time.textContent = minutes === '00' ? Number(hours) + '時' : hours + ':' + minutes;
       ft.textContent = date + ' · ' + ft.textContent;
     } else {
-      time.textContent = formatted + zone;
+      time.textContent = '対象日時 ' + formatted + zone;
     }
     return [time, ft];
   }

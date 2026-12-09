@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=map-caption-time">
-  <script src="app.js?v=precipitation-first-sea-level" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=tool-forecast">
+  <script src="app.js?v=tool-forecast" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -367,8 +367,14 @@
   </main>
   <dialog id="volume-dialog" aria-labelledby="volume-title">
     <header class="volume-head">
+      <div class="tool-brand">
+        <img class="mark" src="bousai-wx-lab-icon.png" alt="" width="26" height="26">
+        <span>Weather Model Viewer</span><span class="brand">Bousai Wx Lab</span>
+      </div>
       <h2 id="volume-title">3D Viewer</h2><strong id="volume-model"></strong>
-      <select id="volume-time" aria-label="3D予報時刻"></select>
+      <span class="tool-forecast-label">初期値 <time id="volume-init"></time></span>
+      <label class="tool-forecast-label">対象日時 <select id="volume-time"></select></label>
+      <strong id="volume-ft" aria-live="polite"></strong>
       <button id="volume-close" type="button" aria-label="3D Viewerを閉じる">×</button>
     </header>
     <div class="volume-body">
@@ -411,10 +417,10 @@
         <small id="volume-ground-info"></small>
         <label><input type="checkbox" id="volume-solar" checked> 太陽・日照</label>
         <small id="volume-sun-info"></small>
-        <label>高さの倍率 <select id="volume-relief" aria-label="高さの倍率"><option value="1">実寸（1倍）</option><option value="2">2倍</option><option value="5">5倍</option><option value="10">10倍</option><option value="20">20倍</option><option value="50">50倍</option></select></label>
+        <label>高さの倍率 <select id="volume-relief" aria-label="高さの倍率"><option value="1">実寸（1倍）</option><option value="2">2倍</option><option value="5">5倍</option><option value="10" selected>10倍</option><option value="20">20倍</option><option value="50">50倍</option></select></label>
         <div id="volume-key"></div>
         <details><summary>操作・データの読み方</summary>
-          <p>空中視点では地図を手前に引くと前進します。Shift＋ドラッグまたは右ドラッグで周囲を見回せます。タッチは1本指で移動、2本指で回転・傾斜します。矢印キーまたはW・A・S・Dでも移動できます。「−」・ホイール・ピンチで引き続けると俯瞰に移り、モデル全域まで見渡せます。地面をダブルクリックすると、その地点の同じ対地高度へ移動します。</p>
+          <p>地面をドラッグすると、つかんだ地点が指やポインターに付いてきます。空中視点で手前に引くと前進し、下を向いているときは高度も下がります。Shift＋ドラッグまたは右ドラッグで見回せます。タッチは1本指で移動、2本指で回転・傾斜します。矢印キーまたはW・A・S・Dでも移動できます。「−」・ホイール・ピンチで引き続けると俯瞰に移ります。地面をダブルクリックすると、その地点の同じ対地高度へ移動します。</p>
           <p>「全域」でモデルを俯瞰できます。俯瞰中はドラッグで移動、Shift＋ドラッグまたは右ドラッグで回転・傾斜します。高さを動かすと中心地点の空中視点に戻ります。</p>
           <p>全層では、地上10 mと上空の各気圧面・層間から粒を出します。上空では粒の位置と経過時間に応じて東西風・南北風・鉛直風を補間します。次の予報があるときは、その時刻までの風の変化も使います。線の色はその区間の風速です。粒は風が強い区間ほど速く進み、上昇で赤、下降で青、ほぼ水平で緑になります。各粒は出発の位相をずらして経路を繰り返します。</p>
           <p>地上10 mと気圧面を選ぶと、選択時刻の水平風を2D地図と比較できます。白い粒は面に沿った水平風です。左上の数値は表示地点の値です。</p>
@@ -428,6 +434,10 @@
   </dialog>
   <dialog id="profile-dialog" aria-labelledby="profile-title">
     <div class="profile-header">
+      <div class="tool-brand">
+        <img class="mark" src="bousai-wx-lab-icon.png" alt="" width="26" height="26">
+        <span>Weather Model Viewer</span><span class="brand">Bousai Wx Lab</span>
+      </div>
       <h2 id="profile-title">Sounding</h2>
       <p class="profile-site" aria-live="polite">
         <strong id="profile-municipality"></strong>
@@ -454,6 +464,11 @@
     </div>
     <div class="profile-meta">
       <p id="profile-location"></p>
+      <div class="profile-time" role="group" aria-label="Soundingの予報時刻">
+        <button id="profile-prev" class="forecast-step forecast-step-back" type="button" aria-label="前のFT" title="前のFT" disabled></button>
+        <button id="profile-next" class="forecast-step" type="button" aria-label="次のFT" title="次のFT" disabled></button>
+        <output id="profile-ft" aria-live="polite"></output>
+      </div>
       <p id="profile-status" role="status"></p>
       <p id="profile-interpolation" hidden>MSMの高層は前後の3時間値から1時間刻みに内挿。</p>
       <details class="profile-color-key">
@@ -468,11 +483,6 @@
     <div class="profile-data" id="profile-data" data-view="both">
       <section class="profile-figure" id="profile-graphs" aria-label="グラフ">
         <div class="profile-graph-toolbar">
-          <div class="profile-time" role="group" aria-label="グラフの予報時刻">
-            <button id="profile-prev" class="forecast-step forecast-step-back" type="button" aria-label="前のFT" title="前のFT" disabled></button>
-            <button id="profile-next" class="forecast-step" type="button" aria-label="次のFT" title="次のFT" disabled></button>
-            <output id="profile-ft" aria-live="polite"></output>
-          </div>
           <div class="profile-graph-actions">
             <button id="profile-context-toggle" type="button" aria-controls="profile-context" aria-expanded="true" hidden>解析・地図を折りたたむ</button>
             <button id="profile-add-chart" type="button" hidden>グラフを追加</button>
@@ -573,11 +583,15 @@
   </template>
   <dialog id="section-dialog" aria-labelledby="section-title">
     <div class="section-header">
+      <div class="tool-brand">
+        <img class="mark" src="bousai-wx-lab-icon.png" alt="" width="26" height="26">
+        <span>Weather Model Viewer</span><span class="brand">Bousai Wx Lab</span>
+      </div>
       <h2 id="section-title">鉛直断面</h2>
       <p id="section-context"></p>
       <div class="section-time" id="section-time" aria-label="断面の予報時刻" role="group" hidden>
         <button type="button" id="section-time-prev" aria-label="断面を前の時刻へ">‹</button>
-        <select id="section-time-select" aria-label="断面の予報時刻"></select>
+        <label class="tool-forecast-label">対象日時 <select id="section-time-select"></select></label>
         <button type="button" id="section-time-next" aria-label="断面を次の時刻へ">›</button>
       </div>
       <div class="section-dialog-actions">

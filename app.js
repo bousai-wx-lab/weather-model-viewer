@@ -1,7 +1,7 @@
 import { WeatherMap } from './map.js?v=surface-weather';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=precipitation-first';
-import { createPointProfile, municipalityAt } from './point-profile.js?v=surface-weather';
+import { createPointProfile, municipalityAt } from './point-profile.js?v=tool-forecast';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-defaults';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=partial-gfs';
 import { mixedCadence } from './forecast-models.js';
@@ -52,7 +52,7 @@ const MODEL = {
   gfs: { label: 'GFS', age: 15 },
 };
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
-const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
+const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, year: 'numeric', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
 const archiveModule = () => import('./archive.js?v=partial-gfs-sea-level');
 
@@ -114,7 +114,7 @@ const profileMap = new WeatherMap(byId('profile-map'), byId('profile-map-annotat
     select: selectProfileLocation,
     reset: () => { if (profileMap.pin) profileMap.centerOn(profileMap.pin); },
   });
-const profile = createPointProfile(byId('profile-dialog'), archiveModule, jstProfile, () => {
+const profile = createPointProfile(byId('profile-dialog'), archiveModule, jst, () => {
   profileMapSession?.controller?.abort();
   profileMapSession = undefined;
   profilePane?.map.setPin(null);
@@ -146,7 +146,7 @@ sectionDialog.addEventListener('close', () => {
 byId('profile-map-zoom-in').addEventListener('click', () => profileMap.zoom(1.45));
 byId('profile-map-zoom-out').addEventListener('click', () => profileMap.zoom(1 / 1.45));
 
-function jstProfile(time) {
+function jst(time) {
   return dateTime.format(new Date(time));
 }
 
@@ -156,7 +156,6 @@ async function loadJson(url) {
   return response.json();
 }
 
-const jst = (value) => dateTime.format(new Date(value));
 const ft = (frame, model) => Math.round((Date.parse(frame.end) - Date.parse(model.run)) / HOUR);
 const coords = ([lon, lat]) => lat.toFixed(3) + '°N  ' + lon.toFixed(3) + '°E';
 const surfaceRuns = (key) => [externalRuns.get(key)?.surface ?? forecasts.models?.[key], ...(forecasts.history?.[key] ?? [])].filter(Boolean);
@@ -1239,7 +1238,8 @@ function selectSectionTime(index) {
   selection.mapRequest = null;
   selection.index = index;
   const frame = selection.frames[index];
-  selection.context = { ...selection.context, end: frame.end, label: selection.label + ' · FT' + ft(frame, selection.model) };
+  selection.context = { ...selection.context, end: frame.end,
+    label: selection.label + ' · 初期値 ' + jst(selection.model.run) + ' JST · FT' + ft(frame, selection.model) };
   sectionTime.selectedIndex = index;
   sectionPrevious.disabled = index === 0;
   sectionNext.disabled = index === selection.frames.length - 1;
@@ -1344,7 +1344,8 @@ function renderPoint() {
   const request = pointForecast;
   if (request.renderedIndex === index && !pointPanel.hidden) return;
   request.renderedIndex = index;
-  byId('point-note').textContent = MODEL[modelKey].label + ' · 初期値 ' + jst(model.run) + ' JST';
+  byId('point-note').textContent = MODEL[modelKey].label + ' · 初期値 ' + jst(model.run) + ' JST · FT' +
+    ft(timeFrames[index], model) + ' · 対象日時 ' + jst(timeFrames[index].end) + ' JST';
   byId('point-status').textContent = request.status;
   pointTable.style.setProperty('--point-columns', timeFrames.length);
   const heading = document.createElement('tr');
@@ -1908,13 +1909,12 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=terrain-surface');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=tokyo-forecast');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'), async (key, run, end, signal) =>
     (await archiveModule()).crossSectionFields(key, run, end, signal, { fullColumn:true }), municipalityAt, geographicNames);
-  const { lon, lat } = pane.map.view;
   volumeViewer.open({ key: pane.modelKey, run: pane.model.run, index: pane.index,
     frames: pane.timeFrames, label: MODEL[pane.modelKey].label, formatTime: jst,
-    point: pane.map.pin ?? [lon, lat], geometry: mapGeometry });
+    point: pane.map.pin, geometry: mapGeometry });
 });
 
 curveButton.addEventListener('click', () => {
