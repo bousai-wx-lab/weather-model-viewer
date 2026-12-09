@@ -1,4 +1,4 @@
-import { cellIndex, gridSample } from './layers.js?v=gsm-native-times';
+import { cellIndex, gridSample, PRECIPITATION_PHASE as PHASE } from './layers.js?v=gsm-native-times';
 import { dewPoint, pressureAtElevation } from './profile-thermodynamics.js?v=cross-section-wind';
 import { precipitationFromProfile } from './upper-snow.js?v=section-precipitation-height';
 
@@ -38,8 +38,9 @@ export function columnAt(fields, point) {
     missingHeight=false;
     profile.push(level);
   }
-  const rain = ground.precipitation?.[cellIndex(surfaceGrid, point)?.index];
-  return { profile, rain, height, top: profile.at(-1).height };
+  const cell = cellIndex(surfaceGrid, point)?.index;
+  const rain = ground.precipitation?.[cell];
+  return { profile, rain, height, groundPhase: fields.groundPhase?.[cell], top: profile.at(-1).height };
 }
 
 function bracket(column, height) {
@@ -79,6 +80,7 @@ export function atHeight(column, height, field) {
 
 // The accumulation establishes precipitation at the ground. The moist-layer
 // midpoint is a diagnostic origin, not a modeled hydrometeor measurement.
+const isFreezingRain = phase => phase===PHASE.FREEZING_LOW || phase===PHASE.FREEZING_HIGH;
 export function rainSource(column) {
   if (!(column?.rain > 0)) return null;
   let base, ceiling, depth=0;
@@ -108,8 +110,13 @@ export function rainSource(column) {
     const sample = bracket(column, height);
     const t = interpolate(sample, 'temperature');
     const above = column.profile.slice(sample.index).filter(level => level.height > height);
-    const phase = Number.isFinite(t) && above.every(level => Number.isFinite(level.temperature))
+    let phase = Number.isFinite(t) && above.every(level => Number.isFinite(level.temperature))
       ? precipitationFromProfile(column.rain, t, { ground: { height, temperature: t }, above }).phase : 0;
+    // Use the same grid cell as the 2D map for the landing colour. Aloft
+    // only subfreezing liquid below a melting layer gets an icing colour.
+    const atGround=z===column.height;
+    if (atGround && column.groundPhase>=PHASE.NONE) phase=column.groundPhase;
+    else if (isFreezingRain(phase) && (atGround || t>0 || !above.some(level=>level.temperature>=2))) phase=PHASE.RAIN;
     phases.push(phase);
   }
   return { ceiling, phases };

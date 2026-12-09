@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=tool-forecast">
-  <script src="app.js?v=wheel-flight" type="module"></script>
+  <script src="app.js?v=ground-precipitation" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -424,7 +424,7 @@
           <p>湿潤域はモデルの気温と相対湿度から求めた湿数の指定値、赤い面は気温0 ℃です。</p>
           <p>地形には国土地理院の標高を使い、未提供域はモデル標高で補います。等圧線は海面更正気圧です。街区まで拡大すると建物の外形と高さを立体表示します。高さには推定値を含み、建物の周囲の風は予報モデルの解像度です。</p>
           <p>太陽の方位と高度は中心地点・予報日時から計算し、実時間と同じ速さで進みます。夜間も地図を読める明るさを保ちます。</p>
-          <p>降水粒子は推定です。地上降水のある格子で厚さが最大の湿潤層（湿数3 ℃以下）の中ほどから地表までを描き、高度ごとの気温とその上の暖気・寒気から降水相を判定します。</p>
+          <p>降水粒子は推定です。地上降水のある格子で厚さが最大の湿潤層（湿数3 ℃以下）の中ほどから地表までを描きます。上空では、溶けた粒が0 ℃以下の層を通るときに、判定に応じて着氷性の雨や凍雨の色を使います。地面に達する粒の色は、同じ格子の2D地図の地上の降水相に合わせます。</p>
         </details>
       </aside>
     </div>

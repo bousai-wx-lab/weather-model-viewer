@@ -2,8 +2,8 @@ import { createPlaceLabels } from './volume-labels.js?v=volume-observer';
 import { groundMap,loadElevation,paintImagery,pressureOverlay } from './volume-ground.js?v=volume-horizon';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
-import { atHeight, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=parcel-wind';
-import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=wind-particles';
+import { atHeight, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=ground-precipitation';
+import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=ground-precipitation';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -23,7 +23,7 @@ function horizontalWind(u,v) {
 }
 const format = n => Math.round(n).toLocaleString('ja-JP');
 
-export function createVolumeViewer(dialog, load, municipalityAt, geographicNames) {
+export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt, geographicNames) {
   const get = id => dialog.querySelector('#volume-' + id);
   const canvas = get('canvas'), time = get('time'), editor = get('edit');
   const layers = {};
@@ -237,6 +237,8 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       }
     }
     if (layers.rain.on) {
+      if (data?.groundPhaseStatus==='loading') entry('2D地図の地上の降水相を確認中');
+      if (data?.groundPhaseStatus==='unavailable') entry('2D地図の地上の降水相を取得できません');
       const list=entry('');
       list.className='volume-phase-key';
       phases.labels.forEach((name,i)=>{
@@ -251,6 +253,18 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     for (const [id,style] of Object.entries(layers)) {
       if (grid && style.on && !counts[id]) entry(id==='rain' && !data.ground.precipitation ? 'この時刻の降水量データなし' : definitions[id][0]+'：表示範囲に該当データなし');
     }
+  }
+  async function prepareGroundPhase() {
+    const fields=data;
+    if (!layers.rain.on || !fields?.ground.precipitation || fields.groundPhaseStatus) return;
+    fields.groundPhaseStatus='loading';
+    try {
+      const { precipitation_phase }=await loadGroundPhase(context.key,context.run,time.value);
+      fields.groundPhase=precipitation_phase;
+    } catch { /* No freezing-rain colour without the ground classification. */ }
+    if (fields!==data || !dialog.open) return;
+    fields.groundPhaseStatus=fields.groundPhase ? 'ready' : 'unavailable';
+    buildLayer('rain'); legend(); refresh();
   }
   function buildLayer(id) {
     if (!grid || !layers[id].on) return;
@@ -304,6 +318,10 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     box.onchange=()=>{
       layers[id].on=box.checked;
       if (box.checked) { editor.value=id; showStyle(); buildLayer(id); }
+      if (id==='rain' && box.checked) {
+        if (data?.groundPhaseStatus==='unavailable') data.groundPhaseStatus=undefined;
+        void prepareGroundPhase();
+      }
       readout(); legend(); refresh();
     };
   }
@@ -742,6 +760,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       select.value=String(layers.wind.scope);
       showStyle();
       windClock=0;
+      void prepareGroundPhase();
       cameraChanged(); rebuild(); message('');
       get('model').textContent=context.label+(fields.interpolated?' · 上層は時間補間':'');
     } catch (error) {
