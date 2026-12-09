@@ -2087,6 +2087,7 @@ function updateForecast() {
   forecastRefresh = Promise.allSettled([published, ...models.map((key) => refreshSourceRun(key))]).then((results) => {
     const arrivals = models.map((key, index) => results[index + 1].status === 'fulfilled' || latestReadyRun(key)
       ? recordReadyRun(key) : false);
+    for (const pane of shownPanes()) showStatus(pane);
     renderRunControl();
     loadRunCatalog(activePane().modelKey);
     if (arrivals.includes(true)) playRunSound();
