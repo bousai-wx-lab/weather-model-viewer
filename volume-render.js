@@ -203,7 +203,7 @@ export function volumeGraphics(canvas) {
     gl.uniform2f(uniforms.viewport,width,height);
     gl.uniform2f(uniforms.meridian,Math.sin(view.lat*rad),Math.cos(view.lat*rad));
     let activeBand=0;
-    function selectBand(band) {
+    function selectBand(band, terrain = false) {
       activeBand=band.index;
       const g=band.grid;
       gl.uniform2f(uniforms.originDelta,(g.lon-view.lon)*rad,(g.lat-view.lat)*rad);
@@ -212,8 +212,10 @@ export function volumeGraphics(canvas) {
       const previous=bands[band.index-1]?.grid;
       const cutout=Boolean(previous);
       gl.uniform2f(uniforms.innerCenter,cutout ? (previous.lon-g.lon)*g.kx : 0,cutout ? (previous.lat-g.lat)*KM_LAT : 0);
-      gl.uniform2f(uniforms.innerExtent,cutout ? previous.step*(previous.nx-1)*.5*g.kx/previous.kx : 0,
-        cutout ? previous.step*(previous.ny-1)*.5 : 0);
+      // Overlap terrain at resolution boundaries so no vertical wall is needed.
+      const edge = terrain ? .98 : 1;
+      gl.uniform2f(uniforms.innerExtent,cutout ? edge*previous.step*(previous.nx-1)*.5*g.kx/previous.kx : 0,
+        cutout ? edge*previous.step*(previous.ny-1)*.5 : 0);
     }
     gl.uniform2f(uniforms.lens,view.lens*height/width,view.lens);
     gl.uniform2f(uniforms.clip,view.distance,view.near);
@@ -249,7 +251,7 @@ export function volumeGraphics(canvas) {
     // Draw progressively finer terrain. The coarse sphere closes the horizon.
     gl.depthFunc(gl.LEQUAL);
     for (let i=bands.length-1;i>=0;i--) {
-      selectBand(bands[i]);
+      selectBand(bands[i],true);
       gl.polygonOffset(2+i*2,2+i*2);
       const g=bands[i].grid, outer=bands[i+1]?.grid;
       gl.activeTexture(gl.TEXTURE1);
@@ -342,30 +344,27 @@ export function terrainMesh(grid,elevation,subdivisions) {
     points[k+7]=slope(south*n+i,north*n+i,(north-south)*height/subdivisions*1000);
     points[k+8]=1;
   }
-  const withSkirt=width/grid.kx<180;
-  const terrain=new Float32Array((subdivisions*subdivisions+(withSkirt ? 4*subdivisions : 0))*6*11);
+  const terrain=new Float32Array(subdivisions*subdivisions*6*11);
   let at=0;
   for (let j=0;j<n-1;j++) for (let i=0;i<n-1;i++) {
     const a=j*n+i,b=a+1,c=a+n,d=c+1;
     if (![a,b,c,d].every(v=>Number.isFinite(points[v*11+2]))) continue;
     for (const v of [a,b,d,a,d,c]) { terrain.set(points.subarray(v*11,v*11+11),at); at+=11; }
   }
-  // Bridge small height differences at boundaries between terrain resolutions.
-  if (withSkirt) {
-    const skirt=(a,b)=>{
-      if (!Number.isFinite(points[a*11+2]+points[b*11+2])) return;
-      for (const [v,lower] of [[a,0],[b,0],[b,1],[a,0],[b,1],[a,1]]) {
-        terrain.set(points.subarray(v*11,v*11+11),at);
-        if (lower) terrain[at+2]-=1500;
-        at+=11;
-      }
-    };
-    for (let i=0;i<subdivisions;i++) {
-      skirt(i,i+1); skirt(n*(n-1)+i,n*(n-1)+i+1);
-      skirt(i*n,(i+1)*n); skirt(i*n+n-1,(i+1)*n+n-1);
-    }
+  function heightAt([lon,lat]) {
+    const x=((lon-grid.lon)*grid.kx/width+.5)*subdivisions;
+    const y=((lat-grid.lat)*KM_LAT/height+.5)*subdivisions;
+    if (x<0 || y<0 || x>subdivisions || y>subdivisions) return NaN;
+    const i=Math.min(subdivisions-1,Math.floor(x)), j=Math.min(subdivisions-1,Math.floor(y));
+    const fromWest=x-i, fromSouth=y-j, index=j*n+i;
+    const [sw,se,nw,ne]=[index,index+1,index+n,index+n+1].map(v=>points[v*11+2]);
+    if (![sw,se,nw,ne].every(Number.isFinite)) return NaN;
+    // Match the diagonal used by the two rendered triangles.
+    return fromWest>=fromSouth
+      ? sw+(se-sw)*fromWest+(ne-se)*fromSouth
+      : sw+(nw-sw)*fromSouth+(ne-nw)*fromWest;
   }
-  return terrain.subarray(0,at);
+  return {vertices:terrain.subarray(0,at),heightAt};
 }
 
 export function weatherGeometry(id, grid, style, levels, threshold, inner, eyeHeight) {

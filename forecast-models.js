@@ -60,9 +60,9 @@ export function expectedTimes(key, run, upper) {
     new Date(reference + HOUR * hour).toISOString().slice(0, 16) + 'Z');
 }
 
-export function amountHours(model, end) {
-  const times = model.archive?.meta.times;
-  if (!times || !model.archive.spec.varying) return model.interval;
+export function amountHours(model, end, key) {
+  if (!model.archive?.spec.varying) return model.interval;
+  const times = expectedTimes(key, model.run, false);
   const index = times.indexOf(end);
   return index > 0 ? (Date.parse(end) - Date.parse(times[index - 1])) / HOUR : 0;
 }

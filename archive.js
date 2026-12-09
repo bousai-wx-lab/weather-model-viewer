@@ -1,6 +1,6 @@
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=surface-weather';
 import { calculateUpperSnow } from './upper-snow.js?v=section-precipitation-height';
-import { EXTERNAL_MODELS, amountHours, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js';
+import { EXTERNAL_MODELS, amountHours, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=partial-gfs';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -118,10 +118,6 @@ export async function historyCatalog(key, latest, now = Date.now()) {
   const [surface, upper] = await Promise.all([
     runsFor('surface', SPEC[key].surface), runsFor('upper', SPEC[key].upper),
   ]);
-  if (key === 'gfs') {
-    const pairs = new Map([...surface].filter(([run]) => upper.has(run)));
-    return { surface: pairs, upper: pairs };
-  }
   return { surface, upper };
 }
 
@@ -159,7 +155,7 @@ export async function latestExternal(key) {
   for (let offset = 0; offset < 4; offset += 1) {
     const run = iso(first - offset * 6 * HOUR);
     const pair = await openHistory(key, { run, source: 'data_spatial' });
-    if (pair.surface && pair.upper) return pair;
+    if (pair.surface && pair.upper && !pair.missingData) return pair;
   }
   return {};
 }
@@ -206,7 +202,8 @@ function openMetadata(source, spec, run) {
     if (response.status === 404 || response.status === 403) return null;
     if (!response.ok) throw new Error('配信元の予報情報を取得できませんでした。');
     const meta = await response.json();
-    if (source === 'data_spatial' && !meta.completed) return null;
+    if (source === 'data_spatial' && !meta.completed && !spec.name.startsWith('ncep_gfs')) return null;
+    if (!meta.valid_times?.length && !meta.completed) return null;
     const times = meta.valid_times?.map((time) => Date.parse(time));
     if (Date.parse(meta.reference_time) !== Date.parse(run) || !times?.length || times.length > (spec.varying ? 400 : 120) ||
         !times.every((time, i) => Number.isFinite(time) && time >= Date.parse(run) &&
@@ -222,21 +219,55 @@ function openMetadata(source, spec, run) {
     if (spec.octahedral && variables.has('temperature_2m') && variables.has('dew_point_2m')) variables.add('relative_humidity_2m');
     const date = times.map(iso);
     return { path, times: spec.name === 'ncep_gfs025' ? date.filter(time =>
-      (Date.parse(time) - Date.parse(run)) % (3 * HOUR) === 0) : date, variables };
+      (Date.parse(time) - Date.parse(run)) % (3 * HOUR) === 0) : date, variables,
+      complete: source !== 'data_spatial' || meta.completed === true };
   });
   return pending.then((meta) => {
-    if (!meta && catalogCache.get(path) === pending) catalogCache.delete(path);
+    if ((!meta || !meta.complete) && catalogCache.get(path) === pending) catalogCache.delete(path);
     return meta;
   });
 }
 
-export async function openHistory(key, { run, source = 'data_spatial' }) {
+function gfsAvailability(run, pair) {
+  const unavailable = [];
+  const pending = [];
+  for (const [domain, label] of [['surface', '地上'], ['upper', '上層']]) {
+    const meta = pair[domain]?.archive.meta;
+    if (!meta) {
+      unavailable.push(label + 'データ全体');
+      continue;
+    }
+    const missing = [];
+    let range;
+    for (const time of expectedTimes('gfs', run, domain === 'upper')) {
+      if (meta.times.includes(time)) {
+        range = undefined;
+      } else {
+        const hour = (Date.parse(time) - Date.parse(run)) / HOUR;
+        if (range) range[1] = hour;
+        else missing.push(range = [hour, hour]);
+      }
+    }
+    const hours = missing.map(([first, last]) => first === last ? 'FT' + first : 'FT' + first + '〜FT' + last);
+    if (hours.length) unavailable.push(label + 'データ ' + hours.join('・'));
+    else if (!meta.complete) pending.push(label);
+  }
+  if (unavailable.length) return '取得元でデータが欠損しています（' + unavailable.join('、') + '）。取得できたデータを表示中です。';
+  return pending.length ? '取得元で' + pending.join('・') + 'データの配信完了を確認できていません。' : '';
+}
+
+export async function openHistory(key, { run, source = 'data_spatial' }, refresh = false) {
   const specs = SPEC[key];
+  const mapKey = [key, source, run].join('/');
+  if (refresh) {
+    for (const { name } of Object.values(specs)) catalogCache.delete(source + '/' + name + '/' + runPath(run));
+    mapRunCache.delete(mapKey);
+  }
   const [surfaceMeta, upperMeta] = await Promise.all([
     openMetadata(source, specs.surface, run), openMetadata(source, specs.upper, run),
   ]);
-  if (mixedCadence(key) && (!surfaceMeta || !upperMeta)) return {};
-  if (key === 'gfs' && upperMeta.variables.has('pressure_msl')) surfaceMeta.variables.add('pressure_msl');
+  if (key === 'ecmwf' && (!surfaceMeta || !upperMeta)) return {};
+  if (key === 'gfs' && upperMeta?.variables.has('pressure_msl')) surfaceMeta?.variables.add('pressure_msl');
   const pair = {};
   for (const [domain, meta] of Object.entries({ surface: surfaceMeta, upper: upperMeta })) {
     if (!meta) continue;
@@ -256,12 +287,13 @@ export async function openHistory(key, { run, source = 'data_spatial' }) {
     const missing = upper ? spec.levels.filter((level) => !runModel.levels[level]) : [];
     const archive = {
       source, missing, spec, meta,
-      amountHours: (end) => amountHours(runModel, end),
+      amountHours: (end) => amountHours(runModel, end, key),
       reason: (level, element) => unavailable(runModel, level, element),
       frame: (level, element, end) => archiveFrame(key, runModel, pair, level, element, end),
     };
     runModel.archive = archive;
-    if (!upper && meta.variables.has('precipitation')) {
+    const fullSurface = key !== 'gfs' || expectedTimes('gfs', run, false).length === meta.times.length;
+    if (!upper && fullSurface && meta.variables.has('precipitation') && meta.complete) {
       runModel.rain_series = {};
       archive.rainSeries = () => rainSeries(key, runModel);
     }
@@ -278,6 +310,8 @@ export async function openHistory(key, { run, source = 'data_spatial' }) {
         ? '可降水量は描画できません。地上の気温・湿度・海面更正気圧の組が揃っていません。' : '';
     if (!pair.surface.archive.pwReason) pair.surface.pw_series = {};
   }
+  if (key === 'gfs' && (pair.surface || pair.upper)) pair.missingData = gfsAvailability(run, pair);
+  if (refresh) await cached(mapRunCache, 8, mapKey, () => pair);
   return pair;
 }
 
@@ -685,8 +719,13 @@ function archiveFrame(key, model, pair, level, element, end) {
     try {
       if (element === 'pw') return await water(key, pair, end);
       const names = inputs(element);
-      const raw = await weatherGrid(key, model, names.map((field) => variable(field, level)), end);
+      const raw = element === 'rain' || showSnow ? await precipitationGrid(key, model, end)
+        : await weatherGrid(key, model, names.map((field) => variable(field, level)), end);
       if (!raw) return {};
+      if (showSnow && !raw.temperature_2m) {
+        if (element === 'rain_snow') return { rain: quantize(raw.precipitation, SURFACE.rain), snowUnavailable: true };
+        throw new Error('この予報時刻の地上気温がありません。');
+      }
       const packed = names.map((field) => quantize(raw[variable(field, level)], (level ? UPPER : SURFACE)[field]));
       const [first, second] = packed;
       if (!packed.every((values) => values.some((value) => value !== MISSING))) {
@@ -908,6 +947,12 @@ function calculateSnowFields(input) {
 
 const snowInputNames = (p) => [variable('upper_temperature', p), variable('height', p)];
 
+function precipitationGrid(key, surface, end) {
+  const names = ['precipitation', 'temperature_2m'].filter((name) => surface.archive.meta.variables.has(name));
+  const read = () => weatherGrid(key, surface, ['precipitation'], end);
+  return names.length === 2 ? weatherGrid(key, surface, names, end).catch(read) : read();
+}
+
 function snowLevels(upper) {
   return analysisLevels(upper.archive.spec)
     .filter((p) => snowInputNames(p).every((name) => upper.archive.meta.variables.has(name)));
@@ -922,10 +967,9 @@ export function upperSnowFrame(key, run, end) {
     }
     const levels = snowLevels(upper);
     if (!LEVELS.every((p) => levels.includes(p))) throw new Error('上層の気温と高度がそろっていません。');
-    const groundNames = ['precipitation', 'temperature_2m'].filter((name) => surface.archive.meta.variables.has(name));
-    if (!groundNames.includes('precipitation')) throw new Error('この予報時刻に降水量がありません。');
+    if (!surface.archive.meta.variables.has('precipitation')) throw new Error('この予報時刻に降水量がありません。');
     const [ground, air, elevation] = await Promise.all([
-      weatherGrid(key, surface, groundNames, end),
+      precipitationGrid(key, surface, end),
       weatherGrid(key, upper, levels.flatMap(snowInputNames), end),
       terrainElevation(key, surface.grid),
     ]);
@@ -1092,7 +1136,7 @@ export async function crossSectionFields(key, run, end, signal, { fullColumn = f
   ]);
   signal.throwIfAborted();
   return { surfaceGrid: surface.grid, upperGrid: upper.grid, levels, elevation, ground, air,
-    heightFactor: UPPER.height[4], rainHours: amountHours(surface, end), interpolated: times.length > 1 };
+    heightFactor: UPPER.height[4], rainHours: amountHours(surface, end, key), interpolated: times.length > 1 };
 }
 
 function specificHumidity(pressure, temperature, humidity) {

@@ -1,4 +1,4 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=surface-weather';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=partial-gfs';
 import {
   EDITABLE_LAYER_COLORS, heightContourInterval, hasHighlightedContours, highlightedContourLegend,
   HUMIDITY_INTERVAL, ISOBAR_INTERVAL, isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_SPEED_INTERVAL,
@@ -181,7 +181,7 @@ function hoverLayerName({ field, kind, name }, level) {
 }
 
 export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, current, formatTime, renderScale,
-  readFields, loadFields, loadPeriod, changed }) {
+  readFields, loadFields, loadPeriod, loadRainPreview, changed }) {
   const container = byId('layer-choices');
   const domainButtons = [...byId('layer-domains').querySelectorAll('[data-layer-domain]')];
   const levelSelect = byId('overlay-level');
@@ -613,14 +613,14 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   }
 
   function setRainPeriod(entry, start, end) {
-    const { series, forecast } = entry.load;
+    const { series } = entry.load;
     entry.rainEnd.replaceChildren(...series.times.slice(start + 1).map((time, i) => new Option(formatTime(time), start + 1 + i)));
     entry.rainEnd.value = String(end);
     entry.load.range = [start, end];
     const snowfall = entry.field === 'snow_total';
     const total = snowfall ? totalSnowfall : totalPrecipitation;
     entry.load.fields = { [entry.field]: total(series, start, end) };
-    const hours = (end - start) * forecast.interval;
+    const hours = (Date.parse(series.times[end]) - Date.parse(series.times[start])) / 3600000;
     entry.load.periodLabel = formatTime(series.times[start]) + '〜' + formatTime(series.times[end]) +
       ' JST · ' + hours + '時間積算' + (snowfall ? '（cm、推定）' : '（mm）');
   }
@@ -666,6 +666,15 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       if (requests.length === 4) break;
     }
     return requests;
+  }
+
+  function presetRequests(state, preset) {
+    const requests = new Map();
+    for (const { choice, domain, level } of preset.layers) {
+      const { request } = layerTarget({ ...choice, domain, level }, state);
+      if (request && !readFields(request)) requests.set([domain, level, request.element].join('/'), request);
+    }
+    return [...requests.values()];
   }
 
   function isWaiting(state) {
@@ -717,6 +726,13 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       const pending = { forecast, level, archiveEnd, controller, fields };
       entry.load = pending;
       if (!fields) {
+        if (entry.field === 'rain_snow_upper') {
+          loadRainPreview(forecast, state.key, archiveEnd).then((rain) => {
+            if (!rain || pending.fields || entry.load !== pending || !entry.row.isConnected) return;
+            pending.preview = { rain, snowUnavailable: true };
+            repaint();
+          }).catch(() => {});
+        }
         const loading = isPeriod
           ? loadPeriod(forecast, state.key, entry.field)
           : loadFields(request, state.key, controller?.signal);
@@ -739,16 +755,18 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
         });
       }
     }
-    if (!entry.load.fields) {
+    const fields = entry.load.fields ?? entry.load.preview;
+    if (!fields) {
       setStatus(entry, entry.load.failed || '読み込み中');
       return null;
     }
-    const view = mapLayerView(entry, layerAppearance(entry), state, target, entry.load.fields, entry.load.range);
+    const view = mapLayerView(entry, layerAppearance(entry), state, target, fields, entry.load.range);
     if (!view) {
       setStatus(entry, 'この予報時刻のデータなし');
       return null;
     }
-    setStatus(entry, entry.load.fields.snowUnavailable ? '降雪量は判定不能。降水量を表示' : entry.load.fields.weatherStatus ?? '');
+    setStatus(entry, !entry.load.fields && !entry.load.failed ? '降水量を先に表示 · 上空の降雪を計算中'
+      : fields.snowUnavailable ? '降雪量は判定不能。降水量を表示' : fields.weatherStatus ?? '');
     // Cached app versions still use name for the map tooltip.
     return {
       ...view, name, hoverName: hoverLayerName(entry, level), periodLabel: entry.load.periodLabel,
@@ -792,7 +810,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       upper && !upper.frames.some(({ end }) => end === state.end);
     return {
       ...appearance, id: entry.id, kind: entry.kind, element: entry.field, level, grid: fields.grid ?? forecast.grid,
-      frame: ['overlay', state.key, forecast.run, time, level, source?.sha256].join('/'),
+      frame: ['overlay', state.key, forecast.run, time, level, source?.sha256, fields.snowUnavailable ? 'rain-only' : ''].join('/'),
       fields, hideMissing: true, interpolated,
     };
   }
@@ -968,6 +986,6 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   }
 
   updateOrder();
-  return { prepare, captureMap, prefetchRequests, isWaiting, clearLayers, replaceOverlays, matchesPreset,
+  return { prepare, captureMap, prefetchRequests, presetRequests, isWaiting, clearLayers, replaceOverlays, matchesPreset,
     activeLayerNames, hasWeatherLayers: () => layers.length > 1 };
 }

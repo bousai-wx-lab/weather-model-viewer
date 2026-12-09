@@ -3,7 +3,7 @@ import { groundMap,loadElevation,paintImagery,pressureOverlay } from './volume-g
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, traceWind, volumeGrid } from './volume-data.js?v=parcel-wind';
-import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=fine-wind';
+import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=terrain-surface';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -61,7 +61,8 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     return (.23+get('height').valueAsNumber*.004)*initialView.lens;
   }
   function focusHeight() {
-    const h=surfaceHeight([view.lon,view.lat]);
+    const point=[view.lon,view.lat];
+    const h=surfaceHeight(point);
     const agl=get('height').valueAsNumber;
     const eye=view.mode==='eye', transition=view.pullback;
     const orbit=eye ? 0 : (transition?.blend ?? 1);
@@ -69,7 +70,16 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     view.distance=eye ? 0 : 2.15*Math.max(0,view.radius-(transition?.start ?? 0));
     // When pulling back from a skyward view, keep the eye above the terrain.
     const lift=Math.max(0,-Math.sin(view.pitch))*view.distance*1000/view.exaggeration;
-    view.focusHeight=(Number.isFinite(h) ? h : 0)+base+lift;
+    const ground=Number.isFinite(h) ? h : 0;
+    view.focusHeight=ground+base+lift;
+    if (eye || transition) {
+      for (const band of scene?.bands ?? []) {
+        const renderedHeight=band.terrainHeight?.(point);
+        if (!Number.isFinite(renderedHeight)) continue;
+        view.focusHeight=Math.max(view.focusHeight,renderedHeight+2+lift);
+        break;
+      }
+    }
     view.near=Math.max(clamp(agl/1e6,.0005,.012),view.distance*(.04/2.15));
   }
   function stopGround() {
@@ -456,12 +466,18 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       const band={grid:g,index,map,fallback,image,composite,weather,inner};
       target.bands.push(band);
       const elevation=world ? ()=>0 : point=>surfaceHeight(point)||0;
-      graphics.upload('terrain',terrainMesh(g,elevation,world ? 128 : 64),'TRIANGLES',index);
+      function uploadTerrain(subdivisions) {
+        const {vertices,heightAt}=terrainMesh(g,elevation,subdivisions);
+        band.terrainHeight=heightAt;
+        graphics.upload('terrain',vertices,'TRIANGLES',index);
+      }
+      uploadTerrain(world ? 128 : 64);
       if (!world) loadElevation(map,target.controller.signal).then(dem=>{
         if (scene!==target) return;
         band.dem=dem; places.invalidate();
-        graphics.upload('terrain',terrainMesh(g,elevation,index===0 ? 144 : 64),'TRIANGLES',index);
-        if (index===0) {focusHeight();uploadBuildings();readout();}
+        uploadTerrain(index===0 ? 144 : 64);
+        focusHeight();
+        if (index===0) {uploadBuildings();readout();}
         refresh();
       });
     }

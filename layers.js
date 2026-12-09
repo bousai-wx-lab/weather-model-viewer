@@ -248,6 +248,12 @@ export function isForecastTime(forecast, key, end) {
   if (!interpolatesUpper(key) || (mixedCadence(key) && !forecast.levels)) {
     return forecast.frames.some((frame) => frame.end === end);
   }
+  if (key === 'gfs' && forecast.archive) {
+    const frames = forecast.frames;
+    const next = frames.findIndex((frame) => frame.end >= end);
+    return next >= 0 && (frames[next].end === end || (next > 0 &&
+      Date.parse(frames[next].end) - Date.parse(frames[next - 1].end) === forecast.interval * HOUR));
+  }
   const hour = (Date.parse(end) - Date.parse(forecast.run)) / HOUR;
   return Number.isInteger(hour) && hour > 0 && Date.parse(end) <= Date.parse(forecast.frames.at(-1)?.end);
 }
@@ -260,7 +266,8 @@ export function mapFrames(forecast, key) {
   const start = Date.parse(run);
   const hours = (Date.parse(frames.at(-1)?.end) - start) / HOUR;
   return Array.from({ length: (Number.isFinite(hours) ? Math.floor(hours) : 0) + 1 }, (_, hour) =>
-    ({ end: new Date(start + hour * HOUR).toISOString().slice(0, 16) + 'Z' }));
+    ({ end: new Date(start + hour * HOUR).toISOString().slice(0, 16) + 'Z' }))
+    .filter(({ end }) => key !== 'gfs' || isForecastTime(forecast, key, end));
 }
 
 export function cellIndex(grid, [lon, lat]) {

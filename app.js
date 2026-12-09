@@ -1,9 +1,9 @@
 import { WeatherMap } from './map.js?v=surface-weather';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=external-models';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=precipitation-first';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=surface-weather';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-defaults';
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=external-models';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=partial-gfs';
 import { mixedCadence } from './forecast-models.js';
 
 const byId = (id) => document.getElementById(id);
@@ -54,10 +54,11 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=profile-levels');
+const archiveModule = () => import('./archive.js?v=partial-gfs');
 
 const DEFAULT_MODEL = 'msm';
-const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation'];
+const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation-upper'];
+const GROUND_SNOW_PRESET = WEATHER_PRESETS['surface-precipitation'];
 const pairedRuns = new WeakMap();
 let forecasts;
 let selectedPoint;
@@ -241,7 +242,7 @@ function createMapPane(number) {
   pane.stack = createLayerStack({
     byId: get, idPrefix: prefix, panel: controls, rowTemplate: byId('overlay-row-template'),
     repaint: () => paintSelectedFrame(pane), current: () => layerState(pane), formatTime: jst, renderScale,
-    readFields: readWeatherFields, loadFields: loadWeatherFields, loadPeriod,
+    readFields: readWeatherFields, loadFields: loadWeatherFields, loadPeriod, loadRainPreview: rainAtTime,
     changed: () => queueAdjacentFrames(pane),
   });
   const presets = get('weather-presets');
@@ -346,7 +347,10 @@ function setMapCount(count) {
   while (panes.length < count) {
     const pane = createMapPane(panes.length);
     panes.push(pane);
-    if (forecasts) reconcileModel(pane, activePane().requestedEnd);
+    if (forecasts) {
+      pane.stack.replaceOverlays(DEFAULT_PRESET.layers, DEFAULT_PRESET);
+      reconcileModel(pane, activePane().requestedEnd);
+    }
   }
   mapViewport.dataset.count = String(count);
   mapPanelChoice.hidden = count === 1;
@@ -518,6 +522,7 @@ function reconcileModel(pane, preferred = pane.requestedEnd) {
   if (ready) {
     showStatus(pane);
     changeTime(pane, preferredTimeIndex(pane.timeFrames, timeSyncTarget(pane) ?? preferred));
+    warmPrecipitationPresets(pane);
   } else {
     pane.index = 0;
     renderForecastSteps();
@@ -528,10 +533,18 @@ function reconcileModel(pane, preferred = pane.requestedEnd) {
   else renderAnalysisModes();
 }
 
+function archiveRunNotice(pane) {
+  const pair = pane.archives[pane.modelKey];
+  return (pair?.surface ?? pair?.upper)?.run === pane.model?.run ? pair?.missingData : '';
+}
+
 function showStatus(pane) {
   const { model, modelKey } = pane;
   if (!model) return;
-  if (model.archive && !Object.values(externalRuns.get(modelKey) ?? {}).includes(model)) {
+  const notice = archiveRunNotice(pane);
+  if (notice) {
+    setStatus(pane, notice, true);
+  } else if (model.archive && !Object.values(externalRuns.get(modelKey) ?? {}).includes(model)) {
     const source = model.archive.source;
     setStatus(pane, '過去予報 · ' + (source === 'data_spatial' ? '直近7日（data_spatial）' : '7日より前（data_run）'));
   } else if (model.run !== runOptions(pane)[0].run) {
@@ -695,9 +708,10 @@ function renderPaneTimeNote(pane) {
   const target = timeSyncTarget(pane);
   const note = pane.timeMatchNotice || (target && Date.parse(frame.end) !== Date.parse(target)
     ? '同期時刻 ' + jst(target) + ' JSTの予報なし' : '');
+  const message = [note, mapCount > 1 ? archiveRunNotice(pane) : ''].filter(Boolean).join(' ');
   const status = pane.get('map-time-note');
-  if (status.textContent !== note) status.textContent = note;
-  status.hidden = !note;
+  if (status.textContent !== message) status.textContent = message;
+  status.hidden = !message;
 }
 
 function followForecastTime(pane) {
@@ -878,6 +892,7 @@ function queueAdjacentFrames(pane) {
   const { timeFrames, index } = pane;
   const neighbors = [timeFrames[index + 1], timeFrames[index - 1]].filter(Boolean);
   pane.prefetchTimeout = setTimeout(async () => {
+    await pane.precipitationWarmup?.task;
     for (const { end } of neighbors) {
       if (token !== pane.drawVersion || pane.number >= mapCount || document.hidden) return;
       const requests = pane.stack.prefetchRequests({ ...state, end });
@@ -886,17 +901,36 @@ function queueAdjacentFrames(pane) {
   }, 180);
 }
 
+function warmPrecipitationPresets(pane) {
+  const state = layerState(pane);
+  if (!state || pane.number >= mapCount) return;
+  const { surface, upper } = state;
+  const end = state.end === state.run ? surface?.frames.find(frame => frame.end !== state.run)?.end : state.end;
+  if (!surface || !end) return;
+  const previous = pane.precipitationWarmup;
+  if (previous?.surface === surface && previous.upper === upper && previous.end === end) return;
+  const warmup = { surface, upper, end };
+  pane.precipitationWarmup = warmup;
+  const load = (preset) => Promise.allSettled(pane.stack.presetRequests({ ...state, end }, preset)
+    .map(request => loadWeatherFields(request, state.key)));
+  warmup.task = load(DEFAULT_PRESET).then(() => {
+    const current = layerState(pane);
+    if (pane.precipitationWarmup === warmup && pane.number < mapCount && current?.surface === surface) {
+      return load(GROUND_SNOW_PRESET);
+    }
+  });
+}
+
 async function rainAtTime(model, key, end) {
-  if (!model.archive) {
-    const position = model.frames.findIndex((frame) => frame.end === end);
-    if (position >= 0) return elementFrame(model, position, 'rain', emptyFields).rain;
-    if (model.rain_series) {
-      const series = await loadRainSeries(model, key).catch(() => null);
-      const index = series?.times.indexOf(end);
-      if (index > 0) {
-        const start = (index - 1) * series.gridSize;
-        return series.rain.subarray(start, start + series.gridSize);
-      }
+  if (model.archive) return (await model.archive.frame(undefined, 'rain', end)).rain;
+  const position = model.frames.findIndex((frame) => frame.end === end);
+  if (position >= 0) return elementFrame(model, position, 'rain', emptyFields).rain;
+  if (model.rain_series) {
+    const series = await loadRainSeries(model, key).catch(() => null);
+    const index = series?.times.indexOf(end);
+    if (index > 0) {
+      const start = (index - 1) * series.gridSize;
+      return series.rain.subarray(start, start + series.gridSize);
     }
   }
   const { mapFrame } = await archiveModule();
@@ -1502,7 +1536,8 @@ function renderRunControl(pane = activePane()) {
   for (const run of available) names.add(run.run);
   if (selection) names.add(selection);
   const days = [...names].sort().reverse();
-  const latestRun = days.find((run) => run !== missingRun);
+  const latestRun = (modelKey === 'gfs' ? externalRuns.get(modelKey)?.surface?.run : null) ??
+    days.find((run) => run !== missingRun);
   latestRunButton.value = latestRun ?? '';
   latestRunButton.disabled = !latestRun || pendingRun?.run === latestRun;
   const key = [modelKey, missingRun, ...days].join('/');
@@ -1673,7 +1708,8 @@ async function selectRun(pane, run) {
   stopPlayback(pane);
   const key = pane.modelKey;
   const available = runOptions(pane);
-  if (available.some((item) => item.run === run)) {
+  const retryPartial = Boolean(archiveRunNotice(pane)) && pane.model?.run === run;
+  if (!retryPartial && available.some((item) => item.run === run)) {
     const pair = pane.archives[key];
     const archived = pair?.surface?.run === run || pair?.upper?.run === run;
     pane.selectedRuns[key] = run === available[0]?.run && !archived ? '' : run;
@@ -1690,10 +1726,10 @@ async function selectRun(pane, run) {
   renderRunControl(pane);
   try {
     const { openHistory } = await archiveModule();
-    const pair = await openHistory(key, candidate);
+    const pair = await openHistory(key, candidate, key === 'gfs');
     if (pane.pendingRun !== request) return;
     if (!pair.surface && !pair.upper) {
-      pane.runProblem = jst(run) + ' JSTのデータは配信されていません。';
+      pane.runProblem = jst(run) + ' JSTの初期値は、取得元に利用できる予報データが見つかりません。';
       return;
     }
     pane.pendingRun = undefined;
@@ -1872,7 +1908,7 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=fine-wind');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=terrain-surface');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'), async (key, run, end, signal) =>
     (await archiveModule()).crossSectionFields(key, run, end, signal, { fullColumn:true }), municipalityAt, geographicNames);
   const { lon, lat } = pane.map.view;
