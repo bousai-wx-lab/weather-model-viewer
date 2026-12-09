@@ -14,7 +14,7 @@ const definitions = {
 };
 const modes = { wind: 'LINES', rain: 'POINTS', wet: 'TRIANGLES', freezing: 'TRIANGLES' };
 const initialView = { yaw: 0, pitch: .18, radius: 6, mode: 'eye', lens: 1.65 };
-const tokyoBayView = { lon: 139.79, lat: 35.57, yaw: .14, pitch: .18, radius: 18, mode: 'orbit', lens: 2.7 };
+const tokyoBayView = { lon: 139.86, lat: 35.56, yaw: .84, pitch: .19, height: 500 };
 const deg = 180 / Math.PI;
 function horizontalWind(u,v) {
   const speed=Math.hypot(u,v);
@@ -725,9 +725,10 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   get('north').onclick=()=>{ view.yaw=0; cameraChanged(); };
   function home() {
     const point=context.point;
-    view=point ? {...initialView,lon:point[0],lat:point[1]} : {...tokyoBayView};
+    const {height,...camera}=tokyoBayView;
+    view={...initialView,...(point ? {lon:point[0],lat:point[1]} : camera)};
     get('view').value=view.mode;
-    get('height').value=1500;
+    get('height').value=point ? 1500 : height;
     cameraChanged();
   }
   get('home').onclick=home;
