@@ -27,14 +27,14 @@
     },
     {
       "path": "app.js",
-      "bytes": 86094,
-      "sha256": "297321ed67ac2ece1115a64753471790fa15c2306e1cb121a7bc7b99b846b68f",
+      "bytes": 86086,
+      "sha256": "6cf5b8b8488b92a092e3e2280b73dddedb315e3b2c23265cc5521584b6201237",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
-      "bytes": 58337,
-      "sha256": "96b76641437375edcaed36e4a4c8504b09921a95645ea3ac9e7a6f3a2cfe2268",
+      "bytes": 58307,
+      "sha256": "2cc7a779c9e55893c0e5dfcc5f42f0dd951249c1b86aaea0cb9da226b1e7a9e9",
       "mime_type": "text/javascript"
     },
     {
@@ -99,8 +99,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 75888,
-      "sha256": "891d492e16192ad6038fb447480fb064b74b5582a706960b7793a5b2a64188f1",
+      "bytes": 75881,
+      "sha256": "9ffb8cf23d8178f76f2cf97d13083c08d118ca8a1896b76c8c2c30896c4230c8",
       "mime_type": "text/html"
     },
     {
@@ -249,8 +249,8 @@
     },
     {
       "path": "upper-snow.js",
-      "bytes": 4611,
-      "sha256": "fd56faf1f3d3f8757c733d78e21a117d292038c532d4ea7a40fee37d34a84c6b",
+      "bytes": 4890,
+      "sha256": "10c354834d169f797537843bd1f690f0cee8d2591b47e7f8ae1e1d2b3ae59b6c",
       "mime_type": "text/javascript"
     },
     {

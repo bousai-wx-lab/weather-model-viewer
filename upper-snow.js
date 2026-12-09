@@ -39,7 +39,7 @@ function coldArea(lower, upper) {
   return coldDepth * (1 - colder / 2);
 }
 
-export function precipitationFromProfile(rain, surfaceTemperature, profile) {
+export function precipitationFromProfile(rain, surfaceTemperature, profile, { atSurface = false } = {}) {
   if (rain === 0) return { snow: 0, phase: PHASE.NONE };
   if (!(rain > 0) || !profile) return { snow: MISSING, phase: MISSING };
   const { ground, above, belowLowestLevel } = profile;
@@ -48,7 +48,9 @@ export function precipitationFromProfile(rain, surfaceTemperature, profile) {
   if (temperature < MELTING) return { snow, phase: temperature < 1 ? PHASE.SNOW : PHASE.SLEET };
 
   const warmLevel = above.findIndex((point) => point.temperature >= MELTING);
-  if (ground.temperature <= 0 && warmLevel >= 0) {
+  const freezingGround = ground.temperature <= 0;
+  const marginalGround = atSurface && ground.temperature > 0 && ground.temperature <= MELTING;
+  if (warmLevel >= 0 && (freezingGround || marginalGround)) {
     // The nearest qualifying warm layer is the last potential melt on the way down.
     let area = 0;
     let lower = ground;
@@ -57,9 +59,9 @@ export function precipitationFromProfile(rain, surfaceTemperature, profile) {
       area += coldArea(lower, upper);
       lower = upper;
     }
-    if (area >= ICE_PELLET_AREA) return { snow, phase: PHASE.ICE_PELLETS };
-    if (belowLowestLevel) return { snow, phase: MISSING };
-    if (area > 0) return { snow, phase: PHASE.FREEZING_HIGH };
+    if (freezingGround && area >= ICE_PELLET_AREA) return { snow, phase: PHASE.ICE_PELLETS };
+    if (freezingGround && belowLowestLevel) return { snow, phase: MISSING };
+    if (area > 0) return { snow, phase: freezingGround ? PHASE.FREEZING_HIGH : PHASE.FREEZING_LOW };
   }
 
   // A corrected temperature of 2°C or more can reach rain without a warm layer
@@ -83,7 +85,7 @@ export function calculateUpperSnow({ grid, upperGrid, levels, air, elevation, he
       profile = precipitationProfileAtElevation(elevation[i], (level) => ({ height: at(level.height) * heightFactor,
         temperature: at(level.temperature) }), fields);
     }
-    const result = precipitationFromProfile(amount, fieldAt(temperature, i), profile);
+    const result = precipitationFromProfile(amount, fieldAt(temperature, i), profile, { atSurface: true });
     snow[i] = result.snow;
     phase[i] = result.phase;
   }

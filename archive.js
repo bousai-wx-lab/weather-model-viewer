@@ -1,5 +1,5 @@
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=surface-weather';
-import { calculateUpperSnow } from './upper-snow.js?v=section-precipitation-height';
+import { calculateUpperSnow } from './upper-snow.js?v=surface-icing';
 import { EXTERNAL_MODELS, amountHours, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=partial-gfs';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
@@ -931,7 +931,7 @@ function terrainElevation(key, grid) {
 
 function calculateSnowFields(input) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./upper-snow.js?v=section-precipitation-height', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./upper-snow.js?v=surface-icing', import.meta.url), { type: 'module' });
     function finish(callback, result) {
       clearTimeout(timeout);
       worker.terminate();
