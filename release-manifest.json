@@ -27,8 +27,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 86613,
-      "sha256": "1b67a01d0f223755f1505715ff0bf4b35c06612ea9ced7257c7e3e08dbf6aa55",
+      "bytes": 89114,
+      "sha256": "18ac30f5e66c620dbf51edcbb068bcfcd142963249065e5244bff7374bc5212e",
       "mime_type": "text/javascript"
     },
     {
@@ -99,8 +99,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 75889,
-      "sha256": "22de43daf79025069bb2eb460bdbb9ea29f40ced32f95c39cac221645afb7708",
+      "bytes": 76480,
+      "sha256": "e51c8ce1992c6f21dcc8527c37a4756cf51b567a91b02ce5d6b71b5b1e5ddcda",
       "mime_type": "text/html"
     },
     {
@@ -237,8 +237,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 61141,
-      "sha256": "8920cc8b086b7c1baea598305296517fbc881aaf063700c7c88141f6b1d0d102",
+      "bytes": 61852,
+      "sha256": "2bd63779e28726b7158cb1605b14e297771ae5775e262471864e781f00ef3d53",
       "mime_type": "text/css"
     },
     {

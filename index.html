@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=tool-forecast">
-  <script src="app.js?v=latest-initialization" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=initialization-alerts">
+  <script src="app.js?v=initialization-alerts" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -93,10 +93,14 @@
         <label class="field" id="run-label" for="run">初期値 <small>日本時間</small></label>
         <div class="run-picker">
           <button type="button" id="run" popovertarget="run-menu" aria-haspopup="listbox" aria-expanded="false"
-            aria-controls="run-menu" aria-labelledby="run-label run-value" aria-describedby="run-catalog-status" disabled>
+            aria-controls="run-menu" aria-labelledby="run-label run-value" aria-describedby="run-update run-catalog-status" disabled>
             <span id="run-value">読み込み中</span>
           </button>
           <button type="button" id="run-latest" aria-label="最新の初期値を選択" disabled>最新</button>
+        </div>
+        <div class="run-notifications">
+          <p id="run-update" class="hint run-update" role="status"></p>
+          <label class="run-sound"><input type="checkbox" id="run-sound" checked> 通知音</label>
         </div>
         <div popover="auto" role="listbox" tabindex="0" id="run-menu" aria-labelledby="run-label"></div>
         <p id="run-catalog-status" class="hint run-catalog-status" role="status" hidden></p>
@@ -734,6 +738,7 @@
     <p>降雪量（推定）は、対象時刻の地上2 m気温で求めた雪水比を降水量に掛けた値です。1.5℃までは高野（2013、雑誌『天気』60巻7号、式1）の式を使い、1.5℃から2℃までは雪水比をなめらかに0へ下げます。2℃以上は降雪なし「-」です。MSMは前1時間、GSMは前6時間の降水量を使います。「上空考慮」の計算では、公開対象の湖沼に国土地理院の基準水面標高を使います。降雪量を判定できない格子では、「降水＆降雪」の地図とツールチップに配信元の降水量を表示します。</p>
     <p>「降水＆降雪（地上雪水比）」は地上2 m気温、「降水＆降雪（上空考慮）」は実標高と上空の気温を使って降雪量を推定します。どちらも推定降雪量が正の格子は降雪量（cm）の色と白い点模様で示し、降雪がなく降水がある格子は「降水量」（mm）と同じ色で示します。判定に必要なデータが欠けた格子は着色しません。</p>
     <p>数値予報モデルの計算結果です。警報や防災情報は <a href="https://www.jma.go.jp/bosai/">気象庁の最新の発表</a> を確認してください。</p>
+    <p>ページを開くと使える最新の初期値を選びます。新しい初期値がそろうと、対象モデルと初期値欄が点灯します。画面を操作した後は「通知音」がオンなら音でも知らせます。見る初期値を変えるには、一覧から選ぶか「最新」を押してください。</p>
     <p>「初期値」のプルダウンから、配信元に残っている約3か月分の初期値を新しい順に選べます。直近7日間は時刻別データ（data_spatial）、それ以前は要素別データ（data_run）を読み込みます。古いMSMでは、配信がない気圧面と、可降水量を計算できない理由を表示します。期間総降水量の積算には、直近の初期値でも要素別の降水量データを使います。</p>
     <p>作図 Bousai Wx Lab。元データ 気象庁 GSM・MSM、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。拡大時の地図 <a href="https://maps.gsi.go.jp/development/vt.html">国土地理院の最適化ベクトルタイル</a>（海岸線・水域・境界を表示）。詳細地図・地形・航空写真は <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院「地理院タイル」</a>（標準地図・色別標高図・陰影起伏図・写真）を使用しています。色別標高図の海域部は海上保安庁海洋情報部の資料を使用して作成しています。標準地図の小縮尺にはGEBCO、海上保安庁、VMAP0に由来する資料を含みます。写真にはLandsat 8画像（GSI、TSIC、GEO Grid/AIST、米国地質調査所）、GEBCOの海底地形、およびNASA LP DAAC・USGS EROSの世界衛星モザイク画像を含みます。GRUS画像（© Axelspace）。広域地図の海岸線 <a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>。広域地図の県境 <a href="https://www.geoboundaries.org/">geoBoundaries</a> / <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>（<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL</a>）。</p>
   </dialog>

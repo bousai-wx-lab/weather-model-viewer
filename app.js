@@ -13,6 +13,8 @@ const latestRunButton = byId('run-latest');
 const runMenu = byId('run-menu');
 const runValue = byId('run-value');
 const runCatalogStatus = byId('run-catalog-status');
+const runUpdate = byId('run-update');
+const runSound = byId('run-sound');
 const timeControl = byId('time');
 const timeMode = byId('time-mode');
 const timeSync = byId('time-sync');
@@ -78,6 +80,10 @@ let mapGeometry;
 const runCatalogs = new Map();
 const sourceRuns = new Map();
 const sourcePending = new Map();
+const checkedRuns = new Map();
+const incomingRuns = new Map();
+let forecastRefresh;
+let runAudio;
 let runListKey;
 let runItems = [];
 let activeRunItem;
@@ -159,7 +165,7 @@ async function loadJson(url) {
 const ft = (frame, model) => Math.round((Date.parse(frame.end) - Date.parse(model.run)) / HOUR);
 const coords = ([lon, lat]) => lat.toFixed(3) + '°N  ' + lon.toFixed(3) + '°E';
 function latestReadyRun(key) {
-  const published = forecasts.models?.[key]?.run;
+  const published = forecasts?.models?.[key]?.run;
   const source = sourceRuns.get(key)?.surface.run;
   return source > (published ?? '') ? source : published;
 }
@@ -194,9 +200,7 @@ function runOptions(pane, domain) {
   }
   const available = domain === 'upper'
     ? includeSourceRun(forecasts.upper?.[key] ?? [], sourceRuns.get(key)?.upper) : surfaceRuns(key);
-  const archived = pane.archives[key]?.[domain];
-  if (!archived || available.some((run) => run.run === archived.run)) return available;
-  return [...available, archived];
+  return includeSourceRun(includeSourceRun(available, pane.archives[key]?.[domain]), pane.displayedRuns[key]?.[domain]);
 }
 function clonePaneMarkup(template, prefix) {
   const clone = template.cloneNode(true);
@@ -225,7 +229,7 @@ function createMapPane(number) {
   const pane = {
     number, get, canvas, area: get('map-area'), panel: get('map-panel'), side: '',
     hover: get('hover'), cursorMarker: get('map-peer-cursor'), views: [],
-    modelKey: panes[0]?.modelKey ?? DEFAULT_MODEL, selectedRuns: {}, archives: {}, timeFrames: [], index: 0,
+    modelKey: panes[0]?.modelKey ?? DEFAULT_MODEL, selectedRuns: {}, archives: {}, displayedRuns: {}, timeFrames: [], index: 0,
     drawVersion: 0, runProblem: '', statusMessage: 'データを読み込み中', statusWarning: false,
   };
   pane.map = new WeatherMap(canvas, get('map-annotations'), get('scale'), {
@@ -523,12 +527,19 @@ function reconcileModel(pane, preferred = pane.requestedEnd) {
   const { modelKey, selectedRuns } = pane;
   const target = selectedRuns[modelKey] || latestReadyRun(modelKey);
   pane.model = runOptions(pane).find(({ run }) => run === target);
-  const domains = pane.model ? ['surface', 'upper'].map((domain) => overlayForecast(pane, domain)).filter(Boolean) : [];
-  pane.timeFrames = forecastFrames(domains, modelKey);
+  const surface = overlayForecast(pane, 'surface');
+  const upper = overlayForecast(pane, 'upper');
+  pane.timeFrames = forecastFrames([surface, upper].filter(Boolean), modelKey);
   pane.timeMatchNotice = '';
   const ready = pane.timeFrames.length > 0;
   pane.get('weather-presets').disabled = !ready;
   if (ready) {
+    selectedRuns[modelKey] = target;
+    pane.displayedRuns[modelKey] = { surface, upper };
+    if (target >= incomingRuns.get(modelKey)) {
+      incomingRuns.delete(modelKey);
+      renderRunNotice();
+    }
     showStatus(pane);
     changeTime(pane, preferredTimeIndex(pane.timeFrames, timeSyncTarget(pane) ?? preferred));
     warmPrecipitationPresets(pane);
@@ -1536,8 +1547,60 @@ function catalogRuns(key) {
   return new Map([...(runs?.upper ?? []), ...(runs?.surface ?? [])]);
 }
 
+function renderRunNotice() {
+  const key = activePane().modelKey;
+  for (const model of Object.keys(MODEL)) byId(model).toggleAttribute('data-new-run', incomingRuns.has(model));
+  runControl.toggleAttribute('data-new-run', incomingRuns.size > 0);
+  latestRunButton.toggleAttribute('data-new-run', incomingRuns.has(key));
+  const message = incomingRuns.size ? '新しい初期値 ' + [...incomingRuns]
+    .map(([model, run]) => MODEL[model].label + (model === key ? ' ' + jst(run) + ' JST' : '')).join('、') : '';
+  if (runUpdate.textContent !== message) runUpdate.textContent = message;
+}
+
+function recordReadyRun(key) {
+  const run = latestReadyRun(key) ?? '';
+  const previous = checkedRuns.get(key);
+  if (previous !== undefined && run <= previous) return false;
+  checkedRuns.set(key, run);
+  if (previous === undefined || shownPanes().some((pane) => pane.modelKey === key && pane.model?.run >= run)) return false;
+  incomingRuns.set(key, run);
+  return true;
+}
+
+function enableRunSound(event) {
+  if (!event.isTrusted || !runSound.checked || runAudio?.state === 'running') return;
+  const AudioContextClass = window.AudioContext ?? window.webkitAudioContext;
+  if (!AudioContextClass) return;
+  try {
+    runAudio ??= new AudioContextClass();
+    runAudio.resume().catch(() => {});
+  } catch { /* The visual notification remains available. */ }
+}
+
+function playRunSound() {
+  if (!runSound.checked || runAudio?.state !== 'running') return;
+  const start = runAudio.currentTime;
+  const tone = runAudio.createOscillator();
+  const volume = runAudio.createGain();
+  tone.frequency.setValueAtTime(660, start);
+  tone.frequency.setValueAtTime(880, start + .12);
+  volume.gain.setValueAtTime(0, start);
+  volume.gain.linearRampToValueAtTime(.09, start + .02);
+  volume.gain.linearRampToValueAtTime(0, start + .28);
+  tone.connect(volume).connect(runAudio.destination);
+  tone.addEventListener('ended', () => {
+    tone.disconnect();
+    volume.disconnect();
+  }, { once: true });
+  tone.start(start);
+  tone.stop(start + .28);
+}
+
+for (const event of ['click', 'keydown']) document.addEventListener(event, enableRunSound, { capture: true });
+
 function renderRunControl(pane = activePane()) {
   if (!forecasts || pane !== activePane()) return;
+  renderRunNotice();
   const { modelKey, model, pendingRun, runProblem, selectedRuns } = pane;
   const catalog = runCatalogs.get(modelKey);
   const selection = pendingRun?.run ?? model?.run ?? selectedRuns[modelKey] ?? '';
@@ -1692,20 +1755,10 @@ function loadRunCatalog(key) {
   return entry.pending;
 }
 
-function refreshSourceRun(key) {
+function refreshSourceRun(key, known = latestReadyRun(key)) {
   if (sourcePending.has(key)) return sourcePending.get(key);
-  const job = archiveModule().then(({ latestSourceRun }) => latestSourceRun(key, latestReadyRun(key))).then((pair) => {
-    if (pair.surface && pair.upper && pair.surface.run > (latestReadyRun(key) ?? '')) sourceRuns.set(key, pair);
-    const latest = latestReadyRun(key);
-    for (const pane of panes) {
-      if (pane.modelKey === key && !pane.selectedRuns[key] && !pane.pendingRun &&
-          !playingMaps.has(pane) && latest && pane.model?.run !== latest) reconcileModel(pane);
-    }
-    if (activePane().modelKey === key) renderRunControl();
-  }).catch(() => {
-    if (!latestReadyRun(key)) for (const pane of panes.filter(pane => pane.modelKey === key && !pane.pendingRun)) {
-      setStatus(pane, '地上・上層のそろった初期値を取得できませんでした。', true);
-    }
+  const job = archiveModule().then(({ latestSourceRun }) => latestSourceRun(key, known)).then((pair) => {
+    if (pair.surface && pair.upper && pair.surface.run > (latestReadyRun(key) ?? known ?? '')) sourceRuns.set(key, pair);
   }).finally(() => sourcePending.delete(key));
   sourcePending.set(key, job);
   return job;
@@ -1725,7 +1778,7 @@ async function selectRun(pane, run) {
   if (!retryPartial && available.some((item) => item.run === run)) {
     const pair = pane.archives[key];
     const archived = pair?.surface?.run === run || pair?.upper?.run === run;
-    pane.selectedRuns[key] = run === latestReadyRun(key) ? '' : run;
+    pane.selectedRuns[key] = run;
     reconcileModel(pane, archived ? run : pane.requestedEnd);
     return;
   }
@@ -1848,7 +1901,13 @@ for (const key of Object.keys(MODEL)) {
     stopPlayback(pane);
     pane.modelKey = key;
     reconcileModel(pane);
-    refreshSourceRun(key);
+    if (!pane.model && !pane.selectedRuns[key]) refreshSourceRun(key).then(() => {
+      if (pane.modelKey === key && !pane.selectedRuns[key] && !pane.pendingRun) reconcileModel(pane);
+    }).catch(() => {
+      if (pane.modelKey === key && !pane.model && !pane.pendingRun) {
+        setStatus(pane, '地上・上層のそろった初期値を取得できませんでした。', true);
+      }
+    });
   });
 }
 runControl.addEventListener('keydown', (event) => {
@@ -1859,11 +1918,8 @@ runControl.addEventListener('keydown', (event) => {
 runControl.addEventListener('focus', () => { if (forecasts) loadRunCatalog(activePane().modelKey); });
 latestRunButton.addEventListener('click', () => {
   const pane = activePane();
-  cancelRunSelection(pane);
-  stopPlayback(pane);
-  pane.selectedRuns[pane.modelKey] = '';
-  reconcileModel(pane);
-  refreshSourceRun(pane.modelKey);
+  const latest = latestReadyRun(pane.modelKey);
+  if (latest) selectRun(pane, latest);
 });
 timeSync.addEventListener('click', () => {
   clearTimeout(seekTimeout);
@@ -2010,42 +2066,46 @@ playSpeed.addEventListener('change', () => {
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopPlayback();
+  else updateForecast();
 });
 window.addEventListener('blur', () => syncMapCursor());
 byId('close-point').addEventListener('click', () => clearPoint(true));
 byId('help-open').addEventListener('click', () => help.showModal());
 byId('help-close').addEventListener('click', () => help.close());
 
-async function updateForecast() {
-  if (document.hidden || playback) return;
-  for (const key of new Set(shownPanes().map(pane => pane.modelKey))) refreshSourceRun(key);
-  loadRunCatalog(activePane().modelKey);
-  try {
-    const latest = await loadJson('data/forecast.json');
-    if (playback || document.hidden) return;
-    const changed = JSON.stringify(latest.upper) !== JSON.stringify(forecasts.upper) || Object.keys(MODEL).some((key) =>
+function updateForecast() {
+  if (!forecasts || forecastRefresh) return forecastRefresh;
+  const models = Object.keys(MODEL);
+  const published = loadJson('data/forecast.json').then((latest) => {
+    const changed = JSON.stringify(latest.upper) !== JSON.stringify(forecasts.upper) || models.some((key) =>
       runSignature(latest.models[key]) !== runSignature(forecasts.models[key]) ||
       (latest.history?.[key] ?? []).map(runSignature).join() !==
         (forecasts.history?.[key] ?? []).map(runSignature).join(),
     );
-    if (changed) {
-      forecasts = latest;
-      for (const pane of panes) if (!pane.pendingRun) reconcileModel(pane);
-    } else {
-      for (const pane of panes) showStatus(pane);
-    }
-  } catch {
-    for (const pane of panes) setStatus(pane, '更新を確認できないため、取得済みのデータを表示中', true);
-  }
+    if (changed) forecasts = latest;
+  });
+  forecastRefresh = Promise.allSettled([published, ...models.map((key) => refreshSourceRun(key))]).then((results) => {
+    const arrivals = models.map((key, index) => results[index + 1].status === 'fulfilled' || latestReadyRun(key)
+      ? recordReadyRun(key) : false);
+    renderRunControl();
+    loadRunCatalog(activePane().modelKey);
+    if (arrivals.includes(true)) playRunSound();
+  }).finally(() => { forecastRefresh = undefined; });
+  return forecastRefresh;
 }
 
-Promise.all([loadJson('boundaries.json'), loadJson('data/forecast.json')]).then(([geometry, data]) => {
+const initialForecast = loadJson('data/forecast.json').then(async (data) => {
+  await refreshSourceRun(DEFAULT_MODEL, data.models?.[DEFAULT_MODEL]?.run).catch(() => {});
+  return data;
+});
+Promise.all([loadJson('boundaries.json'), initialForecast]).then(([geometry, data]) => {
   mapGeometry = geometry;
   for (const pane of panes) pane.map.setGeometry(geometry);
   forecasts = data;
+  recordReadyRun(DEFAULT_MODEL);
   panes[0].stack.replaceOverlays(DEFAULT_PRESET.layers, DEFAULT_PRESET);
   for (const pane of panes) reconcileModel(pane);
-  refreshSourceRun(activePane().modelKey);
+  updateForecast();
   if (timeSyncEnabled() && !sharedForecastEnd) setForecastTime(activePane(), activePane().index);
   setInterval(updateForecast, 5 * 60 * 1000);
 }).catch(() => {
