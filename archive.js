@@ -302,7 +302,7 @@ function unavailable(model, level, element) {
 
 function sourceRead(request) {
   if (!worker) {
-    worker = new Worker(new URL('./om-codec/worker.js', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./om-codec/worker.js?v=regional-range', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data: { id, fields, error } }) => {
       const pending = requests.get(id);
       if (!pending) return;

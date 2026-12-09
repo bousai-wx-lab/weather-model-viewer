@@ -8,6 +8,7 @@ const blockSize = 65536;
 const wholeFiles = new Map();
 const blocks = new Map();
 const lengths = new Map();
+const regionalLimit = 12000000;
 
 function cached(cache, limit, key, load) {
   const value = cache.get(key) ?? load();
@@ -28,7 +29,14 @@ async function fetchObject(path, options) {
 }
 
 function backend(path, whole) {
-  if (!objectPath.test(path) && !regionalPath.test(path)) throw new Error('Invalid OM object path');
+  const regional = regionalPath.test(path);
+  if (!objectPath.test(path) && !regional) throw new Error('Invalid OM object path');
+  const completeRegional = () => cached(wholeFiles, 5, path, async () => {
+    const response = await fetchObject(path);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length < 20 || bytes.length > regionalLimit) throw new Error('Invalid regional OM file size');
+    return bytes;
+  });
   if (whole) {
     const buffer = () => cached(wholeFiles, 5, path, async () => {
       const response = await fetchObject(path);
@@ -45,6 +53,18 @@ function backend(path, whole) {
   }
   async function count() {
     return cached(lengths, 64, path, async () => {
+      if (regional) {
+        // Pages can gzip HEAD responses while returning uncompressed ranges.
+        // Only Content-Range describes the byte length seen by the decoder.
+        const response = await fetchObject(path, { headers: { Range: 'bytes=0-0' } });
+        const match = /^bytes 0-0\/(\d+)$/.exec(response.headers.get('content-range') ?? '');
+        if (response.status === 206 && match && !response.headers.get('content-encoding')) {
+          const length = Number(match[1]);
+          if (length >= 20 && length <= regionalLimit && (await response.arrayBuffer()).byteLength === 1) return length;
+        }
+        if (!response.bodyUsed) await response.body?.cancel();
+        return (await completeRegional()).length;
+      }
       const response = await fetchObject(path, { method: 'HEAD' });
       const length = Number(response.headers.get('content-length'));
       if (length < 20 || length > (path.includes('ecmwf_ifs') || path.includes('ncep_gfs') ? 3500000000 : 60000000)) {
@@ -56,6 +76,7 @@ function backend(path, whole) {
   async function getBytes(offset, size) {
     const length = await count();
     if (offset < 0 || size <= 0 || offset + size > length) throw new Error('Invalid OM byte range');
+    if (regional && wholeFiles.has(path)) return (await completeRegional()).subarray(offset, offset + size);
     const first = Math.floor(offset / blockSize);
     const last = Math.floor((offset + size - 1) / blockSize);
     const requests = [];
@@ -64,10 +85,12 @@ function backend(path, whole) {
       const to = Math.min(length, from + blockSize) - 1;
       requests.push(cached(blocks, 192, path + ':' + block, async () => {
         const response = await fetchObject(path, { headers: { Range: 'bytes=' + from + '-' + to } });
-        if (regionalPath.test(path) && response.status === 200) {
-          const whole = new Uint8Array(await response.arrayBuffer());
-          if (whole.length !== length || length > 12000000) throw new Error('Invalid regional OM file size');
-          return whole.subarray(from, to + 1);
+        if (regional && (response.status !== 206 || response.headers.get('content-encoding') ||
+            response.headers.get('content-range') !== 'bytes ' + from + '-' + to + '/' + length)) {
+          await response.body?.cancel();
+          const bytes = await completeRegional();
+          if (bytes.length !== length) throw new Error('Invalid regional OM file size');
+          return bytes.subarray(from, to + 1);
         }
         if (response.status !== 206 || response.headers.get('content-range') !== 'bytes ' + from + '-' + to + '/' + length) {
           throw new Error('Unexpected response to OM byte range');
