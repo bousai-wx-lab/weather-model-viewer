@@ -1135,7 +1135,9 @@ export async function crossSectionFields(key, run, end, signal, { fullColumn = f
     weatherGrid(key, upper, airNames, end),
   ]);
   signal.throwIfAborted();
-  return { surfaceGrid: surface.grid, upperGrid: upper.grid, levels, elevation, ground, air,
+  // Open-Meteo marks sea cells with -999 in its model elevation grids.
+  const terrain = fullColumn ? elevation.map(height => height <= -999 ? 0 : height) : elevation;
+  return { surfaceGrid: surface.grid, upperGrid: upper.grid, levels, elevation: terrain, ground, air,
     heightFactor: UPPER.height[4], rainHours: amountHours(surface, end, key), interpolated: times.length > 1 };
 }
 
