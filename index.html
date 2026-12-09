@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=volume-observer">
-  <script src="app.js?v=fine-wind" type="module"></script>
+  <script src="app.js?v=external-models" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -87,6 +87,8 @@
         <div class="segmented" role="group" aria-labelledby="model-label">
           <button id="msm" type="button" aria-pressed="true">MSM</button>
           <button id="gsm" type="button" aria-pressed="false">GSM</button>
+          <button id="ecmwf" type="button" aria-pressed="false">ECMWF</button>
+          <button id="gfs" type="button" aria-pressed="false">GFS</button>
         </div>
         <label class="field" id="run-label" for="run">初期値 <small>日本時間</small></label>
         <div class="run-picker">
@@ -664,6 +666,9 @@
     <p>地図はドラッグで移動し、ホイールやピンチで拡大縮小できます。ヘッダーの |&lt; と &gt;| は最初・最後の予報時刻、3h&lt; と &gt;3h は予報がある場合に3時間前・後へ移動します。スライダーや左右キーでも時刻を切り替えられます。地図をクリックまたはタップすると、表示中の気象レイヤーを、最も近い格子の時系列で表示します。</p>
     <p>「Tools」のマルチビューで最大3枚の地図を並べられます。左の操作パネル上部の細い線で対象を選ぶと、その地図のモデルと初期値を設定できます。2画面では、地図の時刻表示横の取っ手をもう一方へドラッグするかクリックすると、左右を入れ替えられます。「Sync」がオンの間は、全画面の予報対象時刻が連動します。同じ時刻の配信がない地図には、最も近い予報と同期先の時刻を表示します。ヘッダーの前・次、再生・停止は常に全画面に適用されます。「Sync」をオフにすると、各地図がそれぞれの時刻から進みます。地図内の矢印と再生・停止は、その地図だけを操作します。「Match」は、同じ初期値とFTの予報がある地図を1枚目に揃えます。地図の位置と拡大率は連動します。比較表示では各地図の上部に有効な気象レイヤーが並びます。マウスを地図に置くと、各地図が表示している予報の値を同じ地点で確認できます。ほかの地図には青灰色の目印も出ます。操作パネルは「‹」で折りたたみ、画面左端の「›」で開けます。地図が収まらないときは、下のバーを横に動かしてください。</p>
     <p>FT0はモデルの計算開始時刻です。直前の時間幅が必要な降水量・降雪量・短波日射量などはFT0で着色しません。MSMの地図は1時間ごとに選べます。高層データの間は前後の3時間値から時間内挿し、片側が欠ける格子は欠測とします。GSMは地上・高層ともに6時間ごとの配信値を表示します。</p>
+    <p>ECMWF IFSは地上約9 km（Open-Meteo）、上層0.1°（ECMWF Open Data）です。降水量は90時間先まで1時間ごと、144時間先まで3時間ごと、以降の配信がある初期値では6時間ごとです。上層は144時間先まで3時間値、以降は6時間値を1時間刻みに内挿します。</p>
+    <p>GFSは地上約13 km、上層0.25°です。海面更正気圧には0.25°のデータを使います。降水量は120時間先まで1時間ごと、以降は3時間ごと。上層は3時間値を1時間刻みに内挿します。</p>
+    <p>ECMWFの表示はEuropean Centre for Medium-Range Weather Forecasts（ECMWF）のデータと製品に基づきます。GFSの元データはNOAA/NCEPです。Bousai Wx Labが日本周辺へ切り出し、単位換算・補間・作図を行っています。<a href="https://www.ecmwf.int/en/forecasts/datasets/open-data">ECMWF Open Data</a>、<a href="https://registry.opendata.aws/open-meteo/">Open-Meteo on AWS</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）。ECMWFはデータの誤り、欠落、可用性や利用に伴う損失・損害について責任を負いません。</p>
     <p>Surfaceの「降雪（地上雪水比）」はモデルの地上2 m気温を、「降雪（上空考慮）」は実標高に補間した上層気温と、それより上で最も高い気温のうち高い方を使います。どちらも同じ雪水比の式による推定です。「降水相」は上下の気温分布と地上2 m気温から雨・雪・みぞれ・着氷性の雨（低／高）・凍雨を推定します。着氷性の雨と凍雨を分ける寒気層の面積は暫定基準です。降水なしの格子と判定に必要なデータが欠ける格子は着色しません。実標高は<a href="https://maps.gsi.go.jp/development/hyokochi.html">国土地理院の標高タイル（DEMGM）</a>を予報格子に加工しています。標高が欠ける格子のうち、<a href="https://maps.gsi.go.jp/development/vt.html">国土地理院最適化ベクトルタイル</a>またはNatural Earthで海域と判定した格子は0 mとします。</p>
     <p>「Tools」から「Draw（作図）」を開きます。「曲線」または「前線」を選び、地図に点を置いて、終点のダブルクリックか「確定」で仕上げます。始点を押すと閉じた線になります。「選択」や別の道具に切り替えると、2点以上置いた線は地図に残ります。線を選ぶと、作図バーや右クリックから頂点を編集できます。寒冷前線の三角は描く順番にかかわらず既定で線の下側（垂直な箇所は右側）に付きます。「記号の側を反転」で、前線記号の向きを手動で変えられます。</p>
     <p>楕円と四角はドラッグで描き、Shiftを押しながら描くと真円・正方形になります。図形をドラッグして移動し、枠のハンドルで拡大・縮小できます。角のハンドルではShiftで縦横比を保ち、OptionまたはCtrlで中心を保ちます。選んだ図形の線や塗りを変えられます。作図バーの「削除」またはDeleteキーで消せます。作図は画面ごとに保持され、ページを再読み込みすると消えます。</p>

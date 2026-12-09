@@ -788,7 +788,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const time = isPeriod ? range.join('-') : state.end;
     const upper = state.upper;
     const usesUpperAir = entry.domain !== 'surface' || (usesUpperSnow(entry.field) && !fields.snowUnavailable);
-    const interpolated = state.key === 'msm' && !isPeriod && usesUpperAir &&
+    const interpolated = state.key !== 'gsm' && !isPeriod && usesUpperAir &&
       upper && !upper.frames.some(({ end }) => end === state.end);
     return {
       ...appearance, id: entry.id, kind: entry.kind, element: entry.field, level, grid: fields.grid ?? forecast.grid,
@@ -897,7 +897,8 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       const level = Number(entry.level) || undefined;
       const filled = entry.kind === 'raster' && (entry.fillToggle?.checked ?? true);
       const scale = filled ? elementScale(entry.field, level) : null;
-      const interval = state?.[entry.domain]?.interval;
+      const forecast = state?.[entry.domain];
+      const interval = forecast?.archive?.amountHours?.(state.end) ?? forecast?.interval;
       const detail = describe(entry, { level, interval, scale, periodLabel: views[i]?.periodLabel });
       const status = entry.status.textContent || (initialFrame && needsElapsedTime(entry.field) ? 'FT0では描画なし' : '');
       return [{ entry, level, detail, status, scale }];

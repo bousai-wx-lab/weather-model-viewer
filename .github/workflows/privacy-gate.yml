@@ -46,7 +46,7 @@ jobs:
   build-pages-artifact:
     needs: verify-public-surface
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 36
     permissions:
       contents: read
     env:
@@ -75,7 +75,11 @@ jobs:
             echo 'Verified runtime installation failed' >&2
             exit 1
           fi
-          if ! "$RUNNER_TEMP/weather-runtime/bin/python" -B scripts/forecast.py --output "$RUNNER_TEMP/forecast.json" --commit "$RELEASE_SHA"; then
+          python="$RUNNER_TEMP/weather-runtime/bin/python"
+          ifs_run="$("$python" -B scripts/ifs_upper.py --check-update)" || ifs_run=''
+          force=()
+          if [ -n "$ifs_run" ]; then force=(--force); fi
+          if ! "$python" -B scripts/forecast.py --output "$RUNNER_TEMP/forecast.json" --commit "$RELEASE_SHA" "${force[@]}"; then
             echo 'Forecast verification failed' >&2
             exit 1
           fi
@@ -84,7 +88,18 @@ jobs:
             echo 'publish=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if ! python3 -B scripts/package_pages.py "$RUNNER_TEMP/forecast.json" "$RUNNER_TEMP/artifact.tar" "$RELEASE_SHA"; then
+          if [ -n "$ifs_run" ]; then
+            if ! ldconfig -p | awk '$1 == "libaec.so.0" { found=1 } END { exit !found }'; then
+              sudo apt-get -qq update && sudo apt-get -qq install -y libaec0
+            fi
+            if ! "$python" -B scripts/ifs_upper.py --run "$ifs_run" --output "$RUNNER_TEMP" >/dev/null 2>&1; then
+              echo 'New ECMWF upper-air data was not ready; keeping the previously verified dataset'
+              "$python" -B scripts/ifs_upper.py --keep-published --output "$RUNNER_TEMP"
+            fi
+          else
+            "$python" -B scripts/ifs_upper.py --keep-published --output "$RUNNER_TEMP"
+          fi
+          if ! "$python" -B scripts/package_pages.py "$RUNNER_TEMP/forecast.json" "$RUNNER_TEMP/artifact.tar" "$RELEASE_SHA"; then
             echo 'Pages artifact verification failed' >&2
             exit 1
           fi

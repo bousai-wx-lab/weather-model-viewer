@@ -536,7 +536,10 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     location.title = location.textContent;
     updateLocation(context.point);
     get('profile-interpolation').hidden = false;
-    get('profile-interpolation').textContent = context.interval > 1
+    get('profile-interpolation').textContent = context.mixedCadence
+      ? '上層は前後の配信値から1時間ごとに内挿。降水量は直前' +
+        (context.mixedCadence === 'ecmwf' ? '1・3・6' : '1・3') + '時間の積算量。'
+      : context.interval > 1
       ? '地上・高層ともに' + context.interval + '時間ごとの配信値を表示。'
       : '高層は前後の3時間値から1時間刻みに内挿。';
     groups = {};

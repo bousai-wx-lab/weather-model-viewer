@@ -3,8 +3,8 @@
   "files": [
     {
       "path": ".github/workflows/privacy-gate.yml",
-      "bytes": 4618,
-      "sha256": "136ff9c12ef2303faf4bc9530c345a4776d790602431602fd49fc86d834044d3",
+      "bytes": 5482,
+      "sha256": "fdbc4f3daa557b10369721eab1db2f8bf70800f6f2a82233b6883fe66e4e07ac",
       "mime_type": "application/yaml"
     },
     {
@@ -21,20 +21,20 @@
     },
     {
       "path": "README.md",
-      "bytes": 9344,
-      "sha256": "eb8aeb710de0c645d595007dd928fcbe488355c150b0364d29766005fb5dca2c",
+      "bytes": 11071,
+      "sha256": "763f7b7e45a1b953568a91d9e80e02ea681f247563777cbba850e5014ef89c46",
       "mime_type": "text/markdown"
     },
     {
       "path": "app.js",
-      "bytes": 82346,
-      "sha256": "e4920e57e94ad0364fcdbb646eca86b3995d8ab5134ef04ac7a244b1bf0086d1",
+      "bytes": 83687,
+      "sha256": "2281cf36b2a20db11b02d85f51aef10c5f25109c2e03e4bcca411fa0f3b7f003",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
-      "bytes": 46809,
-      "sha256": "e9ea810190dab014c9652cee240d505d91e903c6b286a5c774c401e814b71fe9",
+      "bytes": 55244,
+      "sha256": "bdc9c0749844345dee6bdc7bf51c466fe712a8ac635963a2ea719e8a47d65d67",
       "mime_type": "text/javascript"
     },
     {
@@ -86,6 +86,12 @@
       "mime_type": "text/javascript"
     },
     {
+      "path": "forecast-models.js",
+      "bytes": 2750,
+      "sha256": "fd534b87aac079ad9a60d768f181597695ad2f358dfcb57c9c44d2071e03a44e",
+      "mime_type": "text/javascript"
+    },
+    {
       "path": "index-grid.js",
       "bytes": 3353,
       "sha256": "fb09daadd02a977a0e23ff9e42af228f4a479c77c73416a84d116047c62075ed",
@@ -93,20 +99,20 @@
     },
     {
       "path": "index.html",
-      "bytes": 73493,
-      "sha256": "7ae15917e852a4537f64a0d90f76d8061adb28f9aa1700e9d89ed929fa1f6b84",
+      "bytes": 74862,
+      "sha256": "0575cd8a3295f2c361711127471810993349ffe18bd573cf337d1ced6c048106",
       "mime_type": "text/html"
     },
     {
       "path": "layer-stack.js",
-      "bytes": 44379,
-      "sha256": "2b543cde9386c9e63e449152614b25978aad94b53c36cc2161b4799cdc76a89b",
+      "bytes": 44459,
+      "sha256": "694d1e4273cf60a412a1c3d66124e44bd67d127647bbafe51a0530bce2cf3fb5",
       "mime_type": "text/javascript"
     },
     {
       "path": "layers.js",
-      "bytes": 32224,
-      "sha256": "f2aab13cf447f3b31915af3d2e051a22681669bd557a9a8b718a95a5d599b139",
+      "bytes": 32423,
+      "sha256": "b5619719e3b66d73b47c1f86f879736b08004b675cb554fd3685a898fb27d46b",
       "mime_type": "text/javascript"
     },
     {
@@ -141,8 +147,8 @@
     },
     {
       "path": "om-codec/worker.js",
-      "bytes": 6932,
-      "sha256": "318bcb297ba571c74c4183ea43599793ea402e940a532ddc8f28dcfb540724f6",
+      "bytes": 9956,
+      "sha256": "62aeb3df4787831aca0a5d54fc512b390fe84f61bd165c44d56a6134dacae591",
       "mime_type": "text/javascript"
     },
     {
@@ -153,8 +159,8 @@
     },
     {
       "path": "point-profile.js",
-      "bytes": 70239,
-      "sha256": "34d0161869f66c2187697c3be1c9d01d61b8fd04d633532c6b5e9057c29f3815",
+      "bytes": 70450,
+      "sha256": "f4f1c4621bdc46c6deaa256da8b81774ba959b1e2d0b5341f9b8453a9331163d",
       "mime_type": "text/javascript"
     },
     {
@@ -165,8 +171,8 @@
     },
     {
       "path": "release-allowlist.json",
-      "bytes": 4119,
-      "sha256": "57620cca0d125a0864df906c7c651ee2cb9cf73ce9a8e328b41da58cb7bd816a",
+      "bytes": 4216,
+      "sha256": "e9f87dfcf9300699dd4d2a72ef80a2542ffbe32c3a52ae7dc8bad721ce4965e7",
       "mime_type": "application/json"
     },
     {
@@ -182,9 +188,15 @@
       "mime_type": "text/x-python"
     },
     {
+      "path": "scripts/ifs_upper.py",
+      "bytes": 15295,
+      "sha256": "a7ff1c6bd9cffc27a94c2b389838bdade5de3b0b092070b220ba21e923f1b657",
+      "mime_type": "text/x-python"
+    },
+    {
       "path": "scripts/package_pages.py",
-      "bytes": 5786,
-      "sha256": "f9d2196bf59b3e7eeecd0b5dd8b9c5036b3cd033f9f776197804ab6088024711",
+      "bytes": 6772,
+      "sha256": "dde7ad6208b00ab2096351900214d5ec24c9ef3d34e1988378057ff96a8d6a2d",
       "mime_type": "text/x-python"
     },
     {

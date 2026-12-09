@@ -1,5 +1,6 @@
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=surface-weather';
 import { calculateUpperSnow } from './upper-snow.js?v=section-precipitation-height';
+import { EXTERNAL_MODELS, amountHours, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -17,6 +18,7 @@ const SPEC = {
       grid: [121.875, 23.9, .125, .1, 226, 233], interval: 3, levels: MSM_LEVELS },
   },
   gsm: { surface: GSM, upper: { ...GSM, levels: LEVELS } },
+  ...EXTERNAL_MODELS,
 };
 const SURFACE = {
   rain: ['precipitation', 10, 0, 1000],
@@ -85,6 +87,11 @@ function historyStart(now) {
 }
 
 export async function historyCatalog(key, latest, now = Date.now()) {
+  if (key === 'ecmwf') {
+    const metadata = await regionalIFS();
+    const pair = new Map(metadata ? [[metadata.run, { run: metadata.run, source: 'data_spatial' }]] : []);
+    return { surface: pair, upper: pair };
+  }
   const start = historyStart(now);
   const lists = new Map();
   async function runsFor(domain, spec) {
@@ -110,7 +117,50 @@ export async function historyCatalog(key, latest, now = Date.now()) {
   const [surface, upper] = await Promise.all([
     runsFor('surface', SPEC[key].surface), runsFor('upper', SPEC[key].upper),
   ]);
+  if (key === 'gfs') {
+    const pairs = new Map([...surface].filter(([run]) => upper.has(run)));
+    return { surface: pairs, upper: pairs };
+  }
   return { surface, upper };
+}
+
+async function regionalIFS() {
+  const response = await get(new URL('./data/ifs-upper.json', import.meta.url));
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error('ECMWF上層の初期値を取得できませんでした。');
+  const { run, times, files } = await response.json();
+  if (!/^\d{4}-\d{2}-\d{2}T(?:00|06|12|18):00Z$/.test(run) ||
+      !Number.isFinite(Date.parse(run)) ||
+      JSON.stringify(times) !== JSON.stringify(expectedTimes('ecmwf', run, true)) ||
+      !files || typeof files !== 'object') throw new Error('ECMWF上層の配信時刻が一致しません。');
+  const stamp = run.replace(/\D/g, '').slice(0, 10);
+  const variables = Object.keys(files);
+  if (!variables.length || variables.some((name) =>
+    !/^(?:geopotential_height|temperature|relative_humidity|wind_[uv]_component|vertical_velocity)_\d{1,4}hPa$/.test(name) ||
+    files[name] !== 'ifs-' + stamp + '-' + name + '.om')) throw new Error('ECMWF上層の要素が一致しません。');
+  return { run, times, variables: new Set(variables), files, path: 'ifs-upper/' + stamp };
+}
+
+export async function latestExternal(key) {
+  if (key === 'ecmwf') {
+    const metadata = await regionalIFS();
+    return metadata ? openHistory(key, { run: metadata.run }) : {};
+  }
+  // The two distributions can finish in different cycles. Publish a pair only for a shared initialization.
+  const urls = Object.values(SPEC.gfs).map(({ name }) => SOURCE + '/data_spatial/' + name + '/latest.json');
+  const runs = await Promise.all(urls.map(async (url) => {
+    const response = await get(url);
+    if (!response.ok) throw new Error('GFS最新初期値を取得できませんでした。');
+    return Date.parse((await response.json()).reference_time);
+  }));
+  const first = Math.min(Date.now(), ...runs);
+  if (!Number.isFinite(first)) throw new Error('GFS最新初期値の形式が不正です。');
+  for (let offset = 0; offset < 4; offset += 1) {
+    const run = iso(first - offset * 6 * HOUR);
+    const pair = await openHistory(key, { run, source: 'data_spatial' });
+    if (pair.surface && pair.upper) return pair;
+  }
+  return {};
 }
 
 async function listRuns(source, domain, earliest) {
@@ -148,6 +198,7 @@ async function listRuns(source, domain, earliest) {
 }
 
 function openMetadata(source, spec, run) {
+  if (spec.regional) return regionalIFS().then(meta => meta?.run === run ? meta : null);
   const path = source + '/' + spec.name + '/' + runPath(run);
   const pending = cached(catalogCache, 24, path, async () => {
     const response = await get(SOURCE + '/' + path + '/meta.json');
@@ -156,13 +207,21 @@ function openMetadata(source, spec, run) {
     const meta = await response.json();
     if (source === 'data_spatial' && !meta.completed) return null;
     const times = meta.valid_times?.map((time) => Date.parse(time));
-    if (Date.parse(meta.reference_time) !== Date.parse(run) || !times?.length || times.length > 120 ||
+    if (Date.parse(meta.reference_time) !== Date.parse(run) || !times?.length || times.length > (spec.varying ? 400 : 120) ||
         !times.every((time, i) => Number.isFinite(time) && time >= Date.parse(run) &&
-          (i === 0 || time - times[i - 1] === spec.interval * HOUR)) ||
+          (i === 0 || (spec.varying ? time > times[i - 1] : time - times[i - 1] === spec.interval * HOUR))) ||
         !Array.isArray(meta.variables) || !meta.variables.every((name) => /^[a-zA-Z0-9_]+$/.test(name))) {
       throw new Error('配信元の予報時刻や要素一覧が一致しません。');
     }
-    return { path, times: times.map(iso), variables: new Set(meta.variables) };
+    if (spec.varying) {
+      const allowed = new Set(expectedTimes(spec.name === 'ecmwf_ifs' ? 'ecmwf' : 'gfs', run, false));
+      if (times.some(time => !allowed.has(iso(time)))) throw new Error('未定義の予報時刻');
+    }
+    const variables = new Set(meta.variables);
+    if (spec.octahedral && variables.has('temperature_2m') && variables.has('dew_point_2m')) variables.add('relative_humidity_2m');
+    const date = times.map(iso);
+    return { path, times: spec.name === 'ncep_gfs025' ? date.filter(time =>
+      (Date.parse(time) - Date.parse(run)) % (3 * HOUR) === 0) : date, variables };
   });
   return pending.then((meta) => {
     if (!meta && catalogCache.get(path) === pending) catalogCache.delete(path);
@@ -170,11 +229,13 @@ function openMetadata(source, spec, run) {
   });
 }
 
-export async function openHistory(key, { run, source }) {
+export async function openHistory(key, { run, source = 'data_spatial' }) {
   const specs = SPEC[key];
   const [surfaceMeta, upperMeta] = await Promise.all([
     openMetadata(source, specs.surface, run), openMetadata(source, specs.upper, run),
   ]);
+  if (mixedCadence(key) && (!surfaceMeta || !upperMeta)) return {};
+  if (key === 'gfs' && upperMeta.variables.has('pressure_msl')) surfaceMeta.variables.add('pressure_msl');
   const pair = {};
   for (const [domain, meta] of Object.entries({ surface: surfaceMeta, upper: upperMeta })) {
     if (!meta) continue;
@@ -194,6 +255,7 @@ export async function openHistory(key, { run, source }) {
     const missing = upper ? spec.levels.filter((level) => !runModel.levels[level]) : [];
     const archive = {
       source, missing, spec, meta,
+      amountHours: (end) => amountHours(runModel, end),
       reason: (level, element) => unavailable(runModel, level, element),
       frame: (level, element, end) => archiveFrame(key, runModel, pair, level, element, end),
     };
@@ -270,20 +332,90 @@ function sourceRead(request) {
   });
 }
 
-function sourceGrid(key, model, names, ends, series = false) {
+function readSource(model, names, ends, runBased, ranges, precipitationSeries = false) {
   const { source, spec, meta } = model.archive;
-  const { shape, bounds, start, grid } = spec;
-  const common = {
-    shape, bounds, run: Date.parse(model.run) / 1000, ends: ends.map((end) => Date.parse(end) / 1000),
-    ranges: [[start[0], start[0] + grid[5]], [start[1], start[1] + grid[4]]],
-  };
-  if (!series && source === 'data_spatial') {
-    return sourceRead({ ...common, names, path: meta.path + '/' + validPath(ends[0]), whole: key === 'msm', mode: 'spatial' });
+  const common = gridRequest(spec, model.run, ends, ranges);
+  if (!runBased && source === 'data_spatial' && !spec.regional) {
+    return sourceRead({ ...common, names, path: meta.path + '/' + validPath(ends[0]),
+      whole: spec.name.startsWith('jma_msm'), mode: 'spatial' });
   }
   const folder = 'data_run/' + spec.name + '/' + runPath(model.run);
   return Promise.all(names.map((name) => sourceRead({
-    ...common, names: [name], path: folder + '/' + name + '.om', mode: series ? 'series' : 'run',
+    ...common, names: [name], path: spec.regional ? meta.files[name] : folder + '/' + name + '.om',
+    mode: precipitationSeries ? 'series' : 'run',
   }))).then((results) => Object.assign({}, ...results));
+}
+
+async function pressureOnGfsSurface(run, source, ranges, ends, series) {
+  const spec = SPEC.gfs.upper;
+  const meta = await openMetadata(source, spec, run);
+  if (!meta?.variables.has('pressure_msl')) throw new Error('GFSの海面更正気圧がありません。');
+  const [west, south, dx, dy] = SPEC.gfs.surface.grid;
+  const [gfsSouth, gfsWest] = spec.bounds;
+  const [height, width] = spec.shape;
+  const [, , gfsDx, gfsDy] = spec.grid;
+  const x = ranges[1].map(n => n - SPEC.gfs.surface.start[1]);
+  const y = ranges[0].map(n => n - SPEC.gfs.surface.start[0]);
+  const columns = x.map((n, i) => Math.min(width, Math.max(0, Math.floor((west + (n - i) * dx - gfsWest) / gfsDx) + 2 * i)));
+  const rows = y.map((n, i) => Math.min(height, Math.max(0, Math.floor((south + (n - i) * dy - gfsSouth) / gfsDy) + 2 * i)));
+  const { pressure_msl: pressure } = await readSource({ run, archive: { source, spec, meta } },
+    ['pressure_msl'], ends, series, [rows, columns]);
+  const sourceWidth = columns[1] - columns[0];
+  const result = new Float32Array((x[1] - x[0]) * (y[1] - y[0]) * ends.length);
+  let out = 0;
+  for (let row = y[0]; row < y[1]; row += 1) for (let col = x[0]; col < x[1]; col += 1) {
+    const gx = (west + col * dx - gfsWest) / gfsDx - columns[0];
+    const gy = (south + row * dy - gfsSouth) / gfsDy - rows[0];
+    const x0 = Math.floor(gx);
+    const y0 = Math.floor(gy);
+    const fx = gx - x0;
+    const fy = gy - y0;
+    const cell = y0 * sourceWidth + x0;
+    for (let time = 0; time < ends.length; time += 1) {
+      const a = pressure[cell * ends.length + time];
+      const b = pressure[(cell + 1) * ends.length + time];
+      const c = pressure[(cell + sourceWidth) * ends.length + time];
+      const d = pressure[(cell + sourceWidth + 1) * ends.length + time];
+      result[out++] = (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+    }
+  }
+  return result;
+}
+
+async function sourceGrid(key, model, names, ends, series = false, ranges, useTimeSeries = series) {
+  const { spec, source } = model.archive;
+  const { start, grid } = spec;
+  const window = ranges ?? [[start[0], start[0] + grid[5]], [start[1], start[1] + grid[4]]];
+  const humidity = spec.octahedral && names.includes('relative_humidity_2m');
+  const msl = spec.name === 'ncep_gfs013' && names.includes('pressure_msl');
+  const omega = key === 'gfs' && spec.levels
+    ? names.filter((name) => name.startsWith('vertical_velocity_'))
+    : [];
+  const fields = new Set(names.filter(name => !(humidity && name === 'relative_humidity_2m') && !(msl && name === 'pressure_msl')));
+  if (humidity) {
+    fields.add('temperature_2m');
+    fields.add('dew_point_2m');
+  }
+  for (const name of omega) fields.add(name.replace('vertical_velocity_', 'temperature_'));
+  const [raw, pressure] = await Promise.all([
+    fields.size ? readSource(model, [...fields], ends, useTimeSeries, window, series) : {},
+    msl ? pressureOnGfsSurface(model.run, source, window, ends, useTimeSeries) : null,
+  ]);
+  if (humidity) {
+    const vapor = (temp) => Math.exp(17.67 * temp / (temp + 243.5));
+    raw.relative_humidity_2m = raw.dew_point_2m.map((td, i) =>
+      Math.min(100, 100 * vapor(td) / vapor(raw.temperature_2m[i])));
+  }
+  if (pressure) raw.pressure_msl = pressure;
+  for (const name of omega) {
+    const level = Number(name.match(/_(\d+)hPa$/)[1]);
+    const temperature = raw['temperature_' + level + 'hPa'];
+    raw[name] = raw[name].map((w, i) => -w * 9.80665 * level * 100 / (287.05 * (temperature[i] + 273.15)));
+  }
+  if (key === 'gfs' && spec.levels) for (const name of names.filter(n => n.startsWith('geopotential_height_'))) {
+    raw[name] = raw[name].map((height) => height / UPPER.height[4]);
+  }
+  return Object.fromEntries(names.map(name => [name, raw[name]]));
 }
 
 export function sourceBracket(times, end, intervalHours, interpolate) {
@@ -302,7 +434,8 @@ export function interpolateGrid(before, after, fraction) {
 function weatherTimes(key, model, end) {
   if (!model) return [];
   const { meta, spec } = model.archive;
-  return sourceBracket(meta.times, end, spec.interval, key === 'msm' && Boolean(spec.levels));
+  const expanded = spec.regional && Date.parse(end) - Date.parse(model.run) > 144 * HOUR;
+  return sourceBracket(meta.times, end, expanded ? 6 : spec.interval, interpolatesUpper(key) && Boolean(spec.levels));
 }
 
 async function weatherGrid(key, model, names, end) {
@@ -346,6 +479,7 @@ function modelTerrain(key, spec) {
   return cached(rawCache, 18, key + '/terrain', () => sourceRead({
     path: 'data/' + name + '/static/HSURF.om', mode: 'terrain', whole: key === 'msm',
     shape, names: ['elevation'], ranges: [[row, row + grid[5]], [col, col + grid[4]]],
+    octahedral: spec.octahedral ? grid : null,
   }));
 }
 
@@ -367,7 +501,7 @@ export const PROFILE_LAST_HOUR = 39;
 
 function gridRequest(spec, run, ends, ranges) {
   return { shape: spec.shape, bounds: spec.bounds, run: Date.parse(run) / 1000,
-    ends: ends.map((end) => Date.parse(end) / 1000), ranges };
+    ends: ends.map((end) => Date.parse(end) / 1000), ranges, octahedral: spec.octahedral ? spec.grid : null };
 }
 
 async function batch(items, read, signal) {
@@ -397,10 +531,19 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
     failed = true;
     return null;
   }) : null;
-  const metadata = (source) => openMetadata(source, spec, run).catch(() => {
-    failed = true;
-    return null;
-  });
+  const metadata = async (source) => {
+    try {
+      const meta = await openMetadata(source, spec, run);
+      if (meta && key === 'gfs' && domain === 'surface') {
+        const upper = await openMetadata(source, SPEC.gfs.upper, run);
+        if (upper?.variables.has('pressure_msl')) meta.variables.add('pressure_msl');
+      }
+      return meta;
+    } catch {
+      failed = true;
+      return null;
+    }
+  };
   const [series, spatial] = await Promise.all([metadata('data_run'), metadata('data_spatial')]);
   signal.throwIfAborted();
   const fieldsToRead = rows.flatMap(({ level, fields: values }) => sourceFields.map((field) => {
@@ -415,8 +558,8 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
     const ends = series.times.filter((end) => covers(field, end));
     if (!ends.length) return;
     try {
-      const result = await sourceRead({ ...gridRequest(spec, run, ends, ranges), names: [name],
-        path: series.path + '/' + name + '.om', mode: 'run' });
+      const model = { run, archive: { source: 'data_run', spec, meta: series } };
+      const result = await sourceGrid(key, model, [name], ends, false, ranges, true);
       const values = quantize(result[name], format);
       ends.forEach((end, i) => { samples[hour(end)] = values[i]; });
       entry.read = new Set(ends);
@@ -431,17 +574,17 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
   await batch(remaining, async ({ end, fields }) => {
     const names = fields.map(({ name }) => name);
     try {
-      const result = await sourceRead({ ...gridRequest(spec, run, [end], ranges), names,
-        path: spatial.path + '/' + validPath(end), mode: 'spatial' });
+      const model = { run, archive: { source: 'data_spatial', spec, meta: spatial } };
+      const result = await sourceGrid(key, model, names, [end], false, ranges);
       for (const { name, samples, format } of fields) samples[hour(end)] = quantize(result[name], format)[0];
     } catch {
       failed = true;
     }
   }, signal);
-  if (key === 'msm' && domain === 'upper') {
+  if (interpolatesUpper(key) && domain === 'upper') {
     for (const { fields: values } of rows) {
       for (const [field, samples] of Object.entries(values)) {
-        if (!needsElapsedTime(field)) values[field] = interpolatePointSeries(samples, spec.interval);
+        if (!needsElapsedTime(field)) values[field] = interpolatePointSeries(samples, spec.interval, spec.regional ? 144 : Infinity);
       }
     }
   }
@@ -459,14 +602,15 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
   return { rows, cell, failed };
 }
 
-function interpolatePointSeries(samples, interval) {
+function interpolatePointSeries(samples, interval, threeHourLimit) {
   return Float32Array.from(samples, (value, hour) => {
-    const offset = hour % interval;
+    const step = hour > threeHourLimit ? 6 : interval;
+    const offset = hour % step;
     if (!offset) return value;
     const before = samples[hour - offset];
-    const after = samples[hour + interval - offset];
+    const after = samples[hour + step - offset];
     if (!Number.isFinite(before) || !Number.isFinite(after) || before === MISSING || after === MISSING) return MISSING;
-    return before + (after - before) * offset / interval;
+    return before + (after - before) * offset / step;
   });
 }
 
@@ -504,8 +648,8 @@ export function surfaceTemperatureSeries(key, run, ends) {
     try {
       const series = await openMetadata('data_run', spec, run);
       if (!series?.variables.has(name)) throw new Error('Temperature series unavailable');
-      const result = await sourceRead({ ...gridRequest(spec, run, ends, ranges), names: [name],
-        path: series.path + '/' + name + '.om', mode: 'run' });
+      const model = { run, archive: { source: 'data_run', spec, meta: series } };
+      const result = await sourceGrid(key, model, [name], ends, false, ranges, true);
       return quantize(result[name], SURFACE.temperature);
     } catch {
       const spatial = await openMetadata('data_spatial', spec, run);
@@ -516,8 +660,8 @@ export function surfaceTemperatureSeries(key, run, ends) {
       const temperatures = new Int16Array(width * height * count);
       await batch(ends, async (end) => {
         const i = ends.indexOf(end);
-        const result = await sourceRead({ ...gridRequest(spec, run, [end], ranges), names: [name],
-          path: spatial.path + '/' + validPath(end), mode: 'spatial' });
+        const model = { run, archive: { source: 'data_spatial', spec, meta: spatial } };
+        const result = await sourceGrid(key, model, [name], [end], false, ranges);
         const values = quantize(result[name], SURFACE.temperature);
         for (let cell = 0; cell < values.length; cell += 1) temperatures[cell * count + i] = values[cell];
       });
@@ -627,7 +771,7 @@ async function readIndexInputs(key, run, end, kind, parcel) {
 
 async function readAirGrid(key, upper, names, end) {
   if (!names.length) return {};
-  if (upper.archive.source === 'data_spatial') return sourceGrid(key, upper, names, [end]);
+  if (upper.archive.source === 'data_spatial' && !upper.archive.spec.regional) return sourceGrid(key, upper, names, [end]);
   const air = {};
   for (let i = 0; i < names.length; i += 4) {
     Object.assign(air, await sourceGrid(key, upper, names.slice(i, i + 4), [end]));
@@ -705,8 +849,17 @@ export async function indexFrame(key, run, end, element, signal) {
 }
 
 function terrainElevation(key, grid) {
-  return cached(terrainCache, 3, key, async () => {
-    const data = await cached(terrainCache, 3, 'terrain', async () => {
+  return cached(terrainCache, 6, key, async () => {
+    if (mixedCadence(key)) {
+      const { grid: fineGrid } = SPEC.msm.surface;
+      const fine = (await terrainElevation('msm', fineGrid)).map(height => height === MISSING ? NaN : height);
+      const [west, south, dx, dy, width, height] = grid;
+      return Float32Array.from({ length: width * height }, (_, i) => {
+        const point = [west + i % width * dx, south + Math.floor(i / width) * dy];
+        return gridSample(fineGrid, point)(fine);
+      });
+    }
+    const data = await cached(terrainCache, 6, 'terrain', async () => {
       const response = await get(new URL('./terrain.json?v=lake-levels-gsm-hourly', import.meta.url));
       if (!response.ok) throw new Error('実標高データを取得できませんでした。');
       return response.json();
@@ -808,7 +961,7 @@ function pointAirWindow({ grid, start }, [lon, lat]) {
   };
 }
 
-async function readPointAir(upper, times, names, ranges, signal) {
+async function readPointAir(key, upper, times, names, ranges, signal) {
   const { spec, source, meta } = upper.archive;
   const { run } = upper;
   const series = source === 'data_run' ? meta : await openMetadata('data_run', spec, run).catch(() => null);
@@ -816,9 +969,8 @@ async function readPointAir(upper, times, names, ranges, signal) {
     const frames = new Map(times.map((time) => [time, {}]));
     try {
       await batch(names, async (name) => {
-        const { [name]: values } = await sourceRead({
-          ...gridRequest(spec, run, times, ranges), names: [name], mode: 'run', path: series.path + '/' + name + '.om',
-        });
+        const model = { run, archive: { source: 'data_run', spec, meta: series } };
+        const { [name]: values } = await sourceGrid(key, model, [name], times, false, ranges, true);
         times.forEach((end, i) => {
           frames.get(end)[name] = Float32Array.from({ length: 4 }, (_, corner) => values[corner * times.length + i]);
         });
@@ -832,9 +984,8 @@ async function readPointAir(upper, times, names, ranges, signal) {
   const frames = new Map();
   if (spatial) {
     await batch(times.filter((time) => spatial.times.includes(time)), async (end) => {
-      const fields = await sourceRead({
-        ...gridRequest(spec, run, [end], ranges), names, mode: 'spatial', path: spatial.path + '/' + validPath(end),
-      }).catch(() => null);
+      const model = { run, archive: { source: 'data_spatial', spec, meta: spatial } };
+      const fields = await sourceGrid(key, model, names, [end], false, ranges).catch(() => null);
       if (fields) frames.set(end, fields);
     }, signal);
   }
@@ -859,7 +1010,7 @@ async function completePointSnow(key, run, cell, fields, times, signal) {
   const names = levels.flatMap(snowInputNames);
   const [elevation, air] = await Promise.all([
     terrainElevation(key, surface.grid),
-    readPointAir(upper, nativeTimes, names, window.ranges, signal),
+    readPointAir(key, upper, nativeTimes, names, window.ranges, signal),
   ]);
   signal.throwIfAborted();
   const grid = [...cell.coordinates, surface.grid[2], surface.grid[3], 1, 1];
@@ -932,7 +1083,7 @@ export async function crossSectionFields(key, run, end, signal, { fullColumn = f
   ]);
   signal.throwIfAborted();
   return { surfaceGrid: surface.grid, upperGrid: upper.grid, levels, elevation, ground, air,
-    heightFactor: UPPER.height[4], rainHours: surface.interval, interpolated: times.length > 1 };
+    heightFactor: UPPER.height[4], rainHours: amountHours(surface, end), interpolated: times.length > 1 };
 }
 
 function specificHumidity(pressure, temperature, humidity) {

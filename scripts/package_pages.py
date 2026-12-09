@@ -16,6 +16,7 @@ STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js
           'boundaries.json', 'section-geography.js', 'section-geography.json', 'bousai-wx-lab-icon.png', '.nojekyll', 'archive.js',
           'volume-data.js', 'volume-ground.js', 'volume-buildings.js', 'volume-labels.js', 'volume-render.js', 'volume-viewer.js',
           'upper-snow.js', 'terrain.json', 'draw-arrows.js', 'draw-arrow-presets.js', 'draw-arrow-presets-LICENSE.txt',
+          'forecast-models.js',
           'om-codec/COPYING.txt', 'om-codec/worker.js', 'om-codec/reader.js',
           'om-codec/om_file_format.web.js', 'om-codec/om_file_format.web.wasm')
 
@@ -64,6 +65,24 @@ def package(forecast, output, commit):
         raw = path.read_bytes()
         validate_bundle(raw, key, model, layer)
         files['data/' + name] = raw
+    regional = set()
+    ifs = forecast.parent / 'ifs-upper.json'
+    if ifs.exists():
+        from ifs_upper import MAX_OUTPUT_BYTES, expected_assets, validate_series
+        if ifs.is_symlink() or ifs.stat().st_size > 25_000:
+            raise ValueError('Unexpected ECMWF manifest')
+        manifest = ifs.read_bytes()
+        run, times, names = expected_assets(json.loads(manifest))
+        files['data/ifs-upper.json'] = manifest
+        declared = 0
+        for name in names:
+            path = forecast.parent / name
+            validate_series(path, run, times)
+            declared += path.stat().st_size
+            if declared > MAX_OUTPUT_BYTES:
+                raise ValueError('ECMWF regional dataset exceeds Pages budget')
+            regional.add('data/' + name)
+            files['data/' + name] = path.read_bytes()
     files['release.json'] = (json.dumps({
         'commit': commit,
         'files': {name: record(bytes_) for name, bytes_ in files.items()},
@@ -97,7 +116,9 @@ def package(forecast, output, commit):
                 raise ValueError('Unexpected archive file type')
             name = item.name.removeprefix('./')
             content = archive.extractfile(item).read()
-            if name in binaries:
+            if name in regional:
+                findings = []  # These exact generated objects were verified above.
+            elif name in binaries:
                 findings = validate_binary_asset(name, content, binaries[name])
             else:
                 findings = scan_text(name, content.decode(), set(), hosts, static_urls)

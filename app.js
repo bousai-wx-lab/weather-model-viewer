@@ -1,9 +1,10 @@
 import { WeatherMap } from './map.js?v=surface-weather';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=gsm-surface-source-times';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=external-models';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=surface-weather';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-defaults';
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=surface-weather';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=external-models';
+import { mixedCadence } from './forecast-models.js';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');
@@ -47,11 +48,13 @@ const HOUR = 3600000;
 const MODEL = {
   msm: { label: 'MSM', age: 10 },
   gsm: { label: 'GSM', age: 15 },
+  ecmwf: { label: 'ECMWF', age: 16 },
+  gfs: { label: 'GFS', age: 15 },
 };
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=volume-observer');
+const archiveModule = () => import('./archive.js?v=external-models');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation'];
@@ -72,6 +75,8 @@ function geographicNames() {
 }
 let mapGeometry;
 const runCatalogs = new Map();
+const externalRuns = new Map();
+const externalPending = new Map();
 let runListKey;
 let runItems = [];
 let activeRunItem;
@@ -153,7 +158,7 @@ async function loadJson(url) {
 const jst = (value) => dateTime.format(new Date(value));
 const ft = (frame, model) => Math.round((Date.parse(frame.end) - Date.parse(model.run)) / HOUR);
 const coords = ([lon, lat]) => lat.toFixed(3) + '°N  ' + lon.toFixed(3) + '°E';
-const surfaceRuns = (key) => [forecasts.models?.[key], ...(forecasts.history?.[key] ?? [])].filter(Boolean);
+const surfaceRuns = (key) => [externalRuns.get(key)?.surface ?? forecasts.models?.[key], ...(forecasts.history?.[key] ?? [])].filter(Boolean);
 function runOptions(pane, domain) {
   const key = pane.modelKey;
   if (!domain) {
@@ -176,7 +181,8 @@ function runOptions(pane, domain) {
       return [forecast];
     });
   }
-  const available = domain === 'upper' ? forecasts.upper?.[key] ?? [] : surfaceRuns(key);
+  const external = externalRuns.get(key)?.upper;
+  const available = domain === 'upper' ? external ? [external] : forecasts.upper?.[key] ?? [] : surfaceRuns(key);
   const archived = pane.archives[key]?.[domain];
   if (!archived || available.some((run) => run.run === archived.run)) return available;
   return [...available, archived];
@@ -525,7 +531,7 @@ function reconcileModel(pane, preferred = pane.requestedEnd) {
 function showStatus(pane) {
   const { model, modelKey } = pane;
   if (!model) return;
-  if (model.archive) {
+  if (model.archive && !Object.values(externalRuns.get(modelKey) ?? {}).includes(model)) {
     const source = model.archive.source;
     setStatus(pane, '過去予報 · ' + (source === 'data_spatial' ? '直近7日（data_spatial）' : '7日より前（data_run）'));
   } else if (model.run !== runOptions(pane)[0].run) {
@@ -1083,7 +1089,8 @@ function selectPoint(pane, point, event) {
     profileMapSession = { label: MODEL[modelKey].label, frame: pane.stack.captureMap(layerState(pane)) };
     profile.open({ point, key: modelKey, run: model.run, interval: overlayForecast(pane, 'surface')?.interval ?? model.interval,
       label: MODEL[modelKey].label, coordinates: coords(point), hour: ft(timeFrames[index], model),
-      lastHour: modelKey === 'gsm' ? ft(timeFrames.at(-1), model) : 39 });
+      lastHour: modelKey === 'msm' ? 39 : ft(timeFrames.at(-1), model),
+      mixedCadence: mixedCadence(modelKey) ? modelKey : null });
     return;
   }
   if (!get('inspect').checked) return;
@@ -1633,6 +1640,22 @@ function loadRunCatalog(key) {
   return entry.pending;
 }
 
+function refreshExternal(key) {
+  if (!mixedCadence(key)) return;
+  if (externalPending.has(key)) return externalPending.get(key);
+  const job = archiveModule().then(({ latestExternal }) => latestExternal(key)).then((pair) => {
+    if (!pair.surface || !pair.upper || pair.surface.run === externalRuns.get(key)?.surface?.run) return;
+    externalRuns.set(key, pair);
+    for (const pane of panes.filter(pane => pane.modelKey === key)) reconcileModel(pane);
+  }).catch(() => {
+    if (!externalRuns.has(key)) for (const pane of panes.filter(pane => pane.modelKey === key)) {
+      setStatus(pane, '地上・上層のそろった初期値を取得できませんでした。', true);
+    }
+  }).finally(() => externalPending.delete(key));
+  externalPending.set(key, job);
+  return job;
+}
+
 function cancelRunSelection(pane) {
   pane.pendingRun = undefined;
   pane.runProblem = '';
@@ -1769,6 +1792,7 @@ for (const key of Object.keys(MODEL)) {
     stopPlayback(pane);
     pane.modelKey = key;
     reconcileModel(pane);
+    if (mixedCadence(key)) refreshExternal(key);
   });
 }
 runControl.addEventListener('keydown', (event) => {
@@ -1930,6 +1954,7 @@ byId('help-close').addEventListener('click', () => help.close());
 
 async function updateForecast() {
   if (document.hidden || playback) return;
+  for (const key of new Set(panes.map(pane => pane.modelKey))) refreshExternal(key);
   loadRunCatalog(activePane().modelKey);
   try {
     const latest = await loadJson('data/forecast.json');

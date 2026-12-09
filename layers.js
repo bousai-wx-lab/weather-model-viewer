@@ -234,6 +234,8 @@ export function paletteColor({ colors, limits, extendsBelow, gradientTicks, near
   return colors[extendsBelow ? Math.max(0, level) : level] ?? null;
 }
 
+import { interpolatesUpper, mixedCadence } from './forecast-models.js';
+
 const HOUR = 3_600_000;
 const INITIAL_NO_INTERVAL = new Set(['rain', 'snow', 'snow_upper', 'precipitation_phase', 'rain_snow', 'rain_snow_upper', 'rain_total', 'snow_total', 'shortwave']);
 
@@ -243,14 +245,18 @@ export function needsElapsedTime(element) {
 
 export function isForecastTime(forecast, key, end) {
   if (end === forecast.run) return true;
-  if (key !== 'msm') return forecast.frames.some((frame) => frame.end === end);
+  if (!interpolatesUpper(key) || (mixedCadence(key) && !forecast.levels)) {
+    return forecast.frames.some((frame) => frame.end === end);
+  }
   const hour = (Date.parse(end) - Date.parse(forecast.run)) / HOUR;
   return Number.isInteger(hour) && hour > 0 && Date.parse(end) <= Date.parse(forecast.frames.at(-1)?.end);
 }
 
 export function mapFrames(forecast, key) {
   const { run, frames } = forecast;
-  if (key !== 'msm') return frames[0]?.end === run ? frames : [{ end: run }, ...frames];
+  if (!interpolatesUpper(key) || (mixedCadence(key) && !forecast.levels)) {
+    return frames[0]?.end === run ? frames : [{ end: run }, ...frames];
+  }
   const start = Date.parse(run);
   const hours = (Date.parse(frames.at(-1)?.end) - start) / HOUR;
   return Array.from({ length: (Number.isFinite(hours) ? Math.floor(hours) : 0) + 1 }, (_, hour) =>
