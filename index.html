@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=tool-forecast">
-  <script src="app.js?v=tokyo-flight" type="module"></script>
+  <script src="app.js?v=tokyo-navigation" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -391,7 +391,6 @@
         <div class="volume-credit"><a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a><span id="volume-building-credit" hidden> · <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></span></div>
       </div>
       <aside class="volume-controls" aria-label="3D表示の設定">
-        <label>視点 <select id="volume-view"><option value="eye">空中視点</option><option value="orbit">俯瞰</option></select></label>
         <small>ドラッグで移動 · Shift＋ドラッグで見回し</small>
         <label for="volume-height">地表からの高さ <output id="volume-agl"></output></label>
         <input type="range" id="volume-height" min="2" max="20000" value="1500" step="1" aria-label="視点の地表からの高さ（m）">
@@ -421,7 +420,7 @@
         <div id="volume-key"></div>
         <details><summary>操作・データの読み方</summary>
           <p>地面をドラッグすると、つかんだ地点が指やポインターに付いてきます。空中視点で手前に引くと前進し、下を向いているときは高度も下がります。Shift＋ドラッグまたは右ドラッグで見回せます。タッチは1本指で移動、2本指で回転・傾斜します。矢印キーまたはW・A・S・Dでも移動できます。「−」・ホイール・ピンチで引き続けると俯瞰に移ります。地面をダブルクリックすると、その地点の同じ対地高度へ移動します。</p>
-          <p>「全域」でモデルを俯瞰できます。俯瞰中はドラッグで移動、Shift＋ドラッグまたは右ドラッグで回転・傾斜します。高さを動かすと中心地点の空中視点に戻ります。</p>
+          <p>「全域」でモデルを俯瞰できます。縮小すると俯瞰へ移り、拡大すると空中視点へ戻ります。高さを動かしても中心地点の空中視点に戻れます。</p>
           <p>全層では、地上10 mと上空の各気圧面・層間から粒を出します。上空では粒の位置と経過時間に応じて東西風・南北風・鉛直風を補間します。次の予報があるときは、その時刻までの風の変化も使います。線の色はその区間の風速です。粒は風が強い区間ほど速く進み、上昇で赤、下降で青、ほぼ水平で緑になります。各粒は出発の位相をずらして経路を繰り返します。</p>
           <p>地上10 mと気圧面を選ぶと、選択時刻の水平風を2D地図と比較できます。白い粒は面に沿った水平風です。左上の数値は表示地点の値です。</p>
           <p>湿潤域はモデルの気温と相対湿度から求めた湿数の指定値、赤い面は気温0 ℃です。</p>

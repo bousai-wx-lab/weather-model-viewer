@@ -1909,7 +1909,7 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=tokyo-flight');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=tokyo-navigation');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'), async (key, run, end, signal) =>
     (await archiveModule()).crossSectionFields(key, run, end, signal, { fullColumn:true }), municipalityAt, geographicNames);
   volumeViewer.open({ key: pane.modelKey, run: pane.model.run, index: pane.index,

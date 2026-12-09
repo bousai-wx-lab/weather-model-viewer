@@ -74,7 +74,8 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     const eye=view.mode==='eye', transition=view.pullback;
     const orbit=eye ? 0 : (transition?.blend ?? 1);
     const base=agl+(Math.min(2200,view.radius*30)-agl)*orbit;
-    view.distance=eye ? 0 : 2.15*Math.max(0,view.radius-(transition?.start ?? 0));
+    const distance=transition?.outer ? view.radius*orbit : Math.max(0,view.radius-(transition?.start ?? 0));
+    view.distance=eye ? 0 : 2.15*distance;
     // When pulling back from a skyward view, keep the eye above the terrain.
     const lift=Math.max(0,-Math.sin(view.pitch))*view.distance*1000/view.exaggeration;
     const ground=Number.isFinite(h) ? h : 0;
@@ -540,16 +541,42 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     view.lon+=(x*Math.cos(view.yaw)-y*Math.sin(view.yaw))/kmLongitude(view.lat);
     view.lat+=(x*Math.sin(view.yaw)+y*Math.cos(view.yaw))/KM_LAT;
   }
+  function zoomFromOverview(radius) {
+    const oldRadius=view.radius;
+    view.radius=radius;
+    const eyeRadius=eyeScale()/initialView.lens;
+    let transition=view.pullback;
+    if (!transition) {
+      if (radius>=oldRadius || radius>=eyeRadius*3) return;
+      transition=view.pullback={start:Math.min(eyeRadius,oldRadius*.65),outer:oldRadius,lens:view.lens};
+    }
+    const {start,outer,lens}=transition;
+    if (radius>=outer) {
+      view.pullback=null;
+      view.lens=lens;
+    } else if (radius<=start) {
+      view.pullback=null;
+      view.mode='eye';
+      view.lens=clamp(eyeScale()/radius,.85,8);
+    } else {
+      const t=clamp(Math.log(radius/start)/Math.log(outer/start),0,1);
+      transition.blend=t*t*(3-2*t);
+      view.lens=eyeScale()/start+(lens-eyeScale()/start)*transition.blend;
+    }
+  }
   // All zoom gestures use one scale. The widest first-person field of view
   // is the point at which the camera starts backing away from the observer.
   function setZoomRadius(target) {
     const radius=clamp(target,minRadius,maxRadius());
-    if (view.mode==='orbit' && !view.pullback) { view.radius=radius; return; }
+    if (view.mode==='orbit' && (!view.pullback || view.pullback.outer)) {
+      zoomFromOverview(radius);
+      return;
+    }
     const wideLens=.85, start=eyeScale()/wideLens;
     if (radius<=start) {
       if (view.pullback) view.pitch-=view.pullback.blend*(Math.PI/2-view.pullback.pitch);
       view.pullback=null;
-      view.mode=get('view').value='eye';
+      view.mode='eye';
       view.lens=clamp(eyeScale()/radius,wideLens,8);
     } else {
       view.pullback ??={start,pitch:view.pitch,blend:0};
@@ -558,7 +585,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       view.pitch+=(blend-view.pullback.blend)*(Math.PI/2-view.pullback.pitch);
       view.pullback.blend=blend;
       view.lens=wideLens+(2.7-wideLens)*blend;
-      view.mode=get('view').value='orbit';
+      view.mode='orbit';
     }
     view.radius=radius;
   }
@@ -596,7 +623,7 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   function dragGround(x,y,previousY) {
     const elevation=()=>grab.height;
     const origin=groundPoint(x,y,elevation);
-    if (!origin) return;
+    if (!origin) return false;
     const height=get('height');
     const before=[view.lon,view.lat,height.valueAsNumber,grab.remainder];
     if (view.mode==='eye' && y!==previousY) {
@@ -614,13 +641,14 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       if (!point) {
         [view.lon,view.lat,height.valueAsNumber,grab.remainder]=before;
         focusHeight();
-        return;
+        return false;
       }
       view.lon+=grab.point[0]-point[0];
       view.lat+=grab.point[1]-point[1];
       keepViewInBounds();
       focusHeight();
     }
+    return true;
   }
   canvas.onwheel=e=>{
     e.preventDefault();
@@ -670,14 +698,18 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
       view.yaw-=dx*.007; view.pitch+=dy*.006;
     } else {
       if (grab?.id!==e.pointerId) grab=startGrab(e.pointerId,...prev);
-      if (grab.point) dragGround(x,y,prev[1]);
-      else if (view.mode==='eye') {
-        const kmPerPixel=Math.max(view.radius,get('height').valueAsNumber*view.exaggeration/1000/view.lens) /
-          Math.max(1,canvas.clientHeight);
-        const forward=dy*kmPerPixel;
-        move(-dx*kmPerPixel,forward);
-        flyVertically(forward);
-      } else pan(dx,dy);
+      if (!grab.point || !dragGround(x,y,prev[1])) {
+        // A ray that crosses the horizon loses its ground anchor. Keep the
+        // same gesture moving using the camera-relative drag until release.
+        grab.point=null;
+        if (view.mode==='eye') {
+          const kmPerPixel=Math.max(view.radius,get('height').valueAsNumber*view.exaggeration/1000/view.lens) /
+            Math.max(1,canvas.clientHeight);
+          const forward=dy*kmPerPixel;
+          move(-dx*kmPerPixel,forward);
+          flyVertically(forward);
+        } else pan(dx,dy);
+      }
     }
     cameraChanged();
   };
@@ -700,12 +732,11 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
   get('out').onclick=()=>zoom(1.4);
   function setMode(mode) {
     view.pullback=null;
-    view.mode=mode; get('view').value=mode;
+    view.mode=mode;
     view.lens=mode==='eye' ? initialView.lens : 2.7;
     if (mode==='orbit') { view.radius=Math.max(3,view.radius); view.pitch=.65; }
     else view.pitch=initialView.pitch;
   }
-  get('view').onchange=()=>{setMode(get('view').value); cameraChanged();};
   for (const [id,angle] of [['zenith',-Math.PI/2],['horizon',0],['nadir',Math.PI/2]]) {
     get(id).onclick=()=>{
       if (view.mode!=='eye') setMode('eye');
@@ -727,7 +758,6 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     const point=context.point;
     const {height,...camera}=tokyoBayView;
     view={...initialView,...(point ? {lon:point[0],lat:point[1]} : camera)};
-    get('view').value=view.mode;
     get('height').value=point ? 1500 : height;
     cameraChanged();
   }
