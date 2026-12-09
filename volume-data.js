@@ -6,8 +6,12 @@ export const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 export const KM_LAT = 111.2;
 export const kmLongitude = lat => KM_LAT * Math.cos(lat * Math.PI / 180);
 
+function geometricWind(omega,temperature,pressure) {
+  return -omega*287.05*(temperature+273.15)/(9.80665*pressure*100);
+}
+
 function sampleLevel(pressure, height, temperature, humidity, u, v, omega) {
-  const w = -omega * 287.05 * (temperature + 273.15) / (9.80665 * pressure * 100);
+  const w=geometricWind(omega,temperature,pressure);
   return { pressure, height, temperature, humidity, wet: humidity === 100 && Number.isFinite(temperature) ? 0 : Math.max(0, temperature - dewPoint(temperature, humidity)), u, v, w };
 }
 
@@ -120,65 +124,116 @@ export function volumeGrid(fields, lon, lat, radius, ny=33) {
     const point = [lon + x / kx, lat + y / KM_LAT];
     return { x, y, column: columnAt(fields, point) };
   });
-  const [west,south,dx,dy,width,height] = fields.upperGrid;
-  const columns = new Map();
-  function nativeColumn(i,j) {
-    const index = j*width+i;
-    if (!columns.has(index)) columns.set(index,columnAt(fields,[west+i*dx,south+j*dy]));
-    return columns.get(index);
+  const now=windField(fields,lon,lat,kx);
+  const future=fields.nextWind && windField(fields.nextWind,lon,lat,kx);
+  function inside(x,y) { return Math.abs(x)<=step*(nx-1)/2 && Math.abs(y)<=radius; }
+  function wind(x,y,z,seconds=0) {
+    if (!inside(x,y)) return null;
+    const first=now.wind(x,y,z);
+    if (!future || !seconds || !first) return first;
+    const last=future.wind(x,y,z);
+    if (!last || seconds>fields.windSeconds) return null;
+    return first.map((value,i)=>value+(last[i]-value)*seconds/fields.windSeconds);
   }
-  function wind(x,y,z) {
-    const point = [lon+x/kx, lat+y/KM_LAT];
-    const gx=(point[0]-west)/dx, gy=(point[1]-south)/dy;
-    if (gx<0 || gy<0 || gx>width-1 || gy>height-1 ||
-        Math.abs(x)>step*(nx-1)/2 || Math.abs(y)>step*(ny-1)/2) return null;
-    const i=Math.min(Math.floor(gx),width-2), j=Math.min(Math.floor(gy),height-2);
-    const fx=gx-i, fy=gy-j, value=[0,0,0];
-    for (const [di,dj,weight] of [[0,0,(1-fx)*(1-fy)],[1,0,fx*(1-fy)],[0,1,(1-fx)*fy],[1,1,fx*fy]]) {
-      if (weight<1e-12) continue;
-      const b=bracket(nativeColumn(i+di,j+dj),z);
-      if (!b) return null;
-      value[0]+=weight*interpolate(b,'u');
-      value[1]+=weight*interpolate(b,'v');
-      value[2]+=weight*interpolate(b,'w');
-    }
-    return value.every(Number.isFinite) ? value : null;
+  function layerWind(x,y,layer,seconds=0) {
+    if (!inside(x,y)) return null;
+    const first=now.layerWind(x,y,layer);
+    if (!future || !seconds || !first) return first;
+    const last=future.layerWind(x,y,layer);
+    if (!last || seconds>fields.windSeconds) return null;
+    const f=seconds/fields.windSeconds;
+    return {u:first.u+(last.u-first.u)*f,v:first.v+(last.v-first.v)*f,z:first.z+(last.z-first.z)*f};
   }
-  function surfaceWind(x,y) {
-    if (Math.abs(x)>step*(nx-1)/2 || Math.abs(y)>step*(ny-1)/2) return null;
-    const sample=gridSample(fields.surfaceGrid,[lon+x/kx,lat+y/KM_LAT]);
-    const u=sample(fields.ground.wind_u_component_10m), v=sample(fields.ground.wind_v_component_10m);
-    const z=sample(fields.elevation)+10;
-    return Number.isFinite(u+v+z) ? {u,v,z} : null;
-  }
-  return { rows, nx, ny, step, lon, lat, kx, column:(x,y)=>columnAt(fields,[lon+x/kx,lat+y/KM_LAT]), nativeStep:Math.min(dx*kx,dy*KM_LAT),
-    wind, surfaceWind };
+  return { rows, nx, ny, step, lon, lat, kx, column:(x,y)=>columnAt(fields,[lon+x/kx,lat+y/KM_LAT]),
+    windBounds:[(fields.upperGrid[0]-lon)*kx,(fields.upperGrid[1]-lat)*KM_LAT,
+      (fields.upperGrid[0]+fields.upperGrid[2]*(fields.upperGrid[4]-1)-lon)*kx,
+      (fields.upperGrid[1]+fields.upperGrid[3]*(fields.upperGrid[5]-1)-lat)*KM_LAT],
+    nativeStep:now.nativeStep, duration:fields.windSeconds, wind, layerWind,
+    surfaceWind:(x,y)=>layerWind(x,y,'10m') };
 }
 
-// Integrate instantaneous u, v, w in physical seconds. Horizontal scene units
-// are kilometres at the centre latitude, vertical units are metres MSL.
-export function traceWind(grid,start,spacing,surface=false) {
+function windField(fields,lon,lat,kx) {
+  const [, ,dx,dy]=fields.upperGrid;
+  const levels=fields.levels.map(pressure=>{
+    const field=name=>fields.air[name+'_'+pressure+'hPa'];
+    return {pressure,height:field('geopotential_height'),u:field('wind_u_component'),
+      v:field('wind_v_component'),omega:field('vertical_velocity'),t:field('temperature')};
+  });
+  function wind(x,y,z) {
+    const point=[lon+x/kx,lat+y/KM_LAT];
+    const terrain=gridSample(fields.surfaceGrid,point)(fields.elevation);
+    if (!(z>=terrain+10)) return null;
+    const sample=gridSample(fields.upperGrid,point);
+    function vector(layer) {
+      const u=sample(layer.u),v=sample(layer.v);
+      const w=geometricWind(sample(layer.omega),sample(layer.t),layer.pressure);
+      return Number.isFinite(u+v+w) ? [u,v,w] : null;
+    }
+    // Interpolate the pressure surfaces at this geographic point first. Their
+    // height varies across a cell, particularly over sloping terrain.
+    let lower=null,base=0;
+    for (const layer of levels) {
+      const height=sample(layer.height)*fields.heightFactor;
+      if (!Number.isFinite(height) || height<=terrain) {lower=null;continue;}
+      if (Math.abs(height-z)<.001) return vector(layer);
+      if (height>z) {
+        if (!lower) return null;
+        const lo=vector(lower),hi=vector(layer);
+        if (!lo || !hi) return null;
+        const f=(z-base)/(height-base);
+        return lo.map((v,i)=>v+(hi[i]-v)*f);
+      }
+      lower=layer;base=height;
+    }
+    return null;
+  }
+  function layerWind(x,y,layer) {
+    const point=[lon+x/kx,lat+y/KM_LAT];
+    const surface=gridSample(fields.surfaceGrid,point);
+    const terrain=surface(fields.elevation);
+    let u,v,z;
+    if (layer==='10m') {
+      u=surface(fields.ground.wind_u_component_10m);
+      v=surface(fields.ground.wind_v_component_10m);
+      z=terrain+10;
+    } else {
+      const upper=gridSample(fields.upperGrid,point), suffix='_'+layer+'hPa';
+      u=upper(fields.air['wind_u_component'+suffix]);
+      v=upper(fields.air['wind_v_component'+suffix]);
+      z=upper(fields.air['geopotential_height'+suffix])*fields.heightFactor;
+      if (!(z>terrain)) return null;
+    }
+    return Number.isFinite(u+v+z) ? {u,v,z} : null;
+  }
+  return {wind, layerWind, nativeStep:Math.min(dx*kx,dy*KM_LAT)};
+}
+
+// Integrate in physical seconds. A comparison surface follows its model height
+// and the selected instant's horizontal vector, as on the plan-view map.
+export function traceWind(grid,start,spacing,layer=null,fixed=false,maxSteps=96) {
   const path=[];
+  const horizon=fixed ? Infinity : grid.duration ?? Infinity;
   let point=start, time=0;
-  function sample(point) {
-    if (!surface) return grid.wind(...point);
-    const value=grid.surfaceWind(point[0],point[1]);
+  function sample(p,t) {
+    if (!layer) return grid.wind(...p,fixed ? 0 : t);
+    const value=grid.layerWind(p[0],p[1],layer===true ? '10m' : layer,fixed ? 0 : t);
     if (!value) return null;
-    point[2]=value.z;
+    p[2]=value.z;
     return [value.u,value.v,0];
   }
   function advance([x,y,z], wind, dt) {
     const zonalScale=grid.kx/kmLongitude(grid.lat+y/KM_LAT);
     return [x+wind[0]*dt*zonalScale/1000, y+wind[1]*dt/1000, z+wind[2]*dt];
   }
-  for (let i=0;i<96;i++) {
-    const wind=sample(point);
+  for (let i=0;i<maxSteps;i++) {
+    const wind=sample(point,time);
     if (!wind) break;
     const speed=Math.hypot(...wind);
-    if (speed<.01) break;
-    path.push({point,speed,time,vertical:surface ? NaN : wind[2]});
-    const dt=Math.min(900, 1000*Math.min(spacing,grid.nativeStep*.45)/speed, 100/Math.max(.001,Math.abs(wind[2])));
-    const middle=sample(advance(point,wind,dt/2));
+    if (speed<.01 && !Number.isFinite(horizon)) break;
+    path.push({point,speed,time,vertical:layer ? NaN : wind[2]});
+    const dt=Math.min(horizon-time, 300, 1000*Math.min(spacing,grid.nativeStep*.35)/Math.max(.01,speed), 75/Math.max(.001,Math.abs(wind[2])));
+    if (dt<.001) break;
+    const middle=sample(advance(point,wind,dt/2),time+dt/2);
     if (!middle) break;
     point=advance(point,middle,dt);
     time+=dt;
