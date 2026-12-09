@@ -797,13 +797,20 @@ function paintSelectedFrame(pane) {
   get('weather-clear').disabled = !stack.hasWeatherLayers();
   syncPresetButtons(pane);
   get('caption-model').textContent = MODEL[modelKey].label;
+  get('caption-run').hidden = !frame;
   if (frame) {
     const label = jst(frame.end) + ' JST';
+    const reference = '初期値 ' + jst(model.run) + ' JST';
+    const forecastHour = 'FT' + ft(frame, model);
     get('period').textContent = label;
-    canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の気象予報地図 ' + label);
+    get('caption-init').textContent = reference;
+    get('caption-ft').textContent = forecastHour;
+    canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の気象予報地図、予報時刻 ' +
+      label + '、' + reference + '、' + forecastHour);
     renderPaneTimeNote(pane);
   } else {
     get('period').textContent = '—';
+    canvas.setAttribute('aria-label', MODEL[modelKey].label + ' の気象予報地図');
     get('map-time-note').hidden = true;
     get('map-message').textContent = forecasts ? '配信データなし' : '予報データを読み込み中';
   }

@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=volume-observer">
-  <script src="app.js?v=profile-levels" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=map-caption-time">
+  <script src="app.js?v=map-caption-time" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -306,8 +306,16 @@
               <div class="map-caption-label">
                 <button id="map-reorder" class="map-reorder" type="button" aria-label="左右の地図を入れ替え"
                   title="ドラッグまたはクリックで左右を入れ替え" hidden><span aria-hidden="true"></span></button>
-                <span id="caption-model" class="caption-model">MSM</span>
-                <strong id="period" class="map-period">—</strong>
+                <div class="map-caption-times">
+                  <div class="map-caption-valid">
+                    <span id="caption-model" class="caption-model">MSM</span>
+                    <strong id="period" class="map-period">—</strong>
+                  </div>
+                  <div id="caption-run" class="map-caption-run" hidden>
+                    <span id="caption-init"></span>
+                    <strong id="caption-ft"></strong>
+                  </div>
+                </div>
               </div>
               <div id="map-time-steps" class="map-time-steps" role="group" aria-label="この地図の予報時刻を操作" hidden>
                 <button id="map-previous" class="forecast-step forecast-step-back" type="button" aria-label="この地図を前の予報時刻へ" title="この地図だけ前へ" disabled></button>
