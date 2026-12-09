@@ -285,8 +285,8 @@
     },
     {
       "path": "volume-viewer.js",
-      "bytes": 35094,
-      "sha256": "8356dca6a98fbed81c86ff2f8e2ac6055eebe3a7842e23118e30b7cf5e768c04",
+      "bytes": 35028,
+      "sha256": "8b3b55a1e8967b55bf81eb733da3b2f5ed508b066d037bbd0d6100b468e6e664",
       "mime_type": "text/javascript"
     }
   ]

@@ -282,7 +282,6 @@ export function createVolumeViewer(dialog, load, municipalityAt, geographicNames
     get('marker-control').hidden=id!=='wind';
     get('scope-control').hidden=id!=='wind';
     get('plan').hidden=id!=='wind' || layers.wind.scope==='all';
-    get('track').hidden=id!=='wind' || layers.wind.scope!=='all';
     get('pace-control').hidden=id!=='wind';
     colors.replaceChildren();
     style.colors.forEach((value,i)=>{
