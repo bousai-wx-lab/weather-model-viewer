@@ -112,7 +112,7 @@ void main() {
     if (outerUV.x>0.) {
       vec2 parent=outerUV.zw+(uv-.5)*outerUV.xy;
       float edge=max(abs(uv.x-.5),abs(uv.y-.5));
-      base=mix(base,texture2D(outerBasemap,parent).rgb,smoothstep(.38,.5,edge));
+      base=mix(base,texture2D(outerBasemap,parent).rgb,smoothstep(.29,.5,edge));
     }
     pigment*=base;
   }
@@ -151,17 +151,23 @@ export function volumeGraphics(canvas) {
   const textures = new Map();
   const anisotropy=gl.getExtension('EXT_texture_filter_anisotropic');
   function setBasemap(image, band=0) {
-    if (!textures.has(band)) textures.set(band,gl.createTexture());
-    const texture=textures.get(band);
+    const existing=textures.get(band);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    if (existing) {
+      gl.bindTexture(gl.TEXTURE_2D,existing);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,image);
+    } else {
+      const texture=gl.createTexture();
+      textures.set(band,texture);
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+      if (anisotropy) gl.texParameterf(gl.TEXTURE_2D,anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    }
     gl.generateMipmap(gl.TEXTURE_2D);
-    if (anisotropy) gl.texParameterf(gl.TEXTURE_2D,anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
   }
   const buffers = new Map();
   function clear() {

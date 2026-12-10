@@ -1,9 +1,9 @@
 import { createPlaceLabels } from './volume-labels.js?v=volume-observer';
-import { groundMap,loadElevation,paintImagery,pressureOverlay } from './volume-ground.js?v=volume-horizon';
+import { createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=ground-continuity';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=streamline-flow';
+import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=ground-continuity';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -31,12 +31,15 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let context, graphics, data, grid, view, controller, locationRequest;
   let elapsed = 0, windClock = 0, lineClock = 0, last = 0, animation = 0, settled, city, cityPoint;
+  let redraw = false, cameraReadoutPending = false;
+  let recenterTimer = 0;
   const counts = {};
   const windStrata=new Set();
   let seededHeight;
   const minRadius=.12;
   const maxRadius=()=>Math.max(7500,6000*canvas.clientHeight/Math.max(1,canvas.clientWidth));
   let scene, solarTimer, clockStart=0, gesture, grab;
+  const imagery=createGroundImagery();
   const sceneBuildingLimit=1.4;
   const places=createPlaceLabels(get('names'),get('labels'),geographicNames,surfaceHeight);
   get('labels').onchange=()=>{
@@ -54,6 +57,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     for (const band of scene?.bands ?? []) {
       const h=band.dem?.(point);
       if (Number.isFinite(h)) return h;
+      const retained=band.previousDem?.(point);
+      if (Number.isFinite(retained)) return retained;
     }
     return data ? gridSample(data.surfaceGrid,point)(data.elevation) : NaN;
   }
@@ -97,14 +102,20 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     scene=null;
   }
   function paintGround(band) {
-    const {map,image,composite}=band;
-    const ctx=composite.getContext('2d');
-    ctx.drawImage(image,0,0);
-    if (get('pressure').checked && band.weather) {
-      band.pressure ??=pressureOverlay(map,data);
-      ctx.drawImage(band.pressure,0,0);
+    const {map,image}=band;
+    if (!get('pressure').checked || !band.weather) {
+      graphics.setBasemap(image,band.index);
+      return;
     }
-    graphics.setBasemap(composite,band.index);
+    if (!band.composite) {
+      band.composite=document.createElement('canvas');
+      band.composite.width=image.width; band.composite.height=image.height;
+    }
+    const ctx=band.composite.getContext('2d');
+    ctx.drawImage(image,0,0);
+    band.pressure ??=pressureOverlay(map,data);
+    ctx.drawImage(band.pressure,0,0);
+    graphics.setBasemap(band.composite,band.index);
   }
   function queueGround(band) {
     if (band.paintTimer) return;
@@ -133,12 +144,12 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       band.imagery=request; band.imageryMissing=false;
       const ctx=band.image.getContext('2d');
       ctx.drawImage(band.fallback,0,0);
-      paintGround(band);
-      let received=false;
-      paintImagery(band.map,style,ctx,request.signal,()=>{received=true;queueGround(band);}).then(()=>{
+      // paint() draws cached original pixels before it awaits missing tiles.
+      imagery.paint(band.map,style,ctx,request.signal,()=>queueGround(band)).then(received=>{
         if (request.signal.aborted) return;
         band.imageryMissing=!received && style!=='simple'; mapStatus();
       });
+      paintGround(band);
     }
     refresh(); mapStatus();
   }
@@ -184,25 +195,30 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   function animate(now) {
     animation = 0;
-    if (!dialog.open || !grid || document.hidden || !isAnimated()) return;
-    if (now - last >= 1000/30) {
-      const delta=last ? (now-last)/1000 : 0;
-      elapsed+=delta;
-      windClock+=delta*windPace();
-      if (layers.wind.on) lineClock+=delta*Math.min(1800,automaticWindPace())*layers.wind.lineSpeed;
-      last = now;
+    if (!dialog.open || document.hidden) { last=0; return; }
+    const movingWeather=grid && isAnimated();
+    if (redraw || (movingWeather && now-last >= 1000/30-.5)) {
+      redraw=false;
+      if (cameraReadoutPending) {
+        cameraReadoutPending=false;
+        updateCameraReadout();
+      }
+      if (movingWeather) {
+        const delta=last ? (now-last)/1000 : 0;
+        elapsed+=delta;
+        windClock+=delta*windPace();
+        if (layers.wind.on) lineClock+=delta*Math.min(1800,automaticWindPace())*layers.wind.lineSpeed;
+        last=now;
+      } else last=0;
       render();
     }
-    animation = requestAnimationFrame(animate);
+    if (movingWeather) animation=requestAnimationFrame(animate);
   }
   function refresh() {
-    render();
-    if (!animation && grid && dialog.open && !document.hidden && isAnimated()) {
-      last = 0;
-      animation = requestAnimationFrame(animate);
-    }
+    redraw=true;
+    if (!animation && dialog.open && !document.hidden) animation=requestAnimationFrame(animate);
   }
-  document.addEventListener('visibilitychange',refresh);
+  document.addEventListener('visibilitychange',()=>{ last=0; refresh(); });
   reduceMotion.addEventListener('change',refresh);
   new ResizeObserver(refresh).observe(canvas);
 
@@ -437,6 +453,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   function rebuild() {
     if (!data || !dialog.open) return;
+    // Reuse the last measured terrain at the same location while new DEM
+    // tiles arrive. Only one previous sampler per band is retained.
+    const previousDem=scene?.bands.map(band=>band.dem ?? band.previousDem) ?? [];
     stopGround();
     graphics.clear();
     const nearRadius=view.radius*1.42;
@@ -446,9 +465,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     function addBand(g,size,weather,inner,world=false) {
       const index=target.bands.length, map=groundMap(g,size);
       const fallback=baseImage(g,context.geometry,size);
-      const image=document.createElement('canvas'),composite=document.createElement('canvas');
-      image.width=image.height=composite.width=composite.height=size;
-      const band={grid:g,index,map,fallback,image,composite,weather,inner};
+      const image=document.createElement('canvas');
+      image.width=image.height=size;
+      const band={grid:g,index,map,fallback,image,previousDem:previousDem[index],weather,inner};
       target.bands.push(band);
       const elevation=world ? ()=>0 : point=>surfaceHeight(point)||0;
       function uploadTerrain(subdivisions) {
@@ -458,7 +477,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       }
       uploadTerrain(world ? 128 : 64);
       if (!world) loadElevation(map,target.controller.signal).then(dem=>{
-        if (scene!==target) return;
+        if (scene!==target || !dem) return;
         band.dem=dem; places.invalidate();
         uploadTerrain(index===0 ? 144 : 64);
         focusHeight();
@@ -494,34 +513,58 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       view.lat=clamp(view.lat,bounds[1],bounds[1]+bounds[3]*(bounds[5]-1));
     }
   }
+  function needsRecenter(drift,scaleChange) {
+    if (!grid) return false;
+    const radius=grid.step*(grid.ny-1)/2;
+    const scale=radius/(view.radius*1.42);
+    const shift=Math.max(Math.abs((grid.lon-view.lon)*grid.kx),Math.abs((grid.lat-view.lat)*KM_LAT));
+    return shift>radius*drift || Math.max(scale,1/scale)>scaleChange;
+  }
+  function updateCameraReadout() {
+    updateSun(); mapStatus();
+    get('pace').options[0].text='自動（'+format(windPace())+'倍）';
+    get('scale').textContent='方位 '+(Math.round((360-view.yaw*deg%360)%360)%360)+'° · '+(view.pitch<0?'仰角 ':'俯角 ')+Math.round(Math.abs(view.pitch)*deg)+'° · 高さ ×'+view.exaggeration.toFixed(1);
+    readout();
+  }
   function cameraChanged() {
     if (!view) return;
     keepViewInBounds();
     const eye=view.mode==='eye';
     if (eye) view.radius=eyeScale()/view.lens;
     view.radius=clamp(view.radius,minRadius,maxRadius());
-    get('pace').options[0].text='自動（'+format(windPace())+'倍）';
     view.pitch=eye || view.pullback ? clamp(view.pitch,-Math.PI/2,Math.PI/2) : clamp(view.pitch,.13,Math.PI/2);
     view.exaggeration=Number(get('relief').value);
-    focusHeight(); updateSun(); mapStatus();
-    get('scale').textContent='方位 '+(Math.round((360-view.yaw*deg%360)%360)%360)+'° · '+(view.pitch<0?'仰角 ':'俯角 ')+Math.round(Math.abs(view.pitch)*deg)+'° · 高さ ×'+view.exaggeration.toFixed(1);
-    readout(); refresh();
+    focusHeight();
+    cameraReadoutPending=true;
+    refresh();
+    // During a continuous gesture, refresh coverage before the detailed map is left behind.
+    if (!recenterTimer && needsRecenter(.55,2)) {
+      const original=grid;
+      recenterTimer=setTimeout(()=>{
+        recenterTimer=0;
+        if (dialog.open && grid===original && needsRecenter(.55,2)) rebuild();
+      },800);
+    }
     clearTimeout(settled);
     settled=setTimeout(()=>{
       if (!dialog.open) return;
-      if (grid && (Math.abs((grid.lon-view.lon)*grid.kx)>grid.step || Math.abs((grid.lat-view.lat)*KM_LAT)>grid.step ||
-        Math.abs(grid.step*(grid.ny-1)/2/view.radius/1.42-1)>.14)) rebuild();
+      if (needsRecenter(.18,1.16)) rebuild();
       else if (grid && eye && layers.wind.on && seededHeight!==get('height').valueAsNumber) {
         buildLayer('wind'); legend(); refresh();
       }
       if (!cityPoint || cityPoint[0]!==view.lon || cityPoint[1]!==view.lat) resolveLocation();
     },220);
   }
-  function pan(dx,dy) {
+  function dragOffset(dx,dy) {
+    if (view.mode==='eye') {
+      const scale=flightScale();
+      return [-dx*scale,dy*scale];
+    }
     const scale=view.radius*1.6/Math.max(100,canvas.clientHeight);
-    const x=-dx*scale, y=dy*scale/Math.max(.38,Math.sin(view.pitch));
-    view.lon+=(x*Math.cos(view.yaw)-y*Math.sin(view.yaw))/kmLongitude(view.lat);
-    view.lat+=(x*Math.sin(view.yaw)+y*Math.cos(view.yaw))/KM_LAT;
+    return [-dx*scale,dy*scale/Math.max(.38,Math.sin(view.pitch))];
+  }
+  function pan(dx,dy) {
+    move(...dragOffset(dx,dy));
   }
   function zoomFromOverview(radius) {
     const oldRadius=view.radius;
@@ -625,7 +668,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const before=[view.lon,view.lat];
     // Close to the horizon a small drag can move the ray intersection
     // by tens of kilometres. Let the camera-relative drag take over there.
-    const limit=view.mode==='eye' ? flightScale()*Math.max(2,Math.hypot(dx,dy))*8 : Infinity;
+    const limit=6*Math.hypot(...dragOffset(dx,dy));
     // Reproject after moving the camera's local frame to retain the grab point.
     for (let pass=0;pass<3;pass++) {
       const point=groundPoint(x,y,elevation);
@@ -643,22 +686,65 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     }
     return true;
   }
+  function applyWheel(amount,input) {
+    if (view.mode==='eye' && input.flight) { wheelEye(amount); return; }
+    const factor=Math.exp(amount);
+    if (view.mode==='eye' || view.pullback) { zoom(factor); return; }
+    const before=groundPoint(input.clientX,input.clientY);
+    const radius=view.radius;
+    setZoomRadius(radius*factor);
+    view.exaggeration=Number(get('relief').value);
+    focusHeight();
+    const after=groundPoint(input.clientX,input.clientY);
+    if (before && after) {
+      const dx=before[0]-after[0],dy=before[1]-after[1];
+      const distance=Math.hypot(dx*kmLongitude(view.lat),dy*KM_LAT);
+      // Near the horizon the anchor can travel much farther than the camera.
+      const travel=2.15*Math.abs(radius-view.radius);
+      const fraction=distance>travel ? travel/distance : 1;
+      view.lon+=dx*fraction; view.lat+=dy*fraction;
+    }
+    cameraChanged();
+  }
+  let wheelMotion, wheelFrame=0;
+  function stopWheel() {
+    cancelAnimationFrame(wheelFrame);
+    wheelFrame=0;
+    wheelMotion=null;
+  }
+  function advanceWheel(now) {
+    wheelFrame=0;
+    if (!dialog.open || document.hidden || !wheelMotion) { stopWheel(); return; }
+    const motion=wheelMotion;
+    const dt=clamp(now-motion.last,0,Math.min(32,motion.remaining));
+    const step=motion.amount*dt/motion.remaining;
+    motion.amount-=step;
+    motion.remaining-=dt;
+    motion.last=now;
+    if (step) applyWheel(step,motion);
+    if (motion.remaining>0) wheelFrame=requestAnimationFrame(advanceWheel);
+    else wheelMotion=null;
+  }
   canvas.onwheel=e=>{
     e.preventDefault();
     const unit=e.deltaMode===1 ? 16 : e.deltaMode===2 ? canvas.clientHeight : 1;
     const amount=clamp(e.deltaY*unit,-240,240)*.0025;
     if (!amount) return;
-    if (view.mode==='eye' && !e.ctrlKey) { wheelEye(amount); return; }
-    const factor=Math.exp(amount);
-    if (view.mode==='eye' || view.pullback) { zoom(factor); return; }
-    const before=groundPoint(e.clientX,e.clientY);
-    setZoomRadius(view.radius*factor);
-    view.exaggeration=Number(get('relief').value);
-    focusHeight();
-    const after=groundPoint(e.clientX,e.clientY);
-    if (before && after) { view.lon+=before[0]-after[0]; view.lat+=before[1]-after[1]; }
-    cameraChanged();
+    const input={flight:view.mode==='eye' && !e.ctrlKey,clientX:e.clientX,clientY:e.clientY};
+    if (reduceMotion.matches) { stopWheel(); applyWheel(amount,input); return; }
+    if (!wheelMotion || wheelMotion.flight!==input.flight || wheelMotion.amount*amount<0) {
+      wheelMotion={amount:0,last:performance.now()};
+    }
+    Object.assign(wheelMotion,input,{remaining:80});
+    wheelMotion.amount+=amount;
+    if (!wheelFrame) wheelFrame=requestAnimationFrame(advanceWheel);
   };
+  dialog.addEventListener('pointerdown',stopWheel,true);
+  dialog.addEventListener('keydown',stopWheel,true);
+  dialog.addEventListener('input',stopWheel,true);
+  dialog.addEventListener('click',stopWheel,true);
+  dialog.addEventListener('close',stopWheel);
+  document.addEventListener('visibilitychange',()=>{ if (document.hidden) stopWheel(); });
   canvas.ondblclick=e=>{
     const point=groundPoint(e.clientX,e.clientY);
     if (point) { [view.lon,view.lat]=point; if (view.mode==='eye') cameraChanged(); else zoom(1/1.6); }
@@ -678,6 +764,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const prev=pointers.get(e.pointerId);
     if (!prev) return;
     const x=e.clientX,y=e.clientY,dx=x-prev[0],dy=y-prev[1];
+    if (!dx && !dy) return;
     pointers.set(e.pointerId,[x,y]);
     if (pointers.size===2 && gesture) {
       const [a,b]=pointers.values();
@@ -698,10 +785,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         // A ray that crosses the horizon loses its ground anchor. Keep the
         // same gesture moving using the camera-relative drag until release.
         grab.point=null;
-        if (view.mode==='eye') {
-          const kmPerPixel=flightScale();
-          move(-dx*kmPerPixel,dy*kmPerPixel);
-        } else pan(dx,dy);
+        pan(dx,dy);
       }
     }
     cameraChanged();
@@ -798,9 +882,11 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   time.onchange=frame;
   dialog.addEventListener('close',()=>{
     if (dialog.open) return;
-    clearInterval(solarTimer); stopGround();
+    clearInterval(solarTimer); stopGround(); imagery.clear();
     controller?.abort(); locationRequest?.abort(); clearTimeout(settled);
     cancelAnimationFrame(animation); animation=0; pointers.clear(); grab=null;
+    last=0; cameraReadoutPending=false;
+    clearTimeout(recenterTimer); recenterTimer=0;
     data=grid=null; graphics?.clear(); context=null;
   });
   return { open(next) {
