@@ -1,48 +1,24 @@
 # Weather Model Viewer
 
-気象庁のMSMとGSMで雨域などを見比べ、外出や移動の前に日本周辺の気象の見通しを確認するBousai Wx Labのツールです。正式名は **Weather Model Viewer**、URLの名前は `weather-model-viewer` です。公開画面では英語の正式名を使います。
+気象庁のMSM・GSM、ECMWF IFS、NOAA/NCEPのGFSの計算結果を地図で見比べ、外出や移動前に雨・雪・風などの見通しを確認するBousai Wx Labのツールです。
 
-[公開版](https://bousai-wx-lab.github.io/weather-model-viewer/)
+[Weather Model Viewerを開く](https://bousai-wx-lab.github.io/weather-model-viewer/)
 
-## 操作
+## 使い方
 
-- 縦に広い地図を優先し、黒基調の薄いヘッダーにブランドアイコン、予報時刻と再生操作を置きます。PCでは左側、スマートフォンでは「操作」ボタンから、モデル・初期値・気象要素と地図の表示を選べます。
-- ヘッダーの前後ボタンを日時欄の左に並べ、現在のFTは日時の右に同じ行で表示します。日時欄は月日が両方2桁でも収まる幅です。スライダー、日時の選択、前後ボタン、再生で予報時刻を切り替えます。時刻は日本時間で、FTは初期値からの経過時間です。
-- 地図右上の「初期表示に戻す」で、重ね合わせ、モデルと予報時刻、地図設定、ズーム、選択地点をリセットし、最初のMSMの降水量表示に戻ります。
-- 地図をドラッグして移動し、ホイール・ピンチ・拡大縮小ボタンで拡大率を変えます。左右キーで切り替わるのは予報時刻です。クリックまたはタップした地点では、最寄りのモデル格子における選択要素の時系列を表示します。
+- 最初はMSMの1画面で、寒候期用の「地上気圧・降水・降雪（上空考慮）」を表示します。「クイック設定」で暖候期用・寒候期用の組み合わせを選び、「重ね合わせ」でSurface・Upper・指数のレイヤーを個別に追加できます。
+- 各モデルは地上と上層がそろった最新の初期値から開きます。閲覧中に新しい初期値がそろうと画面で知らせ、「通知音」がオンで音を再生できる場合は音も鳴ります。閲覧中の初期値・予報時刻は保ち、「最新」か一覧から切り替えます。日時は日本時間で、FTは初期値からの経過時間です。
+- 地図をクリック・タップすると、その地点付近の天気、気温、降水量、降雪量（上空考慮）、風、相対湿度の時系列が表示されます。カーソルを置くと、表示中のレイヤーの地点値を確認できます。
+- 「Tools」から最大3画面のマルチビュー、Sounding（鉛直分布）、Cross section（鉛直断面）、3D Viewer、Draw（作図）を開けます。操作や計算の説明は画面の「使い方・出典」にあります。各画面のブランドアイコンを押すと[気象予報士パパの防災ラボ](https://bousai-wx-lab.com/)のトップページが開きます。
 
-## データと表示
+## データと出典
 
-- MSM（メソモデル）とGSM（全球モデル）は気象庁の数値予報モデルです。SurfaceのMSMは緯度0.05°・経度0.0625°、UpperのMSMは緯度0.1°・経度0.125°です。GSMはSurface・Upperともに全球0.5°格子の日本周辺を表示します。初期値はMSMが3時間、GSMが6時間ごとです。
-- Surfaceでは、選んだ予報時刻までのMSMは1時間降水量、GSMは6時間降水量を表示します。色は0.1 mm以上です。両モデルで全雲量・上層雲量・中層雲量・下層雲量を表示します。MSMの短波日射量は予報時刻までの1時間平均（W/m²）です。
-- 地上気温と相対湿度は地上2 m、風は地上10 mです。湿度は配布元の `relative_humidity_2m` を使い、地図と地点の時系列に%で表示します。風速は0〜30 m/sを1 m/s刻みで配色し、30 m/s以上は同じ色です。狭い画面では凡例の数字を2 m/sおきに表示します。風の初期表示は粒子アニメーションで、流線にも切り替えられます。粒子・流線は地図と一緒に移動し、粒子の進行速度係数は従来の3分の1です。予報時刻を進める再生速度は別の操作です。
-- 海面更正気圧の等圧線を平滑化して2 hPa間隔で表示し、他の要素にも重ねられます。高気圧の中心は寒色のH、低気圧の中心は暖色のLで、整数hPaの中心気圧を添えます。等圧線の数値はつながった線1本あたり最大1つで、地理座標に固定して地図の移動中も同じ場所に描きます。地点値は最寄りの格子値です。
-- 降雪量（推定）は、地上2 m気温から求めた雪水比を、MSMは直前1時間、GSMは直前6時間の降水量に掛けます。1.5℃までは高野（2013）の式、1.5℃から2℃までは三次補間による重みを掛けて雪水比を0へ下げます。2℃以上は降雪なし「-」です。最新と過去の初期値に同じ計算を適用します。 出典は高野哲夫（2013）「新潟県中越地方における降雪量と時間帯の関係」『天気』60巻7号、式（1）です。
-- UpperはGSMの12面とMSMの16面で、高度・気温・風向と風速・鉛直速度・相対湿度を表示します。相対湿度は1000〜300 hPaの配信面で選べます。Upperの予報はGSMが6時間、MSMが3時間間隔です。初期表示は500 hPaの高度です。鉛直速度はPa/sで負が上昇、正が下降です。
-- Upperの500 hPaでは相対渦度・曲率渦度・シアー渦度を切り替えられ、どれにも等高度線を重ねられます。0.1 m/s単位の東西・南北風成分から、球面格子上の相対渦度を中心差分で求めます。各成分の中心差分から風速の勾配を求め、流れの左向き成分の符号を反転してシアー渦度とします。表示単位（10⁻⁶ s⁻¹）に丸めた相対渦度とシアー渦度の差が曲率渦度です。領域の端や必要な風が欠測の格子、分解に必要な風向が定まらない無風の格子は灰色です。3種類の配色範囲は共通で−500〜＋500です。 [相対渦度とシアー・曲率の関係（気象庁監修・総観気象学 基礎編）](https://www.jma.go.jp/jma/kishou/know/expert/pdf/textbook_synop_basic_revision_20250331.pdf#page=96)
-- Upperの300・250 hPaで「風」を選ぶと、20 kt間隔の破線と40・60・80・100・120・140 ktを境にした緑の風速帯を表示します。「重ね合わせ → クイック → Upper」から同じ風速帯・等風速線と強風軸を独立して追加できます。地点値は最寄り格子の風速をktで表示します。
-- 等風速線・色塗り・強風軸には、格子の東西・南北風成分を約26 kmのスケールで平滑化して得た風速を共通に使います。軸は60 kt付近以上を対象に、閉じた強い等風速線の内側の極大と風向を手がかりに推定します。風向に沿う両端の凸部を選び、別の極大を持つ帯はくびれで分けます。開いた強風帯は流れを横断する風速の極大からたどります。格子の端まで続く強風域では、入れ子になった風速域の最も強い部分を先に選び、幅の広い帯の両肩まで確かめます。風速や風向の条件を満たす区間に下流向き矢印を描きます。同一気圧面の格子風からの推定です。
-- 初期値、対象時間の開始・終了、積算時間、格子間隔を表示します。計算結果には誤差があり得ます。防災判断には [気象庁の情報](https://www.jma.go.jp/bosai/) を参照してください。
-
-## 出典と背景地図
-
-- 気象庁GSM・MSMをOpen-Meteoが加工して配布するAWSの公開ファイルを読み、地図と地点値を自前で生成します。公開格子は出典とライセンス、加工内容を示す条件で商用利用を含め再利用できます。 [AWS公開カタログ](https://registry.opendata.aws/open-meteo/) · [Open-Meteo配布仕様](https://github.com/open-meteo/open-data) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)
-- 海岸線・水域・県境は、拡大時は [国土地理院の最適化ベクトルタイル](https://maps.gsi.go.jp/development/vt.html) を使います。広域の海岸線は [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、県境は [geoBoundaries Japan ADM1](https://media.githubusercontent.com/media/wmgeolab/geoBoundaries/main/releaseData/gbOpen/JPN/ADM1/geoBoundaries-JPN-ADM1_simplified.geojson) から切り出しています。© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。県境の派生データは [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) で `boundaries.json` に収録しています。
-- 「地図レイヤー」から国土地理院の標準地図、地形、航空写真・衛星画像を選べます。各レイヤーの濃さは0〜100%。地形はカラーの色別標高図が初期選択で、白黒の陰影起伏図にも切り替えられます。 [地理院タイル一覧](https://maps.gsi.go.jp/development/ichiran.html)
+- MSM・GSM・GFSとECMWF IFSの地上は[Open-Meteo on AWS](https://registry.opendata.aws/open-meteo/)の公開格子、ECMWF IFSの上層は[ECMWF Open Data](https://www.ecmwf.int/en/forecasts/datasets/open-data)を使います（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)）。Bousai Wx Labで日本周辺へ切り出し、単位換算・補間・作図を行います。MSMの降水は直前1時間、GSMは直前6時間、ECMWF IFS・GFSは予報時刻に応じた配信元の時間幅です。
+- 「降雪（地上雪水比）」は地上2 m気温、「降雪（上空考慮）」は実標高と上空の気温を使います。降水相は全4モデル共通の判定で、雨・雪・みぞれ・着氷性の雨（低／高）・凍雨を推定します。防災判断には[気象庁の最新情報](https://www.jma.go.jp/bosai/)をご確認ください。
+- 標高と詳細な背景地図は[国土地理院](https://maps.gsi.go.jp/development/ichiran.html)、広域の海岸線と境界は[Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)と[geoBoundaries](https://www.geoboundaries.org/)のデータを使います。県境の派生データは [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)、[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) です。3Dの地名・近景の建物は[OpenFreeMap](https://openfreemap.org)、[© OpenMapTiles](https://www.openmaptiles.org/)、[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) のデータを使います。
 
 ## 更新と配備
 
-GitHub Actionsは日本時間の毎時11・26・41・56分に確認する設定です。Open-Meteoが完了とした初期値・対象時刻・格子と変数を照合します。モデルとSurface・Upperごとに最新と最大2回分の過去初期値を表示します。必要な予報を検証できた場合に配備し、開いている画面は5分間隔で配備済みデータを確認します。
+MSM・GSM・GFSは配信が残る約3か月の初期値から選べます。ECMWF IFSは地上と上層がそろう配備済みの初期値を表示します。開いている画面は5分ごととタブの再表示時に最新候補を確認します。GitHub Actionsは毎時11・26・41・56分に配備候補を確認する設定です。
 
-ローカルの構築・検証を変更に見合う範囲に絞り、早期に実データを載せた公開版を用意して、公開URLで画面と挙動を確認しながら改善します。送信前にソース、Gitの全オブジェクト、作者情報と配備内容を検査します。公開後はGitHubの配備内容と配信ファイルの一致、変更した動作を確認します。定時更新の検証では、pushによる配備と区別し、定時起動、初期値の前進、公開データへの反映を照合します。
-
-配備ファイルは、ページ本体、背景地図、公開に必要な気象格子と配備ハッシュです。配信する追加要素の束は、初期値・時刻・ハッシュを揃えて切り替えます。格子要素を追加した場合は、古い束を識別して組み直し、既存の配布形式で読み取れるかを確認します。依存はハッシュ付きで固定した [NumPy](https://pypi.org/project/numpy/2.4.6/) と [omfiles](https://pypi.org/project/omfiles/1.2.0/) です。
-# ECMWF・GFSの取得と表示
-
-- ECMWF IFSの地上はOpen-MeteoのO1280（約9 km）。日本周辺の表示格子へ最寄りの配信格子を割り当て、2 m相対湿度を気温と露点から求める。上層はECMWF Open Dataの0.1°気圧面から日本周辺を切り出す。850 hPaなど14面の気温・相対湿度・風成分・高度・圧力鉛直速度を、時刻と位置で部分読み出しできるOM形式で配備する。
-- GFSの地上はOpen-Meteoの約13 km。海面更正気圧は0.25°から地上格子へ補間する。上層はOpen-Meteoの0.25°を3時間刻みで選び、幾何鉛直速度を同じ気圧面の気温で圧力鉛直速度へ換算する。
-- 地上と上層は同じ初期値を組にする。ECMWFの降水は90時間先まで1時間、144時間先まで3時間、配信が延びる回は以後6時間幅。GFSの降水は120時間先まで1時間、以後384時間先まで3時間幅。地図の凡例はその時刻の積算幅を表示する。上層は配信間隔の両端に値がある格子を1時間ごとに線形内挿する。ECMWFは144時間先まで3時間値、以後は6時間値を使う。
-- ECMWFは現在配備した初期値を表示する。GFSの過去初期値はOpen-Meteoに地上・上層がそろう回を選べる。必要な気圧面・要素がない場合は欠測として扱う。
-- GFSの上層地図は配信のある気圧面を選べる。複数の気圧面をまとめて使うSounding・鉛直断面・3D・降水相・指数は、MSMでも使う気圧面を対象とする。
-
-元データはECMWF、NOAA/NCEPおよびOpen-Meteo。Bousai Wx Labで切り出し、単位換算・補間・作図を行う。データはCC BY 4.0。 [ECMWF Open Data](https://www.ecmwf.int/en/forecasts/datasets/open-data) · [Open-Meteo on AWS](https://registry.opendata.aws/open-meteo/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+詳しい開発仕様はBousaiWxLabのWeather Model Viewer正本で管理しています。

@@ -526,6 +526,8 @@ dialog::backdrop { background: #070a0eae; }
 .dialog-heading { display: flex; gap: 14px; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .dialog-heading h2 { font-size: 17px; }
 dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; }
+#help h3 { margin-top: 20px; padding-top: 10px; border-top: 1px solid var(--edge); font-size: 14px; }
+#help ul { color: #ccd5de; line-height: 1.7; font-size: 13px; }
 .tool-brand { display: inline-flex; align-items: center; gap: 6px; padding-inline-end: 8px;
   border-inline-end: 1px solid var(--edge); font-size: 12px; font-weight: 680; white-space: nowrap; }
 .tool-brand .mark { width: 26px; height: 26px; }

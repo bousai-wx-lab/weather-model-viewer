@@ -53,6 +53,7 @@
     "volume-viewer.js"
   ],
   "allowed_external_hosts": [
+    "bousai-wx-lab.com",
     "bousai-wx-lab.github.io",
     "creativecommons.org",
     "cyberjapandata.gsi.go.jp",
