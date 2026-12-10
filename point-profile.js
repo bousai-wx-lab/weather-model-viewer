@@ -4,6 +4,7 @@ import { boundaryLayerStarts, dewPoint, pressureAtElevation, showalterParcel, so
   surfaceParcel, virtualTemperatureCelsius, wetBulb } from './profile-thermodynamics.js?v=cross-section-wind';
 
 const HOUR = 3600000;
+const groundBand = { name: 'ground', domain: 'surface', levels: [0, 0] };
 const ELEVATION_URL = 'https://cyberjapandata2.gsi.go.jp/general/dem/scripts/getelevation.php';
 const MUNICIPALITY_URL = 'https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress';
 const MUNICIPALITY_NAMES_URL = 'https://maps.gsi.go.jp/js/muni.js';
@@ -240,6 +241,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
   let clock = [];
   let buttons = new Map();
   let active = -1;
+  let renderedColumns = 0;
 
   get('profile-color-scales').prepend(...Object.values(profilePalettes).map(({ title, labels, fills }) => {
     const row = document.createElement('div');
@@ -310,6 +312,11 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
   previous.addEventListener('click', () => step(-1));
   next.addEventListener('click', () => step(1));
   get('profile-retry').addEventListener('click', () => {
+    if (session?.gfs) {
+      if (session.marineFailed) loadMarine(session, locationRequest.signal);
+      loadGfs(session);
+      return;
+    }
     if (session?.parcelFailed) {
       session.parcelFailed = false;
       session.parcelRows = undefined;
@@ -531,6 +538,10 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     session = { ...context, hours, run, runLabel: context.run, sitePending: true,
       dataController: new AbortController(), pendingBands: new Map(), parcelCache: new Map(), position: hours.reduce((best, hour, i) =>
       Math.abs(hour - initialHour) < Math.abs(hours[best] - initialHour) ? i : best, 0) };
+    if (context.key === 'gfs') {
+      session.gfs = { previewHour: hours[session.position], through: -1 };
+      levelLimit.disabled = false;
+    }
     const location = get('profile-location');
     location.textContent = context.label + ' · 初期値 ' + formatTime(run) + ' JST · ' + context.coordinates;
     location.title = location.textContent;
@@ -551,6 +562,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       clearHover(card);
     });
     makeHeading();
+    renderedColumns = 0;
     for (const body of [...table.tBodies]) body.remove();
     viewport.hidden = scroll.hidden = true;
     previous.disabled = next.disabled = true;
@@ -562,8 +574,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
 
   function selectLocation(point, coordinates) {
     if (!dialog.open || !session) return false;
-    const { key, interval, label, runLabel, hours, position, lastHour } = session;
-    open({ point, coordinates, key, interval, label, run: runLabel, hour: hours[position], lastHour });
+    const { key, interval, label, runLabel, hours, position, lastHour, mixedCadence } = session;
+    open({ point, coordinates, key, interval, label, run: runLabel, hour: hours[position], lastHour, mixedCadence });
     return true;
   }
 
@@ -585,6 +597,11 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
 
   async function load() {
     if (!session) return;
+    if (session.gfs) {
+      if (!session.gfs.started) loadGfs(session);
+      else showGfs(session);
+      return;
+    }
     request?.abort();
     const controller = new AbortController();
     request = controller;
@@ -593,7 +610,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     const top = Number(levelLimit.value);
     const bands = upperBands.filter(({ levels: [min] }) => min >= top);
     const needed = [
-      { name: 'ground', domain: 'surface', levels: [0, 0] },
+      groundBand,
       ...bands,
     ].filter(({ name }) => !context[name] || context[name].failed);
     levelLimit.disabled = true;
@@ -614,12 +631,99 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     }
   }
 
+  async function loadGfs(context) {
+    const { gfs, dataController: { signal }, lastHour, runLabel, point } = context;
+    if (gfs.loading) return;
+    gfs.started = gfs.loading = true;
+    gfs.error = false;
+    get('profile-retry').hidden = true;
+    if (!gfs.preview) status.textContent = '選択時刻のデータを取得中…';
+    try {
+      const { pointFields } = await archiveModule();
+      signal.throwIfAborted();
+      const read = (domain, levels, options) => pointFields('gfs', domain, runLabel, point,
+        fieldsByDomain[domain], levels, signal, lastHour, options);
+      const hour = gfs.previewHour;
+      if (!gfs.preview || gfs.preview.some(({ failed }) => failed)) {
+        gfs.preview = await Promise.all([
+          read('surface', groundBand.levels, { from: hour, through: hour, spatialFirst: true }),
+          read('upper', [100, 1000], {
+            from: Math.floor(hour / 3) * 3, through: Math.min(lastHour, Math.ceil(hour / 3) * 3), spatialFirst: true,
+          }),
+        ]);
+        signal.throwIfAborted();
+      }
+      showGfs(context);
+
+      let ground, upper, through;
+      function advance() {
+        if (signal.aborted || !ground || !upper || through < gfs.through) return;
+        const append = through > gfs.through || upper === gfs.upper;
+        gfs.ground = ground;
+        gfs.upper = upper;
+        gfs.through = through;
+        showGfs(context, append);
+      }
+      const results = await Promise.allSettled([
+        read('surface', groundBand.levels).then((data) => {
+          ground = data;
+          advance();
+        }),
+        read('upper', [100, 1000], { onProgress(data, readyThrough) {
+          upper = data;
+          through = readyThrough;
+          advance();
+        } }).then((data) => {
+          if (through === lastHour) return;
+          upper = data;
+          through = lastHour;
+          advance();
+        }),
+      ]);
+      gfs.error = results.some(({ status }) => status === 'rejected');
+    } catch {
+      if (!signal.aborted) gfs.error = true;
+    } finally {
+      if (!signal.aborted) {
+        gfs.loading = false;
+        if (gfs.preview) showGfs(context, true);
+        else {
+          status.textContent = '地点データを取得できませんでした。';
+          analysis.textContent = status.textContent;
+          get('profile-retry').hidden = false;
+        }
+      }
+    }
+  }
+
+  function showGfs(context, append = false) {
+    const { gfs } = context;
+    if (!gfs.preview) return;
+    const hour = gfs.previewHour;
+    const [ground, upper] = gfs.preview;
+    const withPreview = (band, preview) => {
+      if (!band) return preview;
+      if (hour <= gfs.through) return band;
+      return { ...band, rows: band.rows.map((row, i) => ({
+        ...row,
+        fields: Object.fromEntries(Object.entries(row.fields).map(([name, samples]) => {
+          const value = preview.rows[i]?.fields[name]?.[hour];
+          if (value === undefined || value === MISSING) return [name, samples];
+          const values = samples.slice();
+          values[hour] = value;
+          return [name, values];
+        })),
+      })) };
+    };
+    setData(withPreview(gfs.ground, ground), [withPreview(gfs.upper, upper)], append);
+  }
+
   function upperRows(upper) {
     return upper.flatMap((band) => band.rows).reverse();
   }
 
   async function loadSounding(context) {
-    if (context.parcelRows || context.parcelLoading || context.parcelFailed) return;
+    if (context.gfs || context.parcelRows || context.parcelLoading || context.parcelFailed) return;
     context.parcelLoading = true;
     const { signal } = context.dataController;
     try {
@@ -639,8 +743,14 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     }
   }
 
-  function setData(ground, upper) {
-    const aloft = upperRows(upper);
+  function setData(ground, upper, append = false) {
+    const allLevels = upperRows(upper);
+    const { gfs } = session;
+    const aloft = gfs ? allLevels.filter(({ level }) => level >= Number(levelLimit.value)) : allLevels;
+    if (gfs) {
+      session.ground = ground;
+      session.parcelRows = allLevels;
+    }
     session.displayRows = aloft;
     session.parcelCache.clear();
     groups = Object.fromEntries(Object.entries(elements).map(([element, spec]) => {
@@ -666,36 +776,48 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     }
     groups.dewpoint = dewRows;
     groups.wetbulb = wetRows;
-    const failed = ground.failed || upper.some((band) => band.failed);
-    get('profile-retry').hidden = !failed && !session.parcelFailed && !session.marineFailed;
+    const failed = ground.failed || upper.some((band) => band.failed) || gfs?.error;
+    get('profile-retry').hidden = gfs?.loading || (!failed && !session.parcelFailed && !session.marineFailed);
     const cellLabel = ({ cell }, label) => cell ? label + ' ' + cell.coordinates[1].toFixed(3) + '°N ' +
       cell.coordinates[0].toFixed(3) + '°E' : '';
     const sampled = [cellLabel(ground, '地上格子'), cellLabel(upper[0], '高層格子')].filter(Boolean);
     const hasData = Object.values(groups).some((group) => group.some(({ readings }) => readings.some(Boolean)));
-    const notes = hasData ? sampled : [sampled.length ? 'この地点の配信値がありません。' : '地点がモデルの表示範囲外です。'];
+    const notes = gfs?.loading ? [gfs.through < 0 ? '時系列表をFT0から取得中…' :
+      '時系列表を取得中 · FT' + gfs.through + 'まで表示'] : hasData ? sampled :
+      [sampled.length ? 'この地点の配信値がありません。' : '地点がモデルの表示範囲外です。'];
     if (failed) notes.push('一部のデータを取得できませんでした。');
     status.textContent = notes.join(' · ');
-    fillTable();
+    if (append && renderedColumns && tableColumns() >= renderedColumns) extendTable();
+    else fillTable();
     updateGraph();
   }
 
-  function makeHeading() {
-    const columns = session.hours.map((hour, i) => ({ hour, i })).reverse();
-    const heading = document.createElement('tr');
-    buttons = new Map();
-    for (const { hour, i } of columns) {
+  function tableColumns() {
+    return session.gfs ? Math.min(session.hours.length, Math.floor(session.gfs.through / session.interval) + 1) :
+      session.hours.length;
+  }
+
+  function timeHeadings(from, to) {
+    const cells = [];
+    for (let i = to - 1; i >= from; i -= 1) {
       const th = document.createElement('th');
       th.scope = 'col';
       th.dataset.column = i;
       const button = document.createElement('button');
       button.type = 'button';
-      button.append(...timeLabel(hour, { compact: true }));
+      button.append(...timeLabel(session.hours[i], { compact: true }));
       button.addEventListener('click', () => show(i));
       buttons.set(i, button);
       th.append(button);
-      heading.append(th);
+      cells.push(th);
     }
-    heading.append(rowLabel('要素・気圧面', 'col'));
+    return cells;
+  }
+
+  function makeHeading() {
+    buttons = new Map();
+    const heading = document.createElement('tr');
+    heading.append(...timeHeadings(0, tableColumns()), rowLabel('要素・気圧面', 'col'));
     table.tHead.replaceChildren(heading);
   }
 
@@ -737,11 +859,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     };
   }
 
-  function fillTable() {
-    const first = viewport.hidden;
-    const left = viewport.scrollLeft;
-    const top = viewport.scrollTop;
-    const sections = Object.entries(elements).flatMap(([element, spec]) => {
+  function tableSections() {
+    return Object.entries(elements).flatMap(([element, spec]) => {
       const rows = groups[element];
       if (element === 'temperature') return [
         { element: 'surface-temperature', title: '地上気温（℃）', rows: rows.filter(({ level }) => level === null), spec },
@@ -758,34 +877,49 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       const section = { element, title: spec.name + '（' + spec.unit + '）', rows, spec };
       return element === 'surface_pressure' && sitePressureRow.checked ? [section, sitePressureSection()] : [section];
     });
-    const bodies = sections.map(({ element, title, rows, spec }) => {
-      const colorElement = element === 'surface-temperature' ? 'temperature' : element === 'wind-speed' ? 'wind' : element;
+  }
+
+  function readingCells(element, readings, from, to) {
+    const colorElement = element === 'surface-temperature' ? 'temperature' : element === 'wind-speed' ? 'wind' : element;
+    const cells = [];
+    for (let i = to - 1; i >= from; i -= 1) {
+      const td = document.createElement('td');
+      td.dataset.column = i;
+      const value = readings[i];
+      td.textContent = !value ? '—' : element === 'wind-direction'
+        ? value.direction ? value.direction + '°' : '静穏' : value.label;
+      if (value?.noPrecipitation) td.title = element === 'rain' ? '降水なし' : '降雪なし';
+      const background = value ? profileValueColor(colorElement, value.value) : null;
+      if (background) {
+        td.classList.add('profile-banded');
+        td.style.setProperty('--profile-band', background);
+        td.style.setProperty('--profile-ink', foreground(background));
+      }
+      cells.push(td);
+    }
+    return cells;
+  }
+
+  function fillTable() {
+    const columns = tableColumns();
+    if (!columns) return;
+    const first = viewport.hidden;
+    const left = viewport.scrollLeft;
+    const top = viewport.scrollTop;
+    if (session.gfs) makeHeading();
+    const bodies = tableSections().map(({ element, title, rows, spec }) => {
       const body = document.createElement('tbody');
       body.dataset.element = element;
       const heading = document.createElement('tr');
       heading.className = 'profile-group';
       const space = document.createElement('td');
-      space.colSpan = session.hours.length;
+      space.colSpan = columns;
       const name = rowLabel(title, 'rowgroup');
       heading.append(space, name);
       body.append(heading);
       for (const { level, readings } of rows) {
         const row = document.createElement('tr');
-        for (let i = readings.length - 1; i >= 0; i -= 1) {
-          const td = document.createElement('td');
-          td.dataset.column = i;
-          const value = readings[i];
-          td.textContent = !value ? '—' : element === 'wind-direction'
-            ? value.direction ? value.direction + '°' : '静穏' : value.label;
-          if (value?.noPrecipitation) td.title = element === 'rain' ? '降水なし' : '降雪なし';
-          const background = value ? profileValueColor(colorElement, value.value) : null;
-          if (background) {
-            td.classList.add('profile-banded');
-            td.style.setProperty('--profile-band', background);
-            td.style.setProperty('--profile-ink', foreground(background));
-          }
-          row.append(td);
-        }
+        row.append(...readingCells(element, readings, 0, columns));
         row.append(rowLabel(level === null ? spec.ground : level + ' hPa', 'row'));
         body.append(row);
       }
@@ -795,7 +929,25 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     viewport.hidden = false;
     viewport.scrollLeft = first ? viewport.scrollWidth : left;
     viewport.scrollTop = first ? 0 : top;
+    renderedColumns = columns;
     active = -1;
+    syncSlider();
+  }
+
+  function extendTable() {
+    const columns = tableColumns();
+    if (columns === renderedColumns) return;
+    const right = viewport.scrollWidth - viewport.scrollLeft;
+    table.tHead.rows[0].prepend(...timeHeadings(renderedColumns, columns));
+    tableSections().forEach(({ element, rows }, i) => {
+      const body = table.tBodies[i];
+      body.rows[0].cells[0].colSpan = columns;
+      rows.forEach(({ readings }, j) =>
+        body.rows[j + 1].prepend(...readingCells(element, readings, renderedColumns, columns)));
+    });
+    if (active >= renderedColumns && active < columns) active = -1;
+    renderedColumns = columns;
+    viewport.scrollLeft = viewport.scrollWidth - right;
     syncSlider();
   }
 
@@ -808,13 +960,16 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
   }
 
   function updateGraph() {
-    if (!session || viewport.hidden) return;
+    if (!session || !groups.temperature || (viewport.hidden && !session.gfs)) return;
     const available = cards.filter((card) => !card.dom.hidden).flatMap(({ element }) => {
       const rows = groups[element];
       const upperRows = rows.filter(({ level }) => level !== null);
       return upperRows.some(({ readings }) => readings.some(Boolean)) ? upperRows : rows;
     });
-    clock = session.hours.map((_, i) => i).filter((i) => available.some(({ readings }) => readings[i] !== null));
+    const { gfs } = session;
+    clock = session.hours.map((_, i) => i).filter((i) =>
+      (!gfs || session.hours[i] <= gfs.through || session.hours[i] === gfs.previewHour) &&
+      available.some(({ readings }) => readings[i] !== null));
     show(session.position, false);
   }
 
@@ -850,7 +1005,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     get('profile-ft').replaceChildren(...timeLabel(hour, { zone: ' JST' }));
     previous.disabled = !clock.some((i) => i < position);
     next.disabled = !clock.some((i) => i > position);
-    if (reveal) {
+    if (reveal && buttons.has(position)) {
       const bounds = viewport.getBoundingClientRect();
       const right = bounds.right - table.tHead.rows[0].lastElementChild.offsetWidth;
       const column = buttons.get(position).getBoundingClientRect();

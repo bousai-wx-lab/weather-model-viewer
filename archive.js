@@ -541,15 +541,18 @@ function gridRequest(spec, run, ends, ranges) {
     ends: ends.map((end) => Date.parse(end) / 1000), ranges, octahedral: spec.octahedral ? spec.grid : null };
 }
 
-async function batch(items, read, signal) {
+async function batch(items, read, signal, onBatch) {
   for (let i = 0; i < items.length; i += 4) {
     signal?.throwIfAborted();
     await Promise.all(items.slice(i, i + 4).map(read));
+    signal?.throwIfAborted();
+    onBatch?.(i + 4);
   }
   signal?.throwIfAborted();
 }
 
-export async function pointFields(key, domain, run, point, fields, [minLevel, maxLevel], signal, lastHour = PROFILE_LAST_HOUR) {
+export async function pointFields(key, domain, run, point, fields, [minLevel, maxLevel], signal,
+  lastHour = PROFILE_LAST_HOUR, { from = 0, through = lastHour, spatialFirst = false, onProgress } = {}) {
   const spec = SPEC[key][domain];
   const cell = cellIndex(spec.grid, point);
   const rowLevels = analysisLevels(spec)?.filter((level) => level >= minLevel && level <= maxLevel) ?? [null];
@@ -589,42 +592,62 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
     return { name: variable(field, level), field, samples, format: (level ? UPPER : SURFACE)[field] };
   }));
   const hour = (end) => (Date.parse(end) - runTime) / HOUR;
-  const covers = (field, end) => hour(end) <= lastHour && (field !== 'rain' || hour(end) > 0);
-  await batch(fieldsToRead.filter(({ name }) => series?.variables.has(name)), async (entry) => {
-    const { name, field, samples, format } = entry;
-    const ends = series.times.filter((end) => covers(field, end));
+  const covers = (field, end) => hour(end) >= from && hour(end) <= through && (field !== 'rain' || hour(end) > 0);
+  const readSeries = () => batch(fieldsToRead.filter(({ name }) => series?.variables.has(name)), async (entry) => {
+    const { name, field, samples, format, read } = entry;
+    const ends = series.times.filter((end) => covers(field, end) && !read?.has(end));
     if (!ends.length) return;
     try {
       const model = { run, archive: { source: 'data_run', spec, meta: series } };
       const result = await sourceGrid(key, model, [name], ends, false, ranges, true);
       const values = quantize(result[name], format);
       ends.forEach((end, i) => { samples[hour(end)] = values[i]; });
-      entry.read = new Set(ends);
+      entry.read = new Set([...(read ?? []), ...ends]);
     } catch {
       failed = true;
     }
   }, signal);
-  const remaining = (spatial?.times ?? []).filter((end) => hour(end) <= lastHour).map((end) => ({
-    end,
-    fields: fieldsToRead.filter(({ name, field, read }) => spatial.variables.has(name) && covers(field, end) && !read?.has(end)),
-  })).filter(({ fields }) => fields.length);
-  await batch(remaining, async ({ end, fields }) => {
-    const names = fields.map(({ name }) => name);
-    try {
+  const interpolate = interpolatesUpper(key) && domain === 'upper';
+  const result = () => ({
+    rows: interpolate ? rows.map(({ level, fields: values }) => ({
+      level,
+      fields: Object.fromEntries(Object.entries(values).map(([field, samples]) => [field, needsElapsedTime(field)
+        ? samples : interpolatePointSeries(samples, spec.interval, spec.regional ? 144 : Infinity)])),
+    })) : rows,
+    cell, failed,
+  });
+  async function readSpatial() {
+    const remaining = (spatial?.times ?? []).filter((end) => hour(end) >= from && hour(end) <= through).map((end) => ({
+      end,
+      fields: fieldsToRead.filter(({ name, field, read }) => spatial.variables.has(name) && covers(field, end) && !read?.has(end)),
+    })).filter(({ fields }) => fields.length);
+    const publish = onProgress && ((position) => {
+      const next = remaining[position]?.end;
+      // The hourly values before the next native upper-air frame may still depend on it.
+      const readyThrough = next ? hour(next) - (interpolate ? spec.interval : 1) : through;
+      if (readyThrough >= from) onProgress(result(), readyThrough);
+    });
+    publish?.(0);
+    await batch(remaining, async ({ end, fields }) => {
       const model = { run, archive: { source: 'data_spatial', spec, meta: spatial } };
-      const result = await sourceGrid(key, model, names, [end], false, ranges);
-      for (const { name, samples, format } of fields) samples[hour(end)] = quantize(result[name], format)[0];
-    } catch {
-      failed = true;
-    }
-  }, signal);
-  if (interpolatesUpper(key) && domain === 'upper') {
-    for (const { fields: values } of rows) {
-      for (const [field, samples] of Object.entries(values)) {
-        if (!needsElapsedTime(field)) values[field] = interpolatePointSeries(samples, spec.interval, spec.regional ? 144 : Infinity);
-      }
-    }
+      const chunks = [];
+      const size = spatialFirst ? 24 : fields.length;
+      for (let i = 0; i < fields.length; i += size) chunks.push(fields.slice(i, i + size));
+      await Promise.all(chunks.map(async (chunk) => {
+        try {
+          const values = await sourceGrid(key, model, chunk.map(({ name }) => name), [end], false, ranges);
+          for (const entry of chunk) {
+            entry.samples[hour(end)] = quantize(values[entry.name], entry.format)[0];
+            if (spatialFirst) (entry.read ??= new Set()).add(end);
+          }
+        } catch {
+          failed = true;
+        }
+      }));
+    }, signal, publish);
   }
+  if (spatialFirst) { await readSpatial(); await readSeries(); }
+  else { await readSeries(); await readSpatial(); }
   if (terrain) {
     const terrainGrid = await terrain;
     signal.throwIfAborted();
@@ -636,7 +659,7 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
       ground.surface_pressure = quantize(values, [null, 10, 400, 1150]);
     }
   }
-  return { rows, cell, failed };
+  return result();
 }
 
 function interpolatePointSeries(samples, interval, threeHourLimit) {
