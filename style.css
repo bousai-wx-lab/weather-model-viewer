@@ -953,7 +953,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .volume-nav button { padding: 3px 7px; min-height: 30px; }
 .volume-controls { overflow: auto; padding: 13px; background: #151e26; border-left: 1px solid #354654; font-size: 13px; }
 .volume-controls h3 { font-size: 13px; margin: 0 0 8px; color: #bfccd4; }
-.volume-controls label { display: flex; align-items: center; gap: 6px; margin: 5px 0; }
+.volume-controls label, .volume-height-readout { display: flex; align-items: center; gap: 6px; margin: 5px 0; }
 #volume-format, #volume-key { border-block-start: 1px solid #34434c; margin: 11px 0; padding-top: 8px; }
 .volume-controls input[type="range"] { flex: 1; min-width: 40px; width: 65px; }
 .volume-controls input[type="color"] { width: 36px; height: 25px; margin-left: auto; }

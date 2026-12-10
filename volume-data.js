@@ -280,14 +280,29 @@ export function sunDirection(utcMs,lon,lat) {
 
 export const earthRadius=KM_LAT*180/Math.PI;
 
+function eyeOffset(view,sp,cp,sy,cy) {
+  const horizontal=view.distance*cp;
+  return [horizontal*sy,-horizontal*cy,view.distance*sp+view.focusHeight*view.exaggeration/1000];
+}
+
+export function cameraPosition(view) {
+  const rad=Math.PI/180, lat=view.lat*rad;
+  const sl=Math.sin(lat), cl=Math.cos(lat);
+  const [east,north,height]=eyeOffset(view,Math.sin(view.pitch),Math.cos(view.pitch),Math.sin(view.yaw),Math.cos(view.yaw));
+  const up=earthRadius+height;
+  const equator=cl*up-sl*north;
+  const point=[view.lon+Math.atan2(east,equator)/rad,Math.atan2(sl*up+cl*north,Math.hypot(east,equator))/rad];
+  const altitude=(Math.hypot(east,north,up)-earthRadius)*1000/view.exaggeration;
+  return {point,altitude};
+}
+
 // Both the ground pick and the renderer use the same spherical Earth and
 // east/north/up tangent frame. An upward ray may still hit a mountain.
 export function groundIntersection(view,h,v,elevation) {
   const rad=Math.PI/180, sp=Math.sin(view.pitch), cp=Math.cos(view.pitch);
-  const sy=Math.sin(view.yaw), cy=Math.cos(view.yaw), distance=view.distance;
+  const sy=Math.sin(view.yaw), cy=Math.cos(view.yaw);
   const lat=view.lat*rad, sl=Math.sin(lat), cl=Math.cos(lat);
-  const eyeE=distance*cp*sy, eyeN=-distance*cp*cy;
-  const eyeU=distance*sp+view.focusHeight*view.exaggeration/1000;
+  const [eyeE,eyeN,eyeU]=eyeOffset(view,sp,cp,sy,cy);
   const forward=cp+v*sp, e=h*cy-forward*sy,n=h*sy+forward*cy,u=v*cp-sp;
   const a=e*e+n*n+u*u, b=eyeE*e+eyeN*n+(earthRadius+eyeU)*u;
   let height=elevation([view.lon,view.lat]) || 0, point;

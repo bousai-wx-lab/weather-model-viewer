@@ -2,7 +2,7 @@ import { createPlaceLabels } from './volume-labels.js?v=volume-observer';
 import { groundMap,loadElevation,paintImagery,pressureOverlay } from './volume-ground.js?v=volume-horizon';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
-import { atHeight, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=ground-precipitation';
+import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
 import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=streamline-flow';
 
 const phases = elementScale('precipitation_phase');
@@ -376,9 +376,16 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   };
   showStyle();
 
+  function readCameraHeight() {
+    const {point,altitude}=cameraPosition(view);
+    const height=altitude-surfaceHeight(point);
+    get('agl').textContent=Number.isFinite(height) ? format(height)+' m' : '—';
+    get('eye-altitude').textContent='海抜 '+format(altitude)+' m';
+    get('height-setting').hidden=view.mode==='eye';
+  }
   function readout() {
+    readCameraHeight();
     const agl=get('height').valueAsNumber;
-    get('agl').value=format(agl)+' m';
     get('height').setAttribute('aria-valuetext',format(agl)+' m');
     const point=[view.lon,view.lat];
     const name=city && cityPoint?.every((n,i)=>Math.abs(n-point[i])<.0001) ?
@@ -456,6 +463,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         uploadTerrain(index===0 ? 144 : 64);
         focusHeight();
         if (index===0) {uploadBuildings();readout();}
+        else readCameraHeight();
         refresh();
       });
     }

@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=viewer-help">
-  <script src="app.js?v=streamline-flow" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=camera-height">
+  <script src="app.js?v=camera-height" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -400,8 +400,10 @@
       </div>
       <aside class="volume-controls" aria-label="3D表示の設定">
         <small>ドラッグで移動 · Shift＋ドラッグで見回し</small>
-        <label for="volume-height">地表からの高さ <output id="volume-agl"></output></label>
-        <input type="range" id="volume-height" min="2" max="20000" value="1500" step="1" aria-label="視点の地表からの高さ（m）">
+        <div class="volume-height-readout">地表からの高さ <span id="volume-agl">—</span></div>
+        <small id="volume-eye-altitude"></small>
+        <label id="volume-height-setting" for="volume-height" hidden>空中視点の高さを設定</label>
+        <input type="range" id="volume-height" min="2" max="20000" value="1500" step="1" aria-label="空中視点の地表からの高さを設定（m）">
         <div id="volume-look"><button id="volume-zenith">真上</button><button id="volume-horizon">水平</button><button id="volume-nadir">真下</button></div>
         <h3>表示する要素</h3><div id="volume-layers"></div>
         <div id="volume-format"><label>調整する要素 <select id="volume-edit"></select></label>
