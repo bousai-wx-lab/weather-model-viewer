@@ -637,7 +637,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (choice.kind === 'barbs') {
       const controls = find('.overlay-density');
       const density = controls.querySelector('input');
-      if (domainName === 'upper') density.defaultValue = density.max;
+      if (domainName === 'upper') density.defaultValue = '10';
       density.value = density.defaultValue;
       entry.density = density;
       entry.densityValue = controls.querySelector('output');

@@ -1,6 +1,6 @@
 import { WeatherMap } from './map.js?v=rain-snow-bands';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=rain-snow-bands';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=upper-barb-density-10';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-700-colors';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, upperMoistureInputs, usesUpperSnow } from './layers.js?v=rain-snow-bands';
