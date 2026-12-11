@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=upper-moisture';
+import { WeatherMap } from './map.js?v=rain-snow-bands';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=upper-barbs';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=rain-snow-bands';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-700-colors';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, upperMoistureInputs, usesUpperSnow } from './layers.js?v=upper-moisture';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, upperMoistureInputs, usesUpperSnow } from './layers.js?v=rain-snow-bands';
 import { mixedCadence } from './forecast-models.js';
 
 const byId = (id) => document.getElementById(id);
@@ -827,7 +827,8 @@ function setForecastTime(pane, position) {
   }
 }
 
-function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnly, legendBreak, legendRowSize, snowPattern }, bar, ticks, signed) {
+function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnly, legendBreak, legendRowSize, legendLabels,
+  snowPattern }, bar, ticks, signed) {
   const previous = ticks.nextElementSibling;
   if (previous?.classList.contains('legend-continuation')) previous.remove();
   bar.hidden = ticks.hidden = !colors;
@@ -849,40 +850,43 @@ function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnl
     return;
   }
   const rowSize = legendRowSize ?? legendBreak;
-  if (!rowSize || limits.length <= rowSize) {
-    renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar, ticks);
+  if (!rowSize || colors.length <= rowSize) {
+    renderSteppedScale({ colors, limits, unit, nearest, positiveOnly, legendLabels }, bar, ticks);
     return;
   }
   renderSteppedScale({ colors: colors.slice(0, rowSize), limits: limits.slice(0, rowSize),
-    unit, nearest, positiveOnly }, bar, ticks, false);
+    unit, nearest, positiveOnly, legendLabels: legendLabels?.slice(0, rowSize) }, bar, ticks, false);
   const continuation = document.createElement('div');
   continuation.className = 'legend-continuation';
   if (legendBreak) continuation.setAttribute('aria-hidden', 'true');
-  for (let i = rowSize; i < limits.length; i += legendRowSize ?? limits.length) {
+  for (let i = rowSize; i < colors.length; i += legendRowSize ?? colors.length) {
     const nextBar = document.createElement('div');
     const nextTicks = document.createElement('div');
     nextBar.className = 'legend-bar';
     nextTicks.className = 'legend-ticks';
-    const end = legendRowSize ? i + legendRowSize : limits.length;
+    const end = legendRowSize ? i + legendRowSize : colors.length;
     continuation.append(nextBar, nextTicks);
-    renderSteppedScale({ colors: colors.slice(i, end), limits: limits.slice(i, end), unit, nearest },
-      nextBar, nextTicks, end >= limits.length);
+    renderSteppedScale({ colors: colors.slice(i, end), limits: limits.slice(i, end), unit, nearest,
+      legendLabels: legendLabels?.slice(i, end) }, nextBar, nextTicks, end >= colors.length);
   }
   ticks.after(continuation);
 }
 
-function renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar, ticks, openEnded = true) {
+function renderSteppedScale({ colors, limits, unit, nearest, positiveOnly, legendLabels }, bar, ticks, openEnded = true) {
   bar.style.backgroundImage = '';
   bar.replaceChildren(...colors.map((color) => {
     const swatch = document.createElement('i');
     swatch.style.backgroundColor = color;
     return swatch;
   }));
-  ticks.replaceChildren(...limits.map((limit, i) => {
-    const tick = document.createElement('span');
+  const labels = legendLabels ?? limits.map((limit, i) => {
     const bounded = unit === '%' && limit === 100;
-    tick.textContent = positiveOnly && i === 0 ? '>0' : nearest ? String(limit).replace('-', '−')
-      : String(limit).replace('-', '−') + (openEnded && i === limits.length - 1 && !bounded ? '+' : '');
+    const label = String(limit).replace('-', '−');
+    return positiveOnly && i === 0 ? '>0' : label + (!nearest && openEnded && i === limits.length - 1 && !bounded ? '+' : '');
+  });
+  ticks.replaceChildren(...labels.map((label) => {
+    const tick = document.createElement('span');
+    tick.textContent = label;
     return tick;
   }));
 }

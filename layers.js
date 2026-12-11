@@ -133,12 +133,6 @@ const nearFreezingColors = [
   '#5d168c', '#9960df', '#3a50bf', '#218ad9', '#17c3db', '#009688',
   '#49ce92', '#86b821', '#e1de39', '#eeaa2a', '#ff782d', '#d9403d',
 ];
-const surfaceMoistureLimits = [
-  -20, -10, ...nearFreezingColors.map((_, i) => -1 + i / 2), ...ELEMENTS.temperature.limits.slice(3),
-];
-const surfaceMoistureColors = [
-  ...ELEMENTS.temperature.colors.slice(0, 2), ...nearFreezingColors, ...ELEMENTS.temperature.colors.slice(3),
-];
 
 export function surfaceMoistureInputs(element) {
   if (element === 'surface_dewpoint') return ['temperature', 'humidity'];
@@ -236,6 +230,9 @@ function defaultElementScale(element, level) {
 
 export function elementScale(element, level, fillSteps, rainSnowMode) {
   const scale = defaultElementScale(element, level);
+  if (isMoistureTemperature(element) || (rainSnowMode && element === 'temperature')) {
+    return { ...scale, ...nearFreezingScale(fillSteps) };
+  }
   if (fillSteps) {
     const { colors, limits } = scale;
     const min = limits[0];
@@ -244,17 +241,30 @@ export function elementScale(element, level, fillSteps, rainSnowMode) {
     return {
       ...scale, gradientTicks: undefined, nearest: false, legendRowSize: 6,
       limits: fractions.map((fraction) => Number((min + (max - min) * fraction).toFixed(2))),
-      colors: fractions.map((fraction) => {
-        const position = (colors.length - 1) * fraction;
-        const index = Math.min(colors.length - 2, Math.floor(position));
-        return blendColor(colors[index], colors[index + 1], position - index);
-      }),
+      colors: fractions.map((fraction) => interpolatePalette(colors, fraction)),
     };
   }
-  if (isMoistureTemperature(element) || (rainSnowMode && element === 'temperature')) {
-    return { ...scale, colors: surfaceMoistureColors, limits: surfaceMoistureLimits, legendRowSize: 6 };
-  }
   return scale;
+}
+
+function nearFreezingScale(fillSteps) {
+  const low = -1;
+  const high = 5;
+  const innerBands = fillSteps ? Math.max(1, fillSteps - 2) : nearFreezingColors.length;
+  const limits = Array.from({ length: innerBands + 1 }, (_, i) =>
+    Number((low + (high - low) * i / innerBands).toFixed(2)));
+  const innerColors = innerBands === nearFreezingColors.length ? nearFreezingColors :
+    Array.from({ length: innerBands }, (_, i) => interpolatePalette(nearFreezingColors,
+      innerBands === 1 ? .5 : i / (innerBands - 1)));
+  const { colors: temperatureColors } = ELEMENTS.temperature;
+  const label = (value) => String(value).replace('-', '−');
+  return {
+    colors: [temperatureColors[1], ...innerColors, temperatureColors[3]],
+    limits,
+    hasLowerBand: true,
+    legendRowSize: 6,
+    legendLabels: [label(low) + '℃以下', label(low) + '超', ...limits.slice(1, -1).map(label), label(high) + '℃以上'],
+  };
 }
 
 export function colorFor(element, value, level) {
@@ -275,9 +285,19 @@ function blendColor(from, to, fraction) {
   return '#' + rgb.toString(16).padStart(6, '0');
 }
 
-export function paletteColor({ colors, limits, extendsBelow, gradientTicks, nearest, positiveOnly }, value) {
+function interpolatePalette(colors, fraction) {
+  const position = (colors.length - 1) * fraction;
+  const index = Math.min(colors.length - 2, Math.floor(position));
+  return blendColor(colors[index], colors[index + 1], position - index);
+}
+
+export function paletteColor({ colors, limits, extendsBelow, gradientTicks, nearest, positiveOnly, hasLowerBand }, value) {
   if (!Number.isFinite(value)) return '#7f8893';
   if (!colors || (positiveOnly && value <= 0)) return null;
+  if (hasLowerBand) {
+    // The cold band includes the lower boundary. The warm band starts at the upper boundary.
+    return value <= limits[0] ? colors[0] : colors[1 + limits.findLastIndex((limit) => value >= limit)];
+  }
   // When equally close to two isotherms, use the colder one, as the Master does.
   const level = nearest ? limits.findLastIndex((limit, index) => value > (limits[index - 1] + limit) / 2)
     : limits.findLastIndex((limit) => value >= limit);

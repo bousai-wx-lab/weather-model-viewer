@@ -1,4 +1,4 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, isMoistureTemperature, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=upper-moisture';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, isMoistureTemperature, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=rain-snow-bands';
 import {
   contourSettings, EDITABLE_LAYER_COLORS, hasHighlightedContours, highlightedContourLegend, isHighlightedContour,
 } from './overlays.js?v=upper-moisture';
@@ -541,6 +541,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const interval = controls.querySelector('.overlay-contour-interval');
     const color = controls.querySelector('.overlay-contour-color');
     const steps = controls.querySelector('.overlay-fill-steps');
+    if (isMoistureTemperature(entry.field)) steps.min = 3;
     interval.min = settings.min;
     interval.max = settings.max;
     interval.step = settings.unit === '℃' ? .5 : 1;
