@@ -1166,10 +1166,18 @@ function showHover(pane, pixels) {
   }
   const values = [];
   const repeatedReadings = new Set();
-  for (const { hoverName, name, grid, element, fields, level } of views.slice().reverse()) {
+  for (const layer of views.slice().reverse()) {
+    const { hoverName, name, grid, element, fields, level } = layer;
     const cell = cellIndex(grid, point);
     if (!cell) continue;
-    const { label } = reading(element, fields, cell, level);
+    let label;
+    if (surfaceMoistureInputs(element)) {
+      const value = map.surfaceMoistureAt(layer, point);
+      if (!Number.isFinite(value)) continue;
+      label = value.toFixed(2) + ' ℃（地図）';
+    } else {
+      ({ label } = reading(element, fields, cell, level));
+    }
     if (label === '欠測') continue;
 
     let text;
