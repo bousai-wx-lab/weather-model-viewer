@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=contour-settings';
+import { WeatherMap } from './map.js?v=moisture-contrast';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=contour-settings';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=moisture-contrast';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-five-degrees';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, usesUpperSnow } from './layers.js?v=contour-settings';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, usesUpperSnow } from './layers.js?v=moisture-contrast';
 import { mixedCadence } from './forecast-models.js';
 
 const byId = (id) => document.getElementById(id);

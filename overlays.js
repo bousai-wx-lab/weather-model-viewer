@@ -1,4 +1,4 @@
-import { fieldAt, ISOTACH_INTERVAL, ISOTACH_LEVELS, KNOTS_PER_MPS, MISSING } from './layers.js?v=contour-settings';
+import { fieldAt, ISOTACH_INTERVAL, ISOTACH_LEVELS, KNOTS_PER_MPS, MISSING } from './layers.js?v=moisture-contrast';
 
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;
@@ -208,12 +208,12 @@ const fieldContourStyles = {
       outlineColor: '#30251d', lineColor: '#ffdeb2', majorColor: '#fff2cc', labelColor: '#fff0d7' },
   },
   surface_dewpoint: {
-    interval: TEMPERATURE_INTERVAL, unit: '℃',
+    interval: .5, unit: '℃',
     style: { opacityBoost: .65, outline: 2.2, width: 1.05, majorOutline: 3, majorWidth: 1.55,
       outlineColor: '#173029', lineColor: '#acf5b8', majorColor: '#e0ffdf', labelColor: '#eeffed' },
   },
   surface_wet_bulb: {
-    interval: TEMPERATURE_INTERVAL, unit: '℃',
+    interval: .5, unit: '℃',
     style: { opacityBoost: .65, outline: 2.2, width: 1.05, majorOutline: 3, majorWidth: 1.55,
       outlineColor: '#142c3a', lineColor: '#a9e6ff', majorColor: '#ddf6ff', labelColor: '#ecfaff' },
   },

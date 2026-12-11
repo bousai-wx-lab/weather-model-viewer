@@ -1,7 +1,7 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=contour-settings';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=moisture-contrast';
 import {
   contourSettings, EDITABLE_LAYER_COLORS, hasHighlightedContours, highlightedContourLegend, isHighlightedContour,
-} from './overlays.js?v=contour-settings';
+} from './overlays.js?v=moisture-contrast';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
@@ -234,6 +234,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
         entry.opacity.valueAsNumber === initialOpacity(choice) &&
         (choice.initialBarbDensity === undefined || entry.density?.valueAsNumber === choice.initialBarbDensity) &&
         (entry.fillToggle?.checked ?? true) === (choice.initialFill ?? true) &&
+        !entry.rainSnowMode?.checked &&
         !entry.contourInterval && !entry.contourColor && !entry.fillSteps &&
         (!entry.color || entry.color.value === initialLayerColor(choice));
     });
@@ -621,6 +622,12 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       entry.fillToggle.addEventListener('change', repaint);
       control.hidden = false;
     }
+    if (domainName === 'surface' && choice.field === 'temperature') {
+      const control = find('.overlay-rain-snow-mode');
+      entry.rainSnowMode = control.querySelector('input');
+      entry.rainSnowMode.addEventListener('change', repaint);
+      control.hidden = false;
+    }
     if (choice.kind === 'barbs') {
       const controls = find('.overlay-density');
       const density = controls.querySelector('input');
@@ -863,6 +870,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       opacity: entry.opacity.valueAsNumber / 100, contours: entry.contours, filled: entry.fillToggle?.checked ?? true,
       color: entry.contourColor ?? (color === EDITABLE_LAYER_COLORS[entry.kind] ? undefined : color),
       contourInterval: entry.contourInterval, fillSteps: entry.fillSteps, barbDensity: entry.density?.valueAsNumber,
+      rainSnowMode: entry.rainSnowMode?.checked,
     };
   }
 
@@ -959,6 +967,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (entry.field === 'snow' || entry.field === 'snow_upper') return prefix + '降雪量（cm、推定）';
     if (entry.field === 'precipitation_phase') return (hours ? hours + 'に' : '') + '降水がある格子の推定';
     if (entry.field === 'weather') return '降水相を優先。降水がなければ全雲量' + OVERCAST_CLOUD_PERCENT + '％以上で曇り';
+    if (entry.rainSnowMode?.checked) return '地上2 m · 雨雪判別モード（℃）';
     if (combinedSnowField(entry.field)) return prefix + '降水量（mm）・降雪量（cm、推定）';
     if (periodLabel) return periodLabel;
     if (entry.field === 'pw') return '地表〜300 hPa · 推定（mm）';
@@ -991,7 +1000,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       if (entry.mapLayer || !layerShown(entry)) return [];
       const level = Number(entry.level) || undefined;
       const filled = entry.kind === 'raster' && (entry.fillToggle?.checked ?? true);
-      const scale = filled ? elementScale(entry.field, level, entry.fillSteps) : null;
+      const scale = filled ? elementScale(entry.field, level, entry.fillSteps, entry.rainSnowMode?.checked) : null;
       const forecast = state?.[entry.domain];
       const interval = forecast?.archive?.amountHours?.(state.end) ?? forecast?.interval;
       const detail = describe(entry, { level, interval, scale, periodLabel: views[i]?.periodLabel });

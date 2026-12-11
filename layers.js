@@ -126,13 +126,17 @@ ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温', scale: 1
 ELEMENTS.surface_dewpoint = { ...ELEMENTS.temperature, name: '露点温度', detail: '地上2 mの気温・相対湿度から算出', scale: 10 };
 ELEMENTS.surface_wet_bulb = { ...ELEMENTS.temperature, name: '湿球温度', detail: '地上2 mの気温・相対湿度と推定地上気圧から算出', scale: 10 };
 
-const surfaceMoistureLimits = [-20, -10, ...Array.from({ length: 13 }, (_, i) => -1 + i / 2), 10, 20, 25, 30, 35];
-const surfaceMoistureColors = surfaceMoistureLimits.map((limit) => {
-  const { colors } = ELEMENTS.temperature;
-  if (limit >= -1 && limit < 0) return blendColor(colors[1], colors[2], (limit + 1.5) / 1.5);
-  if (limit >= 0 && limit < 5) return blendColor(colors[2], colors[3], limit / 5);
-  return paletteColor(ELEMENTS.temperature, limit);
-});
+// Adjacent half-degree bands use distinct hues and lightness even over a visible basemap.
+const nearFreezingColors = [
+  '#5d168c', '#9960df', '#3a50bf', '#218ad9', '#17c3db', '#009688',
+  '#49ce92', '#86b821', '#e1de39', '#eeaa2a', '#ff782d', '#d9403d',
+];
+const surfaceMoistureLimits = [
+  -20, -10, ...nearFreezingColors.map((_, i) => -1 + i / 2), ...ELEMENTS.temperature.limits.slice(3),
+];
+const surfaceMoistureColors = [
+  ...ELEMENTS.temperature.colors.slice(0, 2), ...nearFreezingColors, ...ELEMENTS.temperature.colors.slice(3),
+];
 
 export function surfaceMoistureInputs(element) {
   if (element === 'surface_dewpoint') return ['temperature', 'humidity'];
@@ -219,7 +223,7 @@ function defaultElementScale(element, level) {
   return { ...spec, limits };
 }
 
-export function elementScale(element, level, fillSteps) {
+export function elementScale(element, level, fillSteps, rainSnowMode) {
   const scale = defaultElementScale(element, level);
   if (fillSteps) {
     const { colors, limits } = scale;
@@ -236,7 +240,7 @@ export function elementScale(element, level, fillSteps) {
       }),
     };
   }
-  if (surfaceMoistureInputs(element)) {
+  if (surfaceMoistureInputs(element) || (rainSnowMode && element === 'temperature')) {
     return { ...scale, colors: surfaceMoistureColors, limits: surfaceMoistureLimits, legendRowSize: 6 };
   }
   return scale;

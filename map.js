@@ -1,12 +1,12 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=gsm-native-times';
-import { combinedSnowField, elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, surfaceMoistureInputs, WET_AREA_LIMIT } from './layers.js?v=contour-settings';
+import { combinedSnowField, elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, surfaceMoistureInputs, WET_AREA_LIMIT } from './layers.js?v=moisture-contrast';
 import {
   EDITABLE_LAYER_COLORS, fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
   isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
   paintIsobars, paintJetAxes, paintPressureStamps, paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, visiblePressureCenters, WindAnimation, windSampler, windSpeedContourFeatures,
   withContourColor,
-} from './overlays.js?v=contour-settings';
+} from './overlays.js?v=moisture-contrast';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -38,7 +38,8 @@ function recentDrawing(cache, key, limit, create) {
   return drawing;
 }
 
-const fieldImageKey = (element, frame, fillSteps) => [element, frame, fillSteps].join('/');
+const fieldImageKey = (element, frame, fillSteps, rainSnowMode) =>
+  [element, frame, fillSteps, rainSnowMode ? 'rain-snow' : ''].join('/');
 
 function makePath(lines, closed) {
   const path = new Path2D();
@@ -786,7 +787,7 @@ export class WeatherMap {
     c.stroke();
   }
 
-  paintField({ fields, element, grid, frame, level, fillSteps, hideMissing = false }, opacity) {
+  paintField({ fields, element, grid, frame, level, fillSteps, rainSnowMode, hideMissing = false }, opacity) {
     const snowField = combinedSnowField(element);
     if (element === 'wind' ? !fields.u || !fields.v
       : snowField ? !fields.rain : !fields[element]) return;
@@ -794,9 +795,9 @@ export class WeatherMap {
     const [west, south, dx, dy, nx, ny] = grid;
     const [x1, y1] = this.pixel([west - dx / 2, south + (ny - .5) * dy]);
     const [x2, y2] = this.pixel([west + (nx - .5) * dx, south - dy / 2]);
-    const key = fieldImageKey(element, frame, fillSteps);
+    const key = fieldImageKey(element, frame, fillSteps, rainSnowMode);
     const { image, snowMask, thermal } = recentDrawing(this.images, key, 40, () => {
-      const spec = elementScale(element, level, fillSteps);
+      const spec = elementScale(element, level, fillSteps, rainSnowMode);
       const thermal = element === 'theta_e' || element === 'upper_temperature' || surfaceMoistureInputs(element)
         ? smoothThermalGrid(grid, fields[element], spec.scale) : null;
       return { ...rasterize(grid, element, fields, spec, thermal, hideMissing), thermal };
