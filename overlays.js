@@ -1,4 +1,4 @@
-import { fieldAt, ISOTACH_INTERVAL, KNOTS_PER_MPS, MISSING } from './layers.js?v=gsm-native-times';
+import { fieldAt, ISOTACH_INTERVAL, ISOTACH_LEVELS, KNOTS_PER_MPS, MISSING } from './layers.js?v=contour-settings';
 
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;
@@ -47,6 +47,31 @@ export const hasHighlightedContours = (kind, pressure) => Boolean(highlightedCon
 export function highlightedContourLegend(kind, pressure) {
   const { colors, unit } = highlightedContours[kind];
   return Object.keys(colors[pressure]).map((value) => value.replace('-', '−')).join('・') + ' ' + unit;
+}
+
+export function contourSettings({ kind, field, contours }, level) {
+  if (isHighlightedContour(kind)) {
+    const { interval, unit, colors } = highlightedContours[kind];
+    const thresholds = Object.keys(colors[level]).map(Number);
+    return { interval, unit, min: unit === 'm' ? 10 : unit === '℃' ? .5 : 1,
+      max: Math.max(...thresholds) - Math.min(...thresholds),
+      color: EDITABLE_LAYER_COLORS[kind] ?? Object.values(colors[level])[0] };
+  }
+  if (kind === 'pressure') return { interval: ISOBAR_INTERVAL, unit: 'hPa', min: 1, max: 50, color: EDITABLE_LAYER_COLORS.pressure };
+  if (!contours) return null;
+  if (field === 'height') return { interval: heightContourInterval(level), unit: 'm', min: 10,
+    max: 600, color: level === 500 ? '#ffe096' : '#e3eafa' };
+  if (field === 'wind' && ISOTACH_LEVELS.includes(level)) {
+    return { interval: ISOTACH_INTERVAL, unit: 'kt', min: 5, max: 60, color: '#182d27' };
+  }
+  const { interval, unit, style } = fieldContourStyles[field];
+  return { interval, unit, min: unit === '℃' ? .5 : 1, max: field === 'upper_humidity' ? 50 : 30, color: style.lineColor };
+}
+
+export function withContourColor(features, color) {
+  if (!color) return features;
+  const { style } = features;
+  return { ...features, style: { ...style, levelColor: () => color, majorColor: color, labelColor: color } };
 }
 
 export const heightContourInterval = (level) => level <= 500 ? 30 : 10;
@@ -146,17 +171,17 @@ function traceContours(nodes) {
   return paths;
 }
 
-export function pressureFeatures(grid, values) {
+export function pressureFeatures(grid, values, interval = ISOBAR_INTERVAL) {
   const smoothed = smoothPressure(grid, values);
-  const bands = gridContours(grid, smoothed, PRESSURE_STEP);
+  const bands = gridContours(grid, smoothed, interval * 10);
   const centers = pressureCenters(grid, smoothed);
   return { bands, centers, labels: contourLabels(bands, centers, majorIsobar, 10) };
 }
 
-export function heightFeatures(grid, values, level) {
+export function heightFeatures(grid, values, level, interval = heightContourInterval(level)) {
   // Filter height quantization steps in the contour overlay at the model grid scale.
   const heights = smoothGrid(grid, values, HEIGHT_SMOOTHING_KM);
-  const bands = gridContours(grid, heights, heightContourInterval(level));
+  const bands = gridContours(grid, heights, interval);
   const is500hPa = level === 500;
   const isMajor = (value) => is500hPa && (value === 5400 || value === 5700);
   const style = is500hPa ? {
@@ -164,7 +189,7 @@ export function heightFeatures(grid, values, level) {
     outlineColor: '#241d16', lineColor: '#ffe096', majorColor: '#ffd05a', labelColor: '#fff1c5',
     majorLabelFont: '750 13px system-ui',
   } : undefined;
-  return upperContourFeatures(bands, isMajor, 60, style);
+  return upperContourFeatures(bands, isMajor, interval === heightContourInterval(level) ? 60 : interval * 2, style);
 }
 
 export function smoothThermalGrid(grid, values, scale) {
@@ -173,72 +198,74 @@ export function smoothThermalGrid(grid, values, scale) {
 
 const fieldContourStyles = {
   theta_e: {
-    interval: THETA_E_INTERVAL,
+    interval: THETA_E_INTERVAL, unit: 'K',
     style: { opacityBoost: .65, outline: 2.15, width: 1.05, majorOutline: 2.9, majorWidth: 1.55,
       outlineColor: '#142832', lineColor: '#b4f5f3', majorColor: '#d8ffff', labelColor: '#e0ffff' },
   },
   upper_temperature: {
-    interval: TEMPERATURE_INTERVAL,
+    interval: TEMPERATURE_INTERVAL, unit: '℃',
     style: { opacityBoost: .65, outline: 2.15, width: 1.05, majorOutline: 2.9, majorWidth: 1.55,
       outlineColor: '#30251d', lineColor: '#ffdeb2', majorColor: '#fff2cc', labelColor: '#fff0d7' },
   },
   surface_dewpoint: {
-    interval: TEMPERATURE_INTERVAL,
+    interval: TEMPERATURE_INTERVAL, unit: '℃',
     style: { opacityBoost: .65, outline: 2.2, width: 1.05, majorOutline: 3, majorWidth: 1.55,
       outlineColor: '#173029', lineColor: '#acf5b8', majorColor: '#e0ffdf', labelColor: '#eeffed' },
   },
   surface_wet_bulb: {
-    interval: TEMPERATURE_INTERVAL,
+    interval: TEMPERATURE_INTERVAL, unit: '℃',
     style: { opacityBoost: .65, outline: 2.2, width: 1.05, majorOutline: 3, majorWidth: 1.55,
       outlineColor: '#142c3a', lineColor: '#a9e6ff', majorColor: '#ddf6ff', labelColor: '#ecfaff' },
   },
   upper_humidity: {
-    interval: HUMIDITY_INTERVAL, minimum: 10, maximum: 90,
+    interval: HUMIDITY_INTERVAL, unit: '%', minimum: 10, maximum: 90,
     style: { outline: 2.2, width: 1, majorOutline: 2.8, majorWidth: 1.4,
       outlineColor: '#e7f5f0', lineColor: '#25495a', majorColor: '#142f45', labelColor: '#e9fffb' },
   },
   wind: {
-    interval: WIND_SPEED_INTERVAL, minimum: WIND_SPEED_INTERVAL,
+    interval: WIND_SPEED_INTERVAL, unit: 'm/s',
     style: { outline: 2.3, width: 1.05, majorOutline: 2.95, majorWidth: 1.5,
       outlineColor: '#172234', lineColor: '#e3eafa', majorColor: '#ffffff', labelColor: '#eef3ff' },
   },
 };
 
-export function fieldContourFeatures(grid, values, element) {
-  const { interval, minimum, maximum, style } = fieldContourStyles[element];
-  const bands = gridContours(grid, values, interval, minimum, maximum);
+export function fieldContourFeatures(grid, values, element, interval = fieldContourStyles[element].interval) {
+  const { minimum, maximum, style } = fieldContourStyles[element];
+  const bands = gridContours(grid, values, interval, element === 'wind' ? interval : minimum, maximum);
   return upperContourFeatures(bands, (value) => value % (4 * interval) === 0, 2 * interval, style);
 }
 
-export function windSpeedContourFeatures(grid, u, v) {
+export function windSpeedContourFeatures(grid, u, v, interval) {
   const speed = Float64Array.from(u, (_, i) => Math.hypot(fieldAt(u, i), fieldAt(v, i)));
-  return fieldContourFeatures(grid, smoothThermalGrid(grid, speed, 1), 'wind');
+  return fieldContourFeatures(grid, smoothThermalGrid(grid, speed, 1), 'wind', interval);
 }
 
-export function highlightedContourFeatures(grid, values, kind, pressure) {
-  const { colors: colorsByPressure, interval, unit } = highlightedContours[kind];
+export function highlightedContourFeatures(grid, values, kind, pressure, interval = highlightedContours[kind].interval) {
+  const { colors: colorsByPressure, interval: defaultInterval, unit } = highlightedContours[kind];
   const colors = colorsByPressure[pressure];
   const thresholds = Object.keys(colors).map(Number);
-  const bands = gridContours(grid, values, interval, Math.min(...thresholds), Math.max(...thresholds));
+  const minimum = Math.min(...thresholds);
+  const origin = interval === defaultInterval ? 0 : minimum;
+  const bands = gridContours(grid, values, interval, minimum, Math.max(...thresholds), origin);
   const style = {
-    levelColor: (value) => colors[value],
+    levelColor: (value) => colors[value] ?? colors[minimum + Math.round((value - minimum) / defaultInterval) * defaultInterval],
     outline: 4.5, width: 2.5, dash: [5, 5],
     labelPressure: unit === '℃' ? String(pressure) : '',
   };
-  return upperContourFeatures(bands, () => false, interval, style);
+  return upperContourFeatures(bands, () => false, interval, style, origin);
 }
 
-export function isotachFeatures(grid, u, v) {
+export function isotachFeatures(grid, u, v, interval = ISOTACH_INTERVAL) {
   // Smooth at the same physical scale on both grids, then use one speed field for fill, lines and axes.
   const east = smoothGrid(grid, u, 26);
   const north = smoothGrid(grid, v, 26);
   const speed = Float64Array.from(east, (value, i) => Math.hypot(value, north[i]) * KNOTS_PER_MPS / 10);
-  const bands = gridContours(grid, speed, ISOTACH_INTERVAL, ISOTACH_INTERVAL);
+  const bands = gridContours(grid, speed, interval, interval);
   const style = {
     outline: 2.35, outlineColor: '#e7f9ebd0', width: 1.05, lineColor: '#182d27',
     labelColor: '#f1fff1', dash: [4, 3], linearly: true, labelOverLand: true,
   };
-  return { ...upperContourFeatures(bands, () => false, ISOTACH_INTERVAL, style),
+  return { ...upperContourFeatures(bands, () => false, interval, style),
     speed, direction: windSampler(grid, east, north) };
 }
 
@@ -253,14 +280,14 @@ export function isotachSpeedAt([, , , , width, height], speed, x, y) {
     (speed[i + width] * (1 - east) + speed[i + width + 1] * east) * north;
 }
 
-function upperContourFeatures(bands, isMajor, labelInterval, style = {}) {
+function upperContourFeatures(bands, isMajor, labelInterval, style = {}, origin = 0) {
   // Label a subset so the closely spaced contours stay readable.
-  const labelledBands = [...bands].filter(([value]) => value % labelInterval === 0)
+  const labelledBands = [...bands].filter(([value]) => (value - origin) % labelInterval === 0)
     .sort((a, b) => Number(isMajor(b[0])) - Number(isMajor(a[0])));
   return { bands, isMajor, labelledBands, style };
 }
 
-export function gridContours(grid, values, step, minimum = -Infinity, maximum = Infinity) {
+export function gridContours(grid, values, step, minimum = -Infinity, maximum = Infinity, origin = 0) {
   const [west, south, dx, dy, width, height] = grid;
   const bands = new Map();
   for (let row = 0; row < height - 1; row += 1) {
@@ -274,7 +301,7 @@ export function gridContours(grid, values, step, minimum = -Infinity, maximum = 
       const high = Math.max(a, b, c, d);
       // Cells around missing data are left open at the last valid edge.
       if (!Number.isFinite(low) || low >= high || low > maximum) continue;
-      const first = Math.ceil(low / step) * step;
+      const first = origin + Math.ceil((low - origin) / step) * step;
       const x = west + col * dx;
       const y = south + row * dy;
       const edges = [i * 2, (i + 1) * 2 + 1, (i + width) * 2, i * 2 + 1];

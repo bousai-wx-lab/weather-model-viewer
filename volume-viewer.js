@@ -1,5 +1,5 @@
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
-import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=volume-map-layers';
+import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
@@ -25,6 +25,8 @@ const format = n => Math.round(n).toLocaleString('ja-JP');
 
 export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt, geographicNames, loadStations) {
   const get = id => dialog.querySelector('#volume-' + id);
+  const pressureInterval=get('pressure-interval'), pressureColor=get('pressure-color');
+  let pressureStep=Number(pressureInterval.defaultValue), pressureLineColor;
   const canvas = get('canvas'), time = get('time'), editor = get('edit');
   const layers = {};
   const pointers = new Map();
@@ -121,7 +123,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       ctx.drawImage(band.prefectures,0,0);
     }
     if (showPressure) {
-      band.pressure ??=pressureOverlay(map,data);
+      band.pressure ??=pressureOverlay(map,data,pressureStep,pressureLineColor);
       ctx.drawImage(band.pressure,0,0);
     }
     graphics.setBasemap(band.composite,band.index);
@@ -208,7 +210,34 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     mapStatus();
   }
   get('map').onchange=changeMap;
-  for (const id of ['prefectures','pressure']) get(id).onchange=()=>{scene?.bands.forEach(paintGround);refresh();};
+  const redrawGround=()=>{scene?.bands.forEach(paintGround);refresh();};
+  get('prefectures').onchange=redrawGround;
+  get('pressure').onchange=()=>{
+    get('pressure-settings').hidden=!get('pressure').checked;
+    redrawGround();
+  };
+  function updatePressure() {
+    for (const band of scene?.bands ?? []) band.pressure=null;
+    redrawGround();
+  }
+  pressureInterval.onchange=()=>{
+    if (Number.isFinite(pressureInterval.valueAsNumber)) {
+      pressureStep=clamp(Math.round(pressureInterval.valueAsNumber),Number(pressureInterval.min),Number(pressureInterval.max));
+    }
+    pressureInterval.value=pressureStep;
+    updatePressure();
+  };
+  pressureColor.onchange=()=>{
+    pressureLineColor=pressureColor.value;
+    updatePressure();
+  };
+  get('pressure-reset').onclick=()=>{
+    pressureInterval.value=pressureInterval.defaultValue;
+    pressureColor.value=pressureColor.defaultValue;
+    pressureStep=Number(pressureInterval.value);
+    pressureLineColor=undefined;
+    updatePressure();
+  };
   get('amedas').onchange=updateAmedas;
   get('buildings').onchange=buildings;
   get('solar').onchange=()=>{updateSun();refresh();};

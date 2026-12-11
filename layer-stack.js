@@ -1,8 +1,7 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=surface-moisture';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=contour-settings';
 import {
-  EDITABLE_LAYER_COLORS, heightContourInterval, hasHighlightedContours, highlightedContourLegend,
-  HUMIDITY_INTERVAL, ISOBAR_INTERVAL, isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_SPEED_INTERVAL,
-} from './overlays.js?v=gsm-native-times';
+  contourSettings, EDITABLE_LAYER_COLORS, hasHighlightedContours, highlightedContourLegend, isHighlightedContour,
+} from './overlays.js?v=contour-settings';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
@@ -235,6 +234,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
         entry.opacity.valueAsNumber === initialOpacity(choice) &&
         (choice.initialBarbDensity === undefined || entry.density?.valueAsNumber === choice.initialBarbDensity) &&
         (entry.fillToggle?.checked ?? true) === (choice.initialFill ?? true) &&
+        !entry.contourInterval && !entry.contourColor && !entry.fillSteps &&
         (!entry.color || entry.color.value === initialLayerColor(choice));
     });
   }
@@ -526,6 +526,50 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     entry.color = input;
   }
 
+  function bindContourSettings(entry) {
+    const level = Number(entry.level);
+    const settings = contourSettings(entry, level);
+    if (!settings) return false;
+    entry.contourSettings = settings;
+    const controls = entry.row.querySelector('.overlay-contour-settings');
+    const interval = controls.querySelector('.overlay-contour-interval');
+    const color = controls.querySelector('.overlay-contour-color');
+    const steps = controls.querySelector('.overlay-fill-steps');
+    interval.min = settings.min;
+    interval.max = settings.max;
+    interval.step = settings.unit === '℃' ? .5 : 1;
+    interval.placeholder = settings.interval;
+    controls.querySelector('.overlay-contour-unit').textContent = settings.unit;
+    interval.setAttribute('aria-label', '等値線の間隔（' + settings.unit + '）');
+    color.value = settings.color;
+    steps.closest('label').hidden = entry.kind !== 'raster';
+    const setNumber = (input, key) => {
+      input.addEventListener('change', () => {
+        const value = input.valueAsNumber;
+        const step = Number(input.step);
+        entry[key] = Number.isFinite(value)
+          ? Math.min(Number(input.max), Math.max(Number(input.min), Math.round(value / step) * step)) : undefined;
+        if (key === 'contourInterval' && entry[key] === settings.interval) entry[key] = undefined;
+        input.value = entry[key] ?? '';
+        repaint();
+      });
+    };
+    setNumber(interval, 'contourInterval');
+    setNumber(steps, 'fillSteps');
+    color.addEventListener('input', () => {
+      entry.contourColor = color.value;
+      repaint();
+    });
+    controls.querySelector('button').addEventListener('click', () => {
+      entry.contourInterval = entry.contourColor = entry.fillSteps = undefined;
+      interval.value = steps.value = '';
+      color.value = settings.color;
+      repaint();
+    });
+    controls.hidden = false;
+    return true;
+  }
+
   function bindMapVisibility(entry, id) {
     const toggle = byId(id);
     entry.enabled.checked = toggle.checked;
@@ -601,7 +645,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
         });
       }
     }
-    bindColor(entry, layerName(entry, levelValue));
+    if (!bindContourSettings(entry)) bindColor(entry, layerName(entry, levelValue));
     opacity.addEventListener('input', () => {
       updateOpacityReadout(row, opacity);
       repaint();
@@ -817,7 +861,8 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const color = entry.color?.value;
     return {
       opacity: entry.opacity.valueAsNumber / 100, contours: entry.contours, filled: entry.fillToggle?.checked ?? true,
-      color: color === EDITABLE_LAYER_COLORS[entry.kind] ? undefined : color, barbDensity: entry.density?.valueAsNumber,
+      color: entry.contourColor ?? (color === EDITABLE_LAYER_COLORS[entry.kind] ? undefined : color),
+      contourInterval: entry.contourInterval, fillSteps: entry.fillSteps, barbDensity: entry.density?.valueAsNumber,
     };
   }
 
@@ -917,20 +962,19 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (combinedSnowField(entry.field)) return prefix + '降水量（mm）・降雪量（cm、推定）';
     if (periodLabel) return periodLabel;
     if (entry.field === 'pw') return '地表〜300 hPa · 推定（mm）';
-    if (entry.kind === 'pressure') return ISOBAR_INTERVAL + ' hPa間隔';
     if (entry.kind === 'pressure-stamps') return '高・低気圧の中心';
-    if (isHighlightedContour(entry.kind)) return highlightedContourLegend(entry.kind, level) + '（太点線）';
-    if (entry.field === 'height') return heightContourInterval(level) + ' m間隔';
     if (entry.kind === 'barbs') return '短5・長10・旗50 kt';
     if (entry.field === 'wet_area') return 'T−Td < 3 ℃ · 露点に近いほど白';
     if (entry.field === 'omega') return 'Pa/s · 負が上昇、正が下降';
-    if (entry.contours) {
-      if (entry.field === 'theta_e') return '等値線 ' + THETA_E_INTERVAL + ' K間隔';
-      if (entry.field === 'upper_temperature') return '等温線 ' + TEMPERATURE_INTERVAL + ' ℃間隔';
-      if (surfaceMoistureInputs(entry.field)) return '地上2 m · 等値線 ' + TEMPERATURE_INTERVAL + ' ℃間隔';
-      if (entry.field === 'upper_humidity') return '等値線 ' + HUMIDITY_INTERVAL + '%間隔';
-      if (entry.field === 'wind') return '等風速線 ' + (ISOTACH_LEVELS.includes(level)
-        ? ISOTACH_INTERVAL + ' kt間隔' : WIND_SPEED_INTERVAL + ' m/s間隔');
+    if (entry.contourSettings) {
+      const step = (entry.contourInterval ?? entry.contourSettings.interval) + ' ' + entry.contourSettings.unit + '間隔';
+      if (isHighlightedContour(entry.kind)) {
+        return (entry.contourInterval ? step : highlightedContourLegend(entry.kind, level)) + '（太点線）';
+      }
+      if (entry.kind === 'pressure' || entry.field === 'height') return step;
+      if (entry.field === 'upper_temperature') return '等温線 ' + step;
+      if (entry.field === 'wind') return '等風速線 ' + step;
+      return (surfaceMoistureInputs(entry.field) ? '地上2 m · ' : '') + '等値線 ' + step;
     }
     return scale?.unit ? '（' + scale.unit + '）' : '';
   }
@@ -947,7 +991,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       if (entry.mapLayer || !layerShown(entry)) return [];
       const level = Number(entry.level) || undefined;
       const filled = entry.kind === 'raster' && (entry.fillToggle?.checked ?? true);
-      const scale = filled ? elementScale(entry.field, level) : null;
+      const scale = filled ? elementScale(entry.field, level, entry.fillSteps) : null;
       const forecast = state?.[entry.domain];
       const interval = forecast?.archive?.amountHours?.(state.end) ?? forecast?.interval;
       const detail = describe(entry, { level, interval, scale, periodLabel: views[i]?.periodLabel });
@@ -955,7 +999,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       return [{ entry, level, detail, status, scale }];
     });
     const key = JSON.stringify(visible.map(({ entry, level, detail, status, scale }) =>
-      [entry.id, entry.displayName, level, detail, status, Boolean(scale)]));
+      [entry.id, entry.displayName, level, detail, status, Boolean(scale), entry.fillSteps, entry.contourColor]));
     legend.hidden = !visible.length;
     legend.classList.toggle('dense-legend', visible.some(({ entry, scale }) => entry.field === 'wind' &&
       scale?.unit === 'm/s'));
@@ -969,6 +1013,13 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
         if (detail) {
           const note = document.createElement('small');
           note.textContent = detail;
+          if (entry.contourColor) {
+            const line = document.createElement('i');
+            line.className = 'legend-contour-line';
+            line.style.backgroundColor = entry.contourColor;
+            line.setAttribute('aria-hidden', 'true');
+            note.prepend(line);
+          }
           block.append(note);
         }
         if (status) {

@@ -1,11 +1,12 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=gsm-native-times';
-import { combinedSnowField, elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, surfaceMoistureInputs, WET_AREA_LIMIT } from './layers.js?v=surface-moisture';
+import { combinedSnowField, elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, surfaceMoistureInputs, WET_AREA_LIMIT } from './layers.js?v=contour-settings';
 import {
   EDITABLE_LAYER_COLORS, fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
   isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
   paintIsobars, paintJetAxes, paintPressureStamps, paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, visiblePressureCenters, WindAnimation, windSampler, windSpeedContourFeatures,
-} from './overlays.js?v=surface-moisture';
+  withContourColor,
+} from './overlays.js?v=contour-settings';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -36,6 +37,8 @@ function recentDrawing(cache, key, limit, create) {
   if (cache.size > limit) cache.delete(cache.keys().next().value);
   return drawing;
 }
+
+const fieldImageKey = (element, frame, fillSteps) => [element, frame, fillSteps].join('/');
 
 function makePath(lines, closed) {
   const path = new Path2D();
@@ -614,8 +617,9 @@ export class WeatherMap {
     return { mask: this.contourLandMask(tiles), blocked, centers, reserved };
   }
 
-  windAnalysis({ frame, grid, fields: { u, v } }) {
-    return recentDrawing(this.isotachs, frame, 8, () => isotachFeatures(grid, u, v));
+  windAnalysis({ frame, grid, fields: { u, v }, contourInterval }) {
+    return recentDrawing(this.isotachs, [frame, contourInterval].join('/'), 8,
+      () => isotachFeatures(grid, u, v, contourInterval));
   }
 
   jetFeatures(layer) {
@@ -632,13 +636,16 @@ export class WeatherMap {
     c.save();
     c.globalAlpha = layer.opacity;
     if (fill) {
-      analysis.fill ??= rasterizeIsotachs(layer.grid, analysis.speed, elementScale('wind', layer.level));
+      if (!analysis.fill || analysis.fillSteps !== layer.fillSteps) {
+        analysis.fill = rasterizeIsotachs(layer.grid, analysis.speed, elementScale('wind', layer.level, layer.fillSteps));
+        analysis.fillSteps = layer.fillSteps;
+      }
       const [left, top] = this.pixel([west, south + dy * (height - 1)]);
       const [right, bottom] = this.pixel([west + dx * (width - 1), south]);
       c.imageSmoothingEnabled = true;
       c.drawImage(analysis.fill, left, top, right - left, bottom - top);
     }
-    if (lines) paintUpperContours(c, analysis, this, null, placed);
+    if (lines) paintUpperContours(c, withContourColor(analysis, layer.color), this, null, placed);
     c.restore();
   }
 
@@ -779,7 +786,7 @@ export class WeatherMap {
     c.stroke();
   }
 
-  paintField({ fields, element, grid, frame, level, hideMissing = false }, opacity) {
+  paintField({ fields, element, grid, frame, level, fillSteps, hideMissing = false }, opacity) {
     const snowField = combinedSnowField(element);
     if (element === 'wind' ? !fields.u || !fields.v
       : snowField ? !fields.rain : !fields[element]) return;
@@ -787,9 +794,9 @@ export class WeatherMap {
     const [west, south, dx, dy, nx, ny] = grid;
     const [x1, y1] = this.pixel([west - dx / 2, south + (ny - .5) * dy]);
     const [x2, y2] = this.pixel([west + (nx - .5) * dx, south - dy / 2]);
-    const key = element + '/' + frame;
+    const key = fieldImageKey(element, frame, fillSteps);
     const { image, snowMask, thermal } = recentDrawing(this.images, key, 40, () => {
-      const spec = elementScale(element, level);
+      const spec = elementScale(element, level, fillSteps);
       const thermal = element === 'theta_e' || element === 'upper_temperature' || surfaceMoistureInputs(element)
         ? smoothThermalGrid(grid, fields[element], spec.scale) : null;
       return { ...rasterize(grid, element, fields, spec, thermal, hideMissing), thermal };
@@ -888,24 +895,22 @@ export class WeatherMap {
     return pixels;
   }
 
-  contourFeatures({ element: type, grid, fields, frame, level, kind }, thermal) {
+  contourFeatures({ element: type, grid, fields, frame, level, kind, contourInterval, fillSteps }, thermal) {
     const highlighted = isHighlightedContour(kind);
-    const fieldKey = type + '/' + frame;
-    const key = highlighted ? kind + '/' + fieldKey : fieldKey;
+    const key = [highlighted ? kind : type, frame, contourInterval].join('/');
     return recentDrawing(this.contours, key, 40, () => {
-      if (type === 'pressure') return pressureFeatures(grid, fields.pressure);
-      if (type === 'height' && !highlighted) return heightFeatures(grid, fields.height, level);
-      if (type === 'wind') return windSpeedContourFeatures(grid, fields.u, fields.v);
-      const display = thermal ?? this.images.get(fieldKey)?.thermal ??
+      if (type === 'pressure') return pressureFeatures(grid, fields.pressure, contourInterval);
+      if (type === 'height' && !highlighted) return heightFeatures(grid, fields.height, level, contourInterval);
+      if (type === 'wind') return windSpeedContourFeatures(grid, fields.u, fields.v, contourInterval);
+      const display = thermal ?? this.images.get(fieldImageKey(type, frame, fillSteps))?.thermal ??
         smoothThermalGrid(grid, fields[type], elementScale(type, level).scale);
-      return highlighted ? highlightedContourFeatures(grid, display, kind, level) : fieldContourFeatures(grid, display, type);
+      return highlighted ? highlightedContourFeatures(grid, display, kind, level, contourInterval)
+        : fieldContourFeatures(grid, display, type, contourInterval);
     });
   }
 
   paintContours(layer, tiles, placed, opacity, thermal, highlightedLabels) {
-    const contours = this.contourFeatures(layer, thermal);
-    const features = layer.color
-      ? { ...contours, style: { ...contours.style, levelColor: () => layer.color } } : contours;
+    const features = withContourColor(this.contourFeatures(layer, thermal), layer.color);
     const c = this.context;
     c.save();
     c.globalAlpha = opacity + (features.style.opacityBoost ?? 0) * opacity * (1 - opacity);

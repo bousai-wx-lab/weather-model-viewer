@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=volume-map-layers">
-  <script src="app.js?v=surface-moisture" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=contour-settings">
+  <script src="app.js?v=contour-settings" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -427,7 +427,12 @@
         <label><input type="checkbox" id="volume-prefectures"> 県境（都道府県境）</label>
         <label><input type="checkbox" id="volume-amedas" aria-describedby="volume-amedas-status"> アメダス地点</label>
         <small id="volume-amedas-status" role="status" hidden></small>
-        <label><input type="checkbox" id="volume-pressure"> 等圧線（2 hPa）</label>
+        <label><input type="checkbox" id="volume-pressure"> 等圧線</label>
+        <div class="contour-settings volume-pressure-settings" id="volume-pressure-settings" hidden>
+          <label>等圧線の間隔 <span><input type="number" id="volume-pressure-interval" min="1" max="50" step="1" value="2"> hPa</span></label>
+          <label>等圧線の色 <input type="color" id="volume-pressure-color" value="#f9fbff"></label>
+          <button type="button" id="volume-pressure-reset">既定に戻す</button>
+        </div>
         <label><input type="checkbox" id="volume-buildings" checked> 近景の建物</label>
         <small id="volume-ground-info"></small>
         <label><input type="checkbox" id="volume-solar" checked> 太陽・日照</label>
@@ -591,6 +596,12 @@
           <input class="overlay-barb-density" type="range" min="0.1" max="100" step="0.1" value="0.8" aria-valuetext="0.8%">
         </div>
         <label class="overlay-color-control" hidden>色 <input type="color" class="overlay-color"></label>
+        <div class="contour-settings overlay-contour-settings" hidden>
+          <label>等値線の間隔 <span><input type="number" class="overlay-contour-interval" step="1"><span class="overlay-contour-unit"></span></span></label>
+          <label>等値線の色 <input type="color" class="overlay-contour-color"></label>
+          <label>色塗りの段階数 <input type="number" class="overlay-fill-steps" min="2" max="16" step="1" placeholder="既定"></label>
+          <button type="button">既定に戻す</button>
+        </div>
         <fieldset class="element-group rain-period overlay-rain-period" hidden>
           <legend>積算期間（日本時間）</legend>
           <label>開始 <select class="overlay-rain-start" disabled></select></label>
@@ -686,6 +697,7 @@
             </div>
           </div>
           <span id="section-humidity-key" class="section-humidity-key" hidden>相対湿度 0<span aria-hidden="true"></span>100%</span>
+          <span id="section-wet-key" class="section-phase-key" hidden></span>
           <span id="section-phase-key" class="section-phase-key" hidden>断面の降水相</span>
           <div class="section-zoom-tools" aria-label="断面の拡大と縮小" role="group">
             <button type="button" id="section-zoom-in" aria-label="断面図を拡大">＋</button>
@@ -728,7 +740,8 @@
     <p>Upperの「等高度線」は高度の色分けと線を重ねます。間隔は500 hPaとそれより上空では30 m、500 hPaより下層では10 mです。500 hPaでは5400 m線と5700 m線を太く表示します。高度の色分けは歯車から切り替えられます。</p>
     <p>「矢羽」と「流線」は、Surfaceでは地上10 m、Upperでは選んだ気圧面の風を重ねます。矢羽根の軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。「矢羽の密度」は元の格子のうち描く割合で、初期値は0.8%です。100%では元の全格子に描きます。MSMの地上風の格子間隔は約5 kmです。</p>
     <p>「流線」は粒子の動きで風を示します。流線・矢羽・等圧線・海岸線・ジェット目安は、レイヤー調整の歯車から色を選べます。</p>
-    <p>Surfaceの「露点温度」「湿球温度」は、地上2 mのモデル気温と相対湿度から求め、色と3℃間隔の等値線で表示します。湿球温度は、海面更正気圧・地上気温・モデル格子の標高から推定した地上気圧を使います。</p>
+    <p>Surfaceの「露点温度」「湿球温度」は、地上2 mのモデル気温と相対湿度から求めます。既定の等値線は3℃間隔で、色分けは−1℃から5℃まで0.5℃刻みです。湿球温度は、海面更正気圧・地上気温・モデル格子の標高から推定した地上気圧を使います。</p>
+    <p>「レイヤー調整」の歯車で、等値線の間隔と色、色塗りがある要素の段階数を変更できます。色塗りの凡例も連動します。「既定に戻す」で元の配色と間隔に戻ります。</p>
     <p>「地図レイヤー」で海岸線・県境・アメダス地点を切り替えられます。「レイヤー調整」でも表示を切り替え、描画順や濃さを変更できます。アメダス地点は<a href="https://www.jma.go.jp/bosai/amedas/const/amedastable.json">気象庁の地点一覧</a>の座標を地図上の位置に変換し、黄色い丸で表示します。拡大すると地点名も表示します。詳細地図や航空写真の画像に含まれる線や地形は、重ね描きする線の表示を切り替えても残ります。</p>
     <p>「指数」ではCAPE（J/kg）、LCL・LFC・EL（hPa）、SSI（℃）、可降水量（mm）を高層格子に表示します。CAPE・LCL・LFC・ELは、SFC、ML、FCST、MU、または配信されている1000・975・950 hPaを出発点に選べます。地表気圧はモデル格子の標高で補正します。詳細なSoundingでは地点の標高や海上格子も使うため、地図と値が異なることがあります。</p>
     <p>SSIは850 hPaから持ち上げた空気と500 hPaの環境の気温差です。CAPEが0の格子と、正の浮力がなくLFC・ELが存在しない格子は着色しません。地下にあたる出発面や、入力不足などで計算できない格子は灰色です。</p>

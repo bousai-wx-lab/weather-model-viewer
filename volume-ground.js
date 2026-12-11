@@ -1,5 +1,5 @@
 import { RASTER_ROOT, RASTER_STYLES, visibleTiles, drawRasterTile, xIndex, yIndex } from './basemap.js?v=volume-ground-2';
-import { drawContour, pressureFeatures } from './overlays.js?v=volume-horizon';
+import { drawContour, pressureFeatures } from './overlays.js?v=contour-settings';
 import { clamp, KM_LAT } from './volume-data.js?v=volume-ground-2';
 
 export function groundMap(grid,size) {
@@ -173,12 +173,12 @@ export function prefectureOverlay(map, boundaries) {
   return image;
 }
 
-export function pressureOverlay(map,fields) {
-  let bands=pressureCache.get(fields);
-  if (!bands) {
+export function pressureOverlay(map,fields,interval,color) {
+  let cached=pressureCache.get(fields);
+  if (!cached || cached.interval!==interval) {
     const packed=Int16Array.from(fields.ground.pressure_msl,p=>Number.isFinite(p) ? Math.round(p*10) : -32768);
-    bands=pressureFeatures(fields.surfaceGrid,packed).bands;
-    pressureCache.set(fields,bands);
+    cached={interval,bands:pressureFeatures(fields.surfaceGrid,packed,interval).bands};
+    pressureCache.set(fields,cached);
   }
   const overlay=document.createElement('canvas');
   overlay.width=map.width; overlay.height=map.height;
@@ -186,7 +186,7 @@ export function pressureOverlay(map,fields) {
   const [west,north]=map.coordinates([0,0]), [east,south]=map.coordinates([map.width,map.height]);
   const labels=[];
   ctx.lineJoin='round';
-  for (const [level,paths] of bands) {
+  for (const [level,paths] of cached.bands) {
     ctx.beginPath();
     for (const {points,closed} of paths) {
       if (points.every(p=>p[0]<west) || points.every(p=>p[0]>east) ||
@@ -199,9 +199,9 @@ export function pressureOverlay(map,fields) {
     const major=level%200===0;
     ctx.lineCap='round';
     ctx.strokeStyle='#172330'; ctx.lineWidth=major ? 12 : 9; ctx.stroke();
-    ctx.strokeStyle=major ? '#ffe5aa' : '#f9fbff'; ctx.lineWidth=major ? 7 : 5; ctx.stroke();
+    ctx.strokeStyle=color ?? (major ? '#ffe5aa' : '#f9fbff'); ctx.lineWidth=major ? 7 : 5; ctx.stroke();
   }
-  ctx.font='bold 23px sans-serif'; ctx.lineWidth=4; ctx.strokeStyle='#17222c'; ctx.fillStyle='#fff';
+  ctx.font='bold 23px sans-serif'; ctx.lineWidth=4; ctx.strokeStyle='#17222c'; ctx.fillStyle=color ?? '#fff';
   for (const [x,y,level] of labels) { ctx.strokeText(String(level),x,y); ctx.fillText(String(level),x,y); }
   return overlay;
 }

@@ -1,4 +1,4 @@
-import { gridContours, paintUpperContours } from './overlays.js?v=gsm-native-times';
+import { gridContours, paintUpperContours } from './overlays.js?v=contour-settings';
 import { cellIndex, elementScale, fieldAt, gridSample, PRECIPITATION_PHASE as PHASE } from './layers.js?v=gsm-native-times';
 import { dewPoint, potentialTemperature, pressureAtElevation } from './profile-thermodynamics.js?v=cross-section-wind';
 import { sectionGeography } from './section-geography.js?v=section-landmarks';
@@ -35,7 +35,7 @@ const LAYER_DEFAULTS = [
   ['across', '直交風', ['#8ff5f2', '#e8b2ff'], ['＋の線', '−の線']],
   ['theta', '温位', ['#ffe3a6'], ['線の色']],
   ['humidity', '相対湿度', [HUMIDITY_STOPS.at(-1)], ['高湿度の色']],
-  ['wet', '湿数', ['#ffffff'], ['塗りと線の色'], .35],
+  ['wet', '湿数', ['#ffffff', '#ffffff'], ['線の色', '塗りの色'], .35],
 ];
 const LAYER_NUMBERS = {
   rain: [['size', 'マークの大きさ', '%', 125, 35, 125, 5],
@@ -43,7 +43,8 @@ const LAYER_NUMBERS = {
   temperature: [['interval', '間隔', '℃', 2, 1, 30, 1]],
   theta: [['interval', '間隔', 'K', 5, 1, 30, 1]],
   across: [['interval', '間隔', 'm/s', 10, 1, 50, 1]],
-  wet: [['interval', '間隔', '℃', 1, .5, 10, .5], ['wetLimit', '塗りの上限', '℃', 3, .5, 20, .5]],
+  wet: [['interval', '間隔', '℃', 1, .5, 10, .5], ['wetLimit', '塗りの上限', '℃', 3, .5, 20, .5],
+    ['fillSteps', '色塗りの段階数', '段階', undefined, 2, 16, 1]],
 };
 const FULL_VIEW = { scale: 1, left: 0, top: 0 };
 const RADIANS = Math.PI / 180;
@@ -164,10 +165,17 @@ function humidityStops(color) {
   return [...HUMIDITY_STOPS.slice(0, -1), color];
 }
 
+function wetAlpha(value, wetLimit, fillSteps) {
+  const fraction = clamp(value / wetLimit, 0, 1);
+  const band = fillSteps ? (Math.min(fillSteps - 1, Math.floor(fraction * fillSteps)) + .5) / fillSteps : fraction;
+  return 58 + (1 - band) * 78;
+}
+
 function layerRaster(data, layer) {
-  const { id, colors: [color], options: { wetLimit } } = layer;
+  const { id, colors, options: { wetLimit, fillSteps } } = layer;
+  const color = id === 'wet' ? colors[1] : colors[0];
   const cached = data.rasters.get(id);
-  if (cached?.color === color && cached.wetLimit === wetLimit) return cached.canvas;
+  if (cached?.color === color && cached.wetLimit === wetLimit && cached.fillSteps === fillSteps) return cached.canvas;
   const raster = document.createElement('canvas');
   raster.width = data.width;
   raster.height = ROWS;
@@ -189,11 +197,11 @@ function layerRaster(data, layer) {
     data.wet.forEach((value, i) => {
       if (!(value <= wetLimit)) return;
       pixels.set(channels, i * 4);
-      pixels[i * 4 + 3] = 58 + (1 - value / wetLimit) * 78;
+      pixels[i * 4 + 3] = wetAlpha(value, wetLimit, fillSteps);
     });
   }
   raster.getContext('2d').putImageData(new ImageData(pixels, data.width, ROWS), 0, 0);
-  data.rasters.set(id, { color, wetLimit, canvas: raster });
+  data.rasters.set(id, { color, wetLimit, fillSteps, canvas: raster });
   return raster;
 }
 
@@ -796,11 +804,13 @@ function createSectionLayers(get, boxes, repaint) {
       input.min = min;
       input.max = max;
       input.step = step;
-      input.value = layer.options[key];
+      input.value = layer.options[key] ?? '';
+      if (key === 'fillSteps') input.placeholder = '連続';
       input.setAttribute('aria-label', name + '（' + unit + '）');
       input.addEventListener('change', () => {
         if (Number.isFinite(input.valueAsNumber)) layer.options[key] = clamp(Math.round(input.valueAsNumber / step) * step, min, max);
-        input.value = layer.options[key];
+        else if (key === 'fillSteps') layer.options[key] = undefined;
+        input.value = layer.options[key] ?? '';
         repaint();
       });
       label.append(input, unit);
@@ -982,6 +992,8 @@ export function createCrossSection(dialog, load, loadPrecipitation, municipality
   const layerSettings = createSectionLayers(get, boxes, schedulePaint);
   const values = get('section-values');
   const phaseKey = get('section-phase-key');
+  const wetKey = get('section-wet-key');
+  let wetKeyStyle;
   const phaseLabels = PHASE_SCALE.labels.map((label, i) => {
     const item = document.createElement('span');
     item.textContent = label;
@@ -1091,6 +1103,27 @@ export function createCrossSection(dialog, load, loadPrecipitation, municipality
     humidityKey.hidden = !humidity;
     if (humidity) humidityKey.querySelector('span').style.backgroundImage =
       'linear-gradient(to right, ' + humidityStops(humidity.colors[0]).join(', ') + ')';
+    const wet = byLayer.get('wet');
+    const { fillSteps, wetLimit } = wet?.options ?? {};
+    wetKey.hidden = !fillSteps;
+    if (fillSteps) {
+      const color = wet.colors[1];
+      const style = [fillSteps, wetLimit, color, wet.opacity].join('/');
+      if (wetKeyStyle !== style) {
+        wetKeyStyle = style;
+        const format = (value) => Number(value.toFixed(2));
+        const bands = Array.from({ length: fillSteps }, (_, index) => {
+          const band = document.createElement('span');
+          const start = index * wetLimit / fillSteps;
+          const end = (index + 1) * wetLimit / fillSteps;
+          band.textContent = format(start) + '〜' + format(end);
+          band.style.setProperty('--phase-color', color + Math.round(wetAlpha((start + end) / 2, wetLimit, fillSteps) *
+            wet.opacity).toString(16).padStart(2, '0'));
+          return band;
+        });
+        wetKey.replaceChildren('湿数（℃）', ...bands);
+      }
+    }
     const rainLayer = byLayer.get('rain');
     phaseKey.hidden = !rainLayer || !data.animatedPhases?.size;
     if (!phaseKey.hidden) phaseLabels.forEach((label, i) => { label.hidden = !data.animatedPhases.has(i + 1); });

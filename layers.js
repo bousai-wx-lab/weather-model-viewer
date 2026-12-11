@@ -126,6 +126,14 @@ ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温', scale: 1
 ELEMENTS.surface_dewpoint = { ...ELEMENTS.temperature, name: '露点温度', detail: '地上2 mの気温・相対湿度から算出', scale: 10 };
 ELEMENTS.surface_wet_bulb = { ...ELEMENTS.temperature, name: '湿球温度', detail: '地上2 mの気温・相対湿度と推定地上気圧から算出', scale: 10 };
 
+const surfaceMoistureLimits = [-20, -10, ...Array.from({ length: 13 }, (_, i) => -1 + i / 2), 10, 20, 25, 30, 35];
+const surfaceMoistureColors = surfaceMoistureLimits.map((limit) => {
+  const { colors } = ELEMENTS.temperature;
+  if (limit >= -1 && limit < 0) return blendColor(colors[1], colors[2], (limit + 1.5) / 1.5);
+  if (limit >= 0 && limit < 5) return blendColor(colors[2], colors[3], limit / 5);
+  return paletteColor(ELEMENTS.temperature, limit);
+});
+
 export function surfaceMoistureInputs(element) {
   if (element === 'surface_dewpoint') return ['temperature', 'humidity'];
   if (element === 'surface_wet_bulb') return ['temperature', 'humidity', 'pressure'];
@@ -191,7 +199,7 @@ export const WET_AREA_LIMIT = 3;
 ELEMENTS.curvature_vorticity = { ...ELEMENTS.vorticity, name: '曲率渦度' };
 ELEMENTS.shear_vorticity = { ...ELEMENTS.vorticity, name: 'シアー渦度' };
 
-export function elementScale(element, level) {
+function defaultElementScale(element, level) {
   const spec = ELEMENTS[element];
   let limits = spec.limits;
   if (element === 'height') {
@@ -209,6 +217,29 @@ export function elementScale(element, level) {
   if (element === 'wind' && ISOTACH_LEVELS.includes(level)) return { ...spec, ...UPPER_WIND_SCALE };
   if (element === 'wind' && level) limits = limits.map((value) => value * 2);
   return { ...spec, limits };
+}
+
+export function elementScale(element, level, fillSteps) {
+  const scale = defaultElementScale(element, level);
+  if (fillSteps) {
+    const { colors, limits } = scale;
+    const min = limits[0];
+    const max = limits.at(-1);
+    const fractions = Array.from({ length: fillSteps }, (_, i) => i / (fillSteps - 1));
+    return {
+      ...scale, gradientTicks: undefined, nearest: false, legendRowSize: 6,
+      limits: fractions.map((fraction) => Number((min + (max - min) * fraction).toFixed(2))),
+      colors: fractions.map((fraction) => {
+        const position = (colors.length - 1) * fraction;
+        const index = Math.min(colors.length - 2, Math.floor(position));
+        return blendColor(colors[index], colors[index + 1], position - index);
+      }),
+    };
+  }
+  if (surfaceMoistureInputs(element)) {
+    return { ...scale, colors: surfaceMoistureColors, limits: surfaceMoistureLimits, legendRowSize: 6 };
+  }
+  return scale;
 }
 
 export function colorFor(element, value, level) {

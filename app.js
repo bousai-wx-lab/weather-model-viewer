@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=surface-moisture';
+import { WeatherMap } from './map.js?v=contour-settings';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=surface-moisture';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=contour-settings';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-five-degrees';
-import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-defaults';
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, usesUpperSnow } from './layers.js?v=surface-moisture';
+import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, usesUpperSnow } from './layers.js?v=contour-settings';
 import { mixedCadence } from './forecast-models.js';
 
 const byId = (id) => document.getElementById(id);
@@ -827,7 +827,7 @@ function setForecastTime(pane, position) {
   }
 }
 
-function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnly, legendBreak, snowPattern }, bar, ticks, signed) {
+function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnly, legendBreak, legendRowSize, snowPattern }, bar, ticks, signed) {
   const previous = ticks.nextElementSibling;
   if (previous?.classList.contains('legend-continuation')) previous.remove();
   bar.hidden = ticks.hidden = !colors;
@@ -848,22 +848,27 @@ function renderScale({ colors, limits, unit, gradientTicks, nearest, positiveOnl
     }));
     return;
   }
-  if (!legendBreak) {
+  const rowSize = legendRowSize ?? legendBreak;
+  if (!rowSize || limits.length <= rowSize) {
     renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar, ticks);
     return;
   }
-  renderSteppedScale({ colors: colors.slice(0, legendBreak), limits: limits.slice(0, legendBreak),
+  renderSteppedScale({ colors: colors.slice(0, rowSize), limits: limits.slice(0, rowSize),
     unit, nearest, positiveOnly }, bar, ticks, false);
   const continuation = document.createElement('div');
   continuation.className = 'legend-continuation';
-  const nextBar = document.createElement('div');
-  nextBar.className = 'legend-bar';
-  const nextTicks = document.createElement('div');
-  nextTicks.className = 'legend-ticks';
-  continuation.setAttribute('aria-hidden', 'true');
-  continuation.append(nextBar, nextTicks);
+  if (legendBreak) continuation.setAttribute('aria-hidden', 'true');
+  for (let i = rowSize; i < limits.length; i += legendRowSize ?? limits.length) {
+    const nextBar = document.createElement('div');
+    const nextTicks = document.createElement('div');
+    nextBar.className = 'legend-bar';
+    nextTicks.className = 'legend-ticks';
+    const end = legendRowSize ? i + legendRowSize : limits.length;
+    continuation.append(nextBar, nextTicks);
+    renderSteppedScale({ colors: colors.slice(i, end), limits: limits.slice(i, end), unit, nearest },
+      nextBar, nextTicks, end >= limits.length);
+  }
   ticks.after(continuation);
-  renderSteppedScale({ colors: colors.slice(legendBreak), limits: limits.slice(legendBreak), unit, nearest }, nextBar, nextTicks);
 }
 
 function renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar, ticks, openEnded = true) {
@@ -877,7 +882,7 @@ function renderSteppedScale({ colors, limits, unit, nearest, positiveOnly }, bar
     const tick = document.createElement('span');
     const bounded = unit === '%' && limit === 100;
     tick.textContent = positiveOnly && i === 0 ? '>0' : nearest ? String(limit).replace('-', '−')
-      : limit + (openEnded && i === limits.length - 1 && !bounded ? '+' : '');
+      : String(limit).replace('-', '−') + (openEnded && i === limits.length - 1 && !bounded ? '+' : '');
     return tick;
   }));
 }
@@ -2049,7 +2054,7 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=volume-map-layers');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=contour-settings');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'),
     async (key, run, end, signal) => (await archiveModule()).crossSectionFields(key, run, end, signal, { fullColumn:true }),
     async (key, run, end) => (await archiveModule()).upperSnowFrame(key, run, end),

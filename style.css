@@ -485,6 +485,7 @@ h1, h2, h3, p { margin: 0; }
 .overlay-legends-list > div { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--edge); }
 .overlay-legends-list strong, .overlay-legends-list small { display: block; }
 .overlay-legends-list small { color: var(--muted); font-size: inherit; }
+.legend-contour-line { display: inline-block; width: 1.25em; height: 2px; margin-right: .4em; vertical-align: middle; }
 .phase-legend { display: flex; flex-wrap: wrap; gap: 3px 10px; margin: 4px 0 0; padding: 0; list-style: none; }
 .phase-legend li { display: flex; align-items: center; gap: 4px; }
 .phase-legend i { width: 9px; height: 9px; flex: none; border-radius: 2px; }
@@ -923,6 +924,14 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
   width: 44px; height: var(--control-height); padding: 2px; background: var(--panel);
   border: 1px solid var(--edge); border-radius: var(--radius); cursor: pointer;
 }
+.contour-settings { display: grid; gap: 5px; margin-top: 5px; }
+.contour-settings label, .overlay-row .contour-settings label {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px;
+}
+.contour-settings input[type="number"] { width: 5.2em; }
+.contour-settings input[type="color"] { width: 44px; }
+.contour-settings button { justify-self: start; }
+.overlay-contour-unit { margin-left: .35em; }
 #overlay-confirm { color: var(--accent); }
 #point-table td { white-space: nowrap; }
 
