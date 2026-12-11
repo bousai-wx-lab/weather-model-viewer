@@ -180,6 +180,8 @@ export class WeatherMap {
     this.basemap = new BasemapTiles(() => this.draw());
     this.rasterBasemap = new RasterBasemap(() => this.draw());
     this.rasterLayers = [];
+    this.showPrefectures = true;
+    this.amedasStations = [];
     this.overlayAnimations = new Map();
     this.stackCanvases = [];
     this.weatherOverlays = [DEFAULT_COASTLINE];
@@ -221,6 +223,8 @@ export class WeatherMap {
     this.borders = source.borders;
     this.contourLand = null;
     this.setPlaceLabels(source.showPlaceLabels);
+    this.setPrefectures(source.showPrefectures);
+    this.setAmedasStations(source.amedasStations);
     this.setRasterLayers(source.rasterLayers);
     this.setLayers(source.weatherOverlays);
   }
@@ -245,6 +249,16 @@ export class WeatherMap {
 
   setPlaceLabels(visible) {
     this.showPlaceLabels = visible;
+    this.draw();
+  }
+
+  setPrefectures(visible) {
+    this.showPrefectures = visible;
+    this.draw();
+  }
+
+  setAmedasStations(stations) {
+    this.amedasStations = stations;
     this.draw();
   }
 
@@ -460,18 +474,18 @@ export class WeatherMap {
       kind === 'raster' && elementScale(element, level).foregroundBoundaries);
     if (!foregroundBoundaries) {
       this.paintGraticule();
-      if (this.land) this.paintBorders(false, tiles);
-      this.paintDetail(tiles, false);
+      this.paintPrefectures(tiles, context);
     }
     const centers = this.paintWeatherStack(tiles);
     this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.annotationContext.clearRect(0, 0, width, height);
     if (foregroundBoundaries) {
       this.paintGraticule(this.annotationContext);
-      if (this.land) this.paintBorders(false, tiles, this.annotationContext);
-      this.paintDetail(tiles, false, this.annotationContext);
+      this.paintPrefectures(tiles, this.annotationContext);
     }
-    if (this.land && this.showPlaceLabels) this.paintPlaces(centers, detailTiles);
+    const occupied = [];
+    if (this.land && this.showPlaceLabels) this.paintPlaces(centers, detailTiles, occupied);
+    if (this.amedasStations.length) this.paintAmedas(centers, occupied);
     this.callbacks.paintAnnotations?.(this.annotationContext);
     if (this.sectionRoute) this.paintSectionRoute();
     if (this.pin) this.paintPin();
@@ -642,6 +656,12 @@ export class WeatherMap {
     const [left, top] = this.pixel([west, north]);
     const [right, bottom] = this.pixel([east, south]);
     context.rect(left, top, right - left, bottom - top);
+  }
+
+  paintPrefectures(tiles, context) {
+    if (!this.showPrefectures) return;
+    if (this.land) this.paintBorders(false, tiles, context);
+    this.paintDetail(tiles, false, context);
   }
 
   paintDetail(tiles, land, c = this.context, colors = LAND_COLORS) {
@@ -896,9 +916,8 @@ export class WeatherMap {
     c.restore();
   }
 
-  paintPlaces(centers, detailTiles) {
+  paintPlaces(centers, detailTiles, occupied) {
     const c = this.annotationContext;
-    const occupied = [];
     c.font = (this.width < 600 ? '10' : '11') + 'px system-ui';
     c.lineJoin = 'round';
     c.strokeStyle = '#0a121cf0';
@@ -922,6 +941,40 @@ export class WeatherMap {
       c.strokeText(label, x + 5, y - 2);
       c.fillText(label, x + 5, y - 2);
     }
+  }
+
+  paintAmedas(centers, occupied) {
+    const c = this.annotationContext;
+    const showNames = this.view.scale >= 145;
+    const radius = showNames ? 3 : 2;
+    const visible = [];
+    c.save();
+    c.strokeStyle = '#101821';
+    c.fillStyle = '#ffdc78';
+    c.lineWidth = 1.25;
+    c.beginPath();
+    for (const { point, name } of this.amedasStations) {
+      const [x, y] = this.pixel(point);
+      if (x < 0 || x > this.width || y < 0 || y > this.height) continue;
+      c.moveTo(x + radius, y);
+      c.arc(x, y, radius, 0, 2 * Math.PI);
+      if (showNames) visible.push([x + 6, y - 2, name]);
+    }
+    c.stroke();
+    c.fill();
+    c.font = '11px system-ui';
+    c.lineWidth = 3;
+    c.lineJoin = 'round';
+    for (const [x, y, name] of visible) {
+      const width = c.measureText(name).width;
+      if (x + width > this.width - 3 || y < 10) continue;
+      if (occupied.some(([px, py, w]) => Math.abs(py - y) < 13 && px - 4 < x + width && x - 4 < px + w)) continue;
+      if (centers.some((center) => nearPressureCenter(center, x + width / 2, y))) continue;
+      occupied.push([x, y, width]);
+      c.strokeText(name, x, y);
+      c.fillText(name, x, y);
+    }
+    c.restore();
   }
 
   paintSectionRoute() {

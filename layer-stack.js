@@ -204,7 +204,14 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   let drag;
   bindOrder(coast);
   bindColor(coast, '海岸線');
-  coast.enabled.addEventListener('change', repaint);
+  const coastToggle = byId('coast-visible');
+  coastToggle.checked = coast.enabled.checked;
+  for (const [source, mirror] of [[coastToggle, coast.enabled], [coast.enabled, coastToggle]]) {
+    source.addEventListener('change', () => {
+      mirror.checked = source.checked;
+      repaint();
+    });
+  }
   coast.opacity.addEventListener('input', () => {
     updateOpacityReadout(coastRow, coast.opacity);
     repaint();
@@ -222,7 +229,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
 
   function matchesPreset(preset) {
     if (preset.coastlineIndex !== undefined && (layers.indexOf(coast) !== preset.coastlineIndex ||
-      !coast.enabled.checked || coast.opacity.value !== coast.opacity.defaultValue ||
+      coast.opacity.value !== coast.opacity.defaultValue ||
       coast.color.value !== initialLayerColor(coast))) return false;
     const weather = layers.filter((entry) => entry !== coast);
     return weather.length === preset.layers.length && preset.layers.every(({ domain, choice, level }, index) => {
@@ -375,7 +382,6 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (!automatic) {
       layers.pop();
       layers.splice(coastlineIndex, 0, coast);
-      coast.enabled.checked = true;
       coast.opacity.value = coast.opacity.defaultValue;
       coast.color.value = initialLayerColor(coast);
       updateOpacityReadout(coastRow, coast.opacity);

@@ -1,6 +1,6 @@
-import { WeatherMap } from './map.js?v=surface-weather';
+import { WeatherMap } from './map.js?v=map-layers-amedas';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=precipitation-first';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=map-layers-amedas';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=gfs-sounding-progress';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-defaults';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=partial-gfs';
@@ -107,6 +107,8 @@ const mapPanelButtons = [...mapPanelChoice.querySelectorAll('button')];
 const mapTemplate = byId('map-area').cloneNode(true);
 const panelTemplate = byId('map-panel').cloneNode(true);
 const panes = [];
+const amedasTable = 'https://www.jma.go.jp/bosai/amedas/const/amedastable.json';
+let amedasRequest;
 let mapCount = 1;
 let panelIndex = 0;
 let mapCursor;
@@ -160,6 +162,64 @@ async function loadJson(url) {
   const response = await fetch(url, { cache: 'no-cache' });
   if (!response.ok) throw new Error('データの取得に失敗');
   return response.json();
+}
+
+function stationCoordinate(value, limit) {
+  if (!Array.isArray(value)) return NaN;
+  const [degrees, minutes] = value;
+  if (!Number.isInteger(degrees) || !Number.isFinite(minutes) || minutes < 0 || minutes >= 60) return NaN;
+  const coordinate = degrees + Math.sign(degrees || 1) * minutes / 60;
+  return Math.abs(coordinate) <= limit ? coordinate : NaN;
+}
+
+function loadAmedasStations() {
+  return amedasRequest ??= (async () => {
+    const response = await fetch(amedasTable, {
+      credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) throw new Error('アメダス地点情報を取得できません');
+    const table = await response.json();
+    const stations = [];
+    for (const row of Object.values(table)) {
+      const lon = stationCoordinate(row?.lon, 180);
+      const lat = stationCoordinate(row?.lat, 90);
+      if (Number.isFinite(lon + lat) && typeof row.kjName === 'string' && row.kjName.trim()) {
+        stations.push({ point: [lon, lat], name: row.kjName.trim() });
+      }
+    }
+    if (!stations.length) throw new Error('アメダス地点情報がありません');
+    return stations;
+  })().catch((error) => {
+    amedasRequest = undefined;
+    throw error;
+  });
+}
+
+function bindAmedasLayer({ get, map }) {
+  const toggle = get('amedas-visible');
+  const status = get('amedas-status');
+  let revision = 0;
+  async function update() {
+    const current = ++revision;
+    status.hidden = true;
+    if (!toggle.checked) {
+      map.setAmedasStations([]);
+      return;
+    }
+    status.textContent = 'アメダス地点を読み込み中…';
+    status.hidden = false;
+    try {
+      const stations = await loadAmedasStations();
+      if (current !== revision) return;
+      map.setAmedasStations(stations);
+      status.hidden = true;
+    } catch {
+      if (current !== revision) return;
+      status.textContent = 'アメダス地点を取得できません。切り替えると再試行します。';
+    }
+  }
+  toggle.addEventListener('change', update);
+  if (toggle.checked) update();
 }
 
 const ft = (frame, model) => Math.round((Date.parse(frame.end) - Date.parse(model.run)) / HOUR);
@@ -301,6 +361,10 @@ function createMapPane(number) {
   }
   get('terrain-style').addEventListener('change', () => updateBasemapLayers(pane));
   get('place-labels').addEventListener('change', (event) => pane.map.setPlaceLabels(event.currentTarget.checked));
+  const prefectures = get('prefectures-visible');
+  pane.map.setPrefectures(prefectures.checked);
+  prefectures.addEventListener('change', () => pane.map.setPrefectures(prefectures.checked));
+  bindAmedasLayer(pane);
   get('inspect').addEventListener('change', (event) => {
     if (!event.currentTarget.checked && pointPane === pane) clearPoint(false);
     showHover(pane);

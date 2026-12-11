@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cyberjapandata.gsi.go.jp https://cyberjapandata2.gsi.go.jp https://maps.gsi.go.jp https://mreversegeocoder.gsi.go.jp https://openmeteo.s3.amazonaws.com https://tiles.openfreemap.org; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cyberjapandata.gsi.go.jp https://cyberjapandata2.gsi.go.jp https://maps.gsi.go.jp https://mreversegeocoder.gsi.go.jp https://openmeteo.s3.amazonaws.com https://tiles.openfreemap.org https://www.jma.go.jp/bosai/amedas/const/amedastable.json; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=camera-height">
-  <script src="app.js?v=terrain-navigation" type="module"></script>
+  <script src="app.js?v=map-layers-amedas" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -176,7 +176,11 @@
         <section class="control-group">
           <h3 id="map-layers-label" class="map-layers-label">地図レイヤー</h3>
           <div role="group" aria-labelledby="map-layers-label">
+            <label class="check"><input id="coast-visible" type="checkbox" checked> 海岸線</label>
+            <label class="check"><input id="prefectures-visible" type="checkbox" checked> 県境（都道府県境）</label>
             <label class="check"><input id="place-labels" type="checkbox"> 地名を表示</label>
+            <label class="check"><input id="amedas-visible" type="checkbox" aria-describedby="amedas-status"> アメダス地点</label>
+            <p class="hint basemap-settings" id="amedas-status" role="status" hidden></p>
             <label class="check"><input id="detail-visible" type="checkbox" aria-controls="detail-settings"> 詳細地図（市町村境・道路）</label>
             <div id="detail-settings" class="basemap-settings" hidden>
               <label class="field subfield" for="detail-opacity">詳細地図の濃さ <output id="detail-opacity-value" for="detail-opacity">70%</output></label>
@@ -720,6 +724,7 @@
     <p>Upperの「等高度線」は高度の色分けと線を重ねます。間隔は500 hPaとそれより上空では30 m、500 hPaより下層では10 mです。500 hPaでは5400 m線と5700 m線を太く表示します。高度の色分けは歯車から切り替えられます。</p>
     <p>「矢羽」と「流線」は、Surfaceでは地上10 m、Upperでは選んだ気圧面の風を重ねます。矢羽根の軸は風が吹いてくる方角を向きます。風速は5ノット刻みに丸め、短い羽は5ノット、長い羽は10ノット、旗は50ノットを表します。丸は0ノットに丸められた風です。「矢羽の密度」は元の格子のうち描く割合で、初期値は0.8%です。100%では元の全格子に描きます。MSMの地上風の格子間隔は約5 kmです。</p>
     <p>「流線」は粒子の動きで風を示します。流線・矢羽・等圧線・海岸線・ジェット目安は、レイヤー調整の歯車から色を選べます。</p>
+    <p>「地図レイヤー」で海岸線・県境・アメダス地点を切り替えられます。アメダス地点は<a href="https://www.jma.go.jp/bosai/amedas/const/amedastable.json">気象庁の地点一覧</a>の座標を地図上の位置に変換し、黄色い丸で表示します。拡大すると地点名も表示します。詳細地図や航空写真の画像に含まれる線や地形は、重ね描きする線の表示を切り替えても残ります。</p>
     <p>「指数」ではCAPE（J/kg）、LCL・LFC・EL（hPa）、SSI（℃）、可降水量（mm）を高層格子に表示します。CAPE・LCL・LFC・ELは、SFC、ML、FCST、MU、または配信されている1000・975・950 hPaを出発点に選べます。地表気圧はモデル格子の標高で補正します。詳細なSoundingでは地点の標高や海上格子も使うため、地図と値が異なることがあります。</p>
     <p>SSIは850 hPaから持ち上げた空気と500 hPaの環境の気温差です。CAPEが0の格子と、正の浮力がなくLFC・ELが存在しない格子は着色しません。地下にあたる出発面や、入力不足などで計算できない格子は灰色です。</p>
     <p>「指数」の「可降水量」は、気温と相対湿度から求めた比湿を、モデル地形で補正した地表気圧から300 hPaまで積分した水蒸気量（mm）です。地上と高層の予報が同じ初期値・時刻にそろう場合に高層の格子で計算します。</p>
