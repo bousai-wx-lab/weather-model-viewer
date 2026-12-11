@@ -1,6 +1,6 @@
-import { WeatherMap } from './map.js?v=map-layers-amedas';
+import { WeatherMap } from './map.js?v=map-layer-order';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=map-layers-amedas';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=map-layer-order';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=gfs-sounding-progress';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-defaults';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=partial-gfs';
@@ -361,9 +361,6 @@ function createMapPane(number) {
   }
   get('terrain-style').addEventListener('change', () => updateBasemapLayers(pane));
   get('place-labels').addEventListener('change', (event) => pane.map.setPlaceLabels(event.currentTarget.checked));
-  const prefectures = get('prefectures-visible');
-  pane.map.setPrefectures(prefectures.checked);
-  prefectures.addEventListener('change', () => pane.map.setPrefectures(prefectures.checked));
   bindAmedasLayer(pane);
   get('inspect').addEventListener('change', (event) => {
     if (!event.currentTarget.checked && pointPane === pane) clearPoint(false);
@@ -890,7 +887,7 @@ function paintSelectedFrame(pane) {
   const { get, map, stack, canvas, model, modelKey, timeFrames, index } = pane;
   const frame = model && timeFrames[index];
   const overlays = stack.prepare(frame ? layerState(pane) : null);
-  pane.views = overlays.filter((layer) => layer.kind !== 'coastline');
+  pane.views = overlays.filter((layer) => !layer.mapLayer);
   map.setLayers(overlays);
   get('weather-clear').disabled = !stack.hasWeatherLayers();
   syncPresetButtons(pane);

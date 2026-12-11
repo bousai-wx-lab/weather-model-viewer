@@ -12,6 +12,7 @@ const MAX_MAP_SCALE = 18_000;
 const JAPAN_BOUNDS = [125, 147, 25, 46];
 const LAND_COLORS = { land: '#262f38', water: '#131b25' };
 const DEFAULT_COASTLINE = { kind: 'coastline', opacity: 1, automatic: true };
+const DEFAULT_PREFECTURES = { kind: 'prefectures', opacity: 1 };
 const MASK_COLORS = { land: '#fff', water: '#000' };
 const PLACES = [
   [141.35, 43.06, '札幌', 0], [140.74, 41.77, '函館', 42], [140.74, 40.82, '青森', 40],
@@ -146,11 +147,17 @@ function rasterizeIsotachs(grid, speed, spec) {
 export function weatherDrawOrder(layers) {
   const coast = layers.find(({ kind }) => kind === 'coastline');
   if (!coast?.automatic) return layers;
+  const prefectures = [];
+  const stations = [];
   const fills = [];
   const lines = [];
   for (const layer of layers) {
     if (layer === coast) continue;
-    if (layer.kind !== 'raster') {
+    if (layer.kind === 'prefectures') {
+      prefectures.push(layer);
+    } else if (layer.kind === 'amedas') {
+      stations.push(layer);
+    } else if (layer.kind !== 'raster') {
       lines.push(layer);
     } else if (layer.contours || (layer.element === 'wind' && ISOTACH_LEVELS.includes(layer.level))) {
       if (layer.filled !== false) fills.push({ ...layer, pass: 'fill' });
@@ -159,7 +166,7 @@ export function weatherDrawOrder(layers) {
       fills.push(layer);
     }
   }
-  return [...fills, coast, ...lines];
+  return [...fills, ...prefectures, coast, ...lines, ...stations];
 }
 
 export class WeatherMap {
@@ -180,11 +187,10 @@ export class WeatherMap {
     this.basemap = new BasemapTiles(() => this.draw());
     this.rasterBasemap = new RasterBasemap(() => this.draw());
     this.rasterLayers = [];
-    this.showPrefectures = true;
     this.amedasStations = [];
     this.overlayAnimations = new Map();
     this.stackCanvases = [];
-    this.weatherOverlays = [DEFAULT_COASTLINE];
+    this.weatherOverlays = [DEFAULT_PREFECTURES, DEFAULT_COASTLINE];
     this.frameRequest = 0;
     new ResizeObserver(() => this.resize()).observe(canvas);
     canvas.addEventListener('wheel', (event) => {
@@ -223,7 +229,6 @@ export class WeatherMap {
     this.borders = source.borders;
     this.contourLand = null;
     this.setPlaceLabels(source.showPlaceLabels);
-    this.setPrefectures(source.showPrefectures);
     this.setAmedasStations(source.amedasStations);
     this.setRasterLayers(source.rasterLayers);
     this.setLayers(source.weatherOverlays);
@@ -249,11 +254,6 @@ export class WeatherMap {
 
   setPlaceLabels(visible) {
     this.showPlaceLabels = visible;
-    this.draw();
-  }
-
-  setPrefectures(visible) {
-    this.showPrefectures = visible;
     this.draw();
   }
 
@@ -474,18 +474,14 @@ export class WeatherMap {
       kind === 'raster' && elementScale(element, level).foregroundBoundaries);
     if (!foregroundBoundaries) {
       this.paintGraticule();
-      this.paintPrefectures(tiles, context);
     }
     const centers = this.paintWeatherStack(tiles);
     this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.annotationContext.clearRect(0, 0, width, height);
     if (foregroundBoundaries) {
       this.paintGraticule(this.annotationContext);
-      this.paintPrefectures(tiles, this.annotationContext);
     }
-    const occupied = [];
-    if (this.land && this.showPlaceLabels) this.paintPlaces(centers, detailTiles, occupied);
-    if (this.amedasStations.length) this.paintAmedas(centers, occupied);
+    if (this.land && this.showPlaceLabels) this.paintPlaces(centers, detailTiles);
     this.callbacks.paintAnnotations?.(this.annotationContext);
     if (this.sectionRoute) this.paintSectionRoute();
     if (this.pin) this.paintPin();
@@ -537,6 +533,10 @@ export class WeatherMap {
         const lines = layer.pass !== 'fill';
         if (layer.kind === 'coastline') {
           if (this.land && layer.opacity > 0) this.paintCoastLayer(tiles, layer.opacity, layer.color);
+        } else if (layer.kind === 'prefectures') {
+          if (layer.opacity > 0) this.paintPrefectures(tiles, layer.opacity);
+        } else if (layer.kind === 'amedas') {
+          if (layer.opacity > 0 && this.amedasStations.length) this.paintAmedas(centers, layer.opacity);
         } else if (layer.kind === 'raster') {
           if (layer.element === 'wind' && ISOTACH_LEVELS.includes(layer.level)) {
             this.paintIsotachs(layer, placed, { fill, lines });
@@ -658,10 +658,13 @@ export class WeatherMap {
     context.rect(left, top, right - left, bottom - top);
   }
 
-  paintPrefectures(tiles, context) {
-    if (!this.showPrefectures) return;
+  paintPrefectures(tiles, opacity) {
+    const context = this.context;
+    context.save();
+    context.globalAlpha = opacity;
     if (this.land) this.paintBorders(false, tiles, context);
     this.paintDetail(tiles, false, context);
+    context.restore();
   }
 
   paintDetail(tiles, land, c = this.context, colors = LAND_COLORS) {
@@ -916,8 +919,9 @@ export class WeatherMap {
     c.restore();
   }
 
-  paintPlaces(centers, detailTiles, occupied) {
+  paintPlaces(centers, detailTiles) {
     const c = this.annotationContext;
+    const occupied = [];
     c.font = (this.width < 600 ? '10' : '11') + 'px system-ui';
     c.lineJoin = 'round';
     c.strokeStyle = '#0a121cf0';
@@ -943,12 +947,14 @@ export class WeatherMap {
     }
   }
 
-  paintAmedas(centers, occupied) {
-    const c = this.annotationContext;
+  paintAmedas(centers, opacity) {
+    const c = this.context;
+    const occupied = [];
     const showNames = this.view.scale >= 145;
     const radius = showNames ? 3 : 2;
     const visible = [];
     c.save();
+    c.globalAlpha = opacity;
     c.strokeStyle = '#101821';
     c.fillStyle = '#ffdc78';
     c.lineWidth = 1.25;

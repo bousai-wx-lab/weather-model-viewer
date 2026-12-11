@@ -190,9 +190,9 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   const legend = byId('legend');
   const list = byId('weather-layers');
   const coastRow = byId('coast-weather-layer');
-  const coast = { row: coastRow, kind: 'coastline', enabled: coastRow.querySelector('.overlay-enabled'),
+  const coast = { row: coastRow, kind: 'coastline', mapLayer: true, enabled: coastRow.querySelector('.overlay-enabled'),
     opacity: byId('coast-opacity'), up: coastRow.querySelector('.overlay-up'), down: coastRow.querySelector('.overlay-down') };
-  const layers = [coast];
+  const layers = [];
   let automatic = true;
   let domainName = 'surface';
   let levelValue = '850';
@@ -204,14 +204,10 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   let drag;
   bindOrder(coast);
   bindColor(coast, '海岸線');
-  const coastToggle = byId('coast-visible');
-  coastToggle.checked = coast.enabled.checked;
-  for (const [source, mirror] of [[coastToggle, coast.enabled], [coast.enabled, coastToggle]]) {
-    source.addEventListener('change', () => {
-      mirror.checked = source.checked;
-      repaint();
-    });
-  }
+  bindMapVisibility(coast, 'coast-visible');
+  const prefectures = addMapLayer('prefectures', '県境');
+  const amedas = addMapLayer('amedas', 'アメダス地点');
+  layers.push(amedas, coast, prefectures);
   coast.opacity.addEventListener('input', () => {
     updateOpacityReadout(coastRow, coast.opacity);
     repaint();
@@ -228,10 +224,10 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   }
 
   function matchesPreset(preset) {
-    if (preset.coastlineIndex !== undefined && (layers.indexOf(coast) !== preset.coastlineIndex ||
+    const weather = layers.filter((entry) => !entry.mapLayer);
+    if (preset.coastlineIndex !== undefined && (layers.slice(0, layers.indexOf(coast)).filter((entry) => !entry.mapLayer).length !== preset.coastlineIndex ||
       coast.opacity.value !== coast.opacity.defaultValue ||
       coast.color.value !== initialLayerColor(coast))) return false;
-    const weather = layers.filter((entry) => entry !== coast);
     return weather.length === preset.layers.length && preset.layers.every(({ domain, choice, level }, index) => {
       const entry = weather[index];
       return entry.enabled.checked && equivalent(entry, domain, choice, level?.toString()) &&
@@ -344,11 +340,11 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const lines = [];
     const fills = [];
     for (const layer of layers) {
-      if (layer === coast) continue;
+      if (layer.mapLayer) continue;
       const lineOnly = layer.kind !== 'raster' || layer.fillToggle?.checked === false;
       (lineOnly ? lines : fills).push(layer);
     }
-    const next = [...lines, coast, ...fills];
+    const next = [amedas, ...lines, coast, prefectures, ...fills];
     if (next.every((entry, index) => entry === layers[index])) return false;
     layers.splice(0, layers.length, ...next);
     return true;
@@ -368,20 +364,20 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
 
   function replaceOverlays(overlays, { domain = domainName, coastlineIndex, level } = {}) {
     automatic = coastlineIndex === undefined;
-    const previous = layers.splice(0, layers.length, coast);
+    const previous = layers.splice(0, layers.length);
     domainName = domain;
     levelValue = String(level ?? overlays.find((layer) => layer.domain === 'upper')?.level ?? levelValue);
     for (const layer of previous) {
-      if (layer === coast) continue;
+      if (layer.mapLayer) continue;
       layer.load?.controller?.abort();
       layer.row.remove();
     }
     for (const { domain, choice, level } of overlays.slice().reverse()) {
       layers.unshift(createEntry(domain, choice, level?.toString()));
     }
+    layers.splice(coastlineIndex ?? 0, 0, coast, prefectures);
+    layers.unshift(amedas);
     if (!automatic) {
-      layers.pop();
-      layers.splice(coastlineIndex, 0, coast);
       coast.opacity.value = coast.opacity.defaultValue;
       coast.color.value = initialLayerColor(coast);
       updateOpacityReadout(coastRow, coast.opacity);
@@ -529,7 +525,24 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     entry.color = input;
   }
 
-  function createEntry(domainName, choice, levelValue) {
+  function bindMapVisibility(entry, id) {
+    const toggle = byId(id);
+    entry.enabled.checked = toggle.checked;
+    entry.enabled.addEventListener('change', () => {
+      toggle.checked = entry.enabled.checked;
+      toggle.dispatchEvent(new Event('change'));
+    });
+    toggle.addEventListener('change', () => {
+      entry.enabled.checked = toggle.checked;
+      repaint();
+    });
+  }
+
+  function addMapLayer(kind, name) {
+    return createEntry('map', { kind, name, mapLayer: true, initialOpacity: 100 }, undefined, kind + '-visible');
+  }
+
+  function createEntry(domainName, choice, levelValue, mapToggle) {
     const id = idPrefix + 'weather-overlay-' + ++sequence;
     const row = rowTemplate.content.firstElementChild.cloneNode(true);
     row.querySelector('details').name = idPrefix + 'weather-layer-options';
@@ -592,12 +605,23 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       updateOpacityReadout(row, opacity);
       repaint();
     });
+    bindOrder(entry);
+    if (mapToggle) {
+      row.id = idPrefix + choice.kind + '-map-layer';
+      row.classList.add('coast-weather-layer');
+      remove.remove();
+      scope.remove();
+      for (const [control, action] of [[enabled, '表示'], [opacity, '濃さ'], [up, '前面に移動'], [down, '背面に移動']]) {
+        control.setAttribute('aria-label', choice.name + ' ' + action);
+      }
+      bindMapVisibility(entry, mapToggle);
+      return entry;
+    }
     enabled.addEventListener('change', () => {
       if (entry.load?.failed) entry.load = null;
       changed();
       repaint();
     });
-    bindOrder(entry);
     remove.addEventListener('click', () => {
       entry.load?.controller?.abort();
       layers.splice(layers.indexOf(entry), 1);
@@ -663,7 +687,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   function prefetchRequests(state) {
     const requests = [];
     for (const entry of layers) {
-      if (entry === coast || entry.domain === 'indices' || entry.field === 'weather' || usesUpperSnow(entry.field) || !layerShown(entry)) continue;
+      if (entry.mapLayer || entry.domain === 'indices' || entry.field === 'weather' || usesUpperSnow(entry.field) || !layerShown(entry)) continue;
       const { request, isPeriod } = layerTarget(entry, state);
       if (!request || isPeriod || readFields(request)) continue;
       if (requests.some(({ model, element, level }) =>
@@ -685,7 +709,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
 
   function isWaiting(state) {
     return layers.some((entry) => {
-      if (entry === coast || !layerShown(entry)) return false;
+      if (entry.mapLayer || !layerShown(entry)) return false;
       const { request, isPeriod } = layerTarget(entry, state);
       return request && !isPeriod && !entry.load?.failed && !readFields(request);
     });
@@ -795,9 +819,9 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     };
   }
 
-  function coastView() {
-    return { kind: coast.kind, automatic, color: coast.color.value,
-      opacity: coast.enabled.checked ? coast.opacity.valueAsNumber / 100 : 0 };
+  function mapOverlay(entry) {
+    return { kind: entry.kind, mapLayer: true, automatic, color: entry.color?.value,
+      opacity: entry.enabled.checked ? entry.opacity.valueAsNumber / 100 : 0 };
   }
 
   function mapLayerView(entry, appearance, state, target, data, range) {
@@ -823,8 +847,8 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
 
   function captureMap(state) {
     const resolvers = layers.slice().reverse().flatMap((entry) => {
-      if (entry === coast) {
-        const view = coastView();
+      if (entry.mapLayer) {
+        const view = mapOverlay(entry);
         return [() => view];
       }
       if (!layerShown(entry)) return [];
@@ -912,12 +936,12 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (arrangeCoastline()) updateOrder();
     else updateSelector();
     const views = layers.map((entry) => {
-      if (entry === coast) return coastView();
+      if (entry.mapLayer) return mapOverlay(entry);
       return resolve(entry, state);
     });
     const initialFrame = state && state.end === state.run;
     const visible = layers.flatMap((entry, i) => {
-      if (entry === coast || !layerShown(entry)) return [];
+      if (entry.mapLayer || !layerShown(entry)) return [];
       const level = Number(entry.level) || undefined;
       const filled = entry.kind === 'raster' && (entry.fillToggle?.checked ?? true);
       const scale = filled ? elementScale(entry.field, level) : null;
@@ -987,11 +1011,11 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
   }
 
   function activeLayerNames() {
-    return layers.filter((entry) => entry !== coast && layerShown(entry)).map((entry) =>
+    return layers.filter((entry) => !entry.mapLayer && layerShown(entry)).map((entry) =>
       entry.domain === 'upper' ? entry.level + ' hPa ' + entry.name : entry.name);
   }
 
   updateOrder();
   return { prepare, captureMap, prefetchRequests, presetRequests, isWaiting, clearLayers, replaceOverlays, matchesPreset,
-    activeLayerNames, hasWeatherLayers: () => layers.length > 1 };
+    activeLayerNames, hasWeatherLayers: () => layers.some((entry) => !entry.mapLayer) };
 }
