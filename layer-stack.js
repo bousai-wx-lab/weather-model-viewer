@@ -1,4 +1,4 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=partial-gfs';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, ISOTACH_INTERVAL, ISOTACH_LEVELS, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=surface-moisture';
 import {
   EDITABLE_LAYER_COLORS, heightContourInterval, hasHighlightedContours, highlightedContourLegend,
   HUMIDITY_INTERVAL, ISOBAR_INTERVAL, isHighlightedContour, TEMPERATURE_INTERVAL, THETA_E_INTERVAL, WIND_SPEED_INTERVAL,
@@ -26,6 +26,7 @@ const options = {
   surface: [
     filled('weather'), filled('rain'), filled('snow'), filled('snow_upper'), filled('precipitation_phase'), filled('rain_snow'), filled('rain_snow_upper'),
     { ...filled('temperature'), name: '気温' }, filled('humidity'),
+    withContours('surface_dewpoint'), withContours('surface_wet_bulb'),
     pressure, ...['cloud_total', ...cloudLevelFields, 'shortwave', 'rain_total', 'snow_total'].map(filled),
     pressureStamps,
     ...windOptions,
@@ -679,7 +680,8 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       if (!hasSourceTime) return { reason: '同じ対象時刻のデータなし' };
     }
     if (entry.field === 'shortwave' && position < 0) return { reason: forecast.interval + '時間ごとの配信時刻に表示' };
-    const end = !isPeriod && (isIndex || entry.field === 'weather' || usesUpperSnow(entry.field) || forecast.archive || position < 0)
+    const end = !isPeriod && (isIndex || entry.field === 'weather' || usesUpperSnow(entry.field) ||
+      surfaceMoistureInputs(entry.field) || forecast.archive || position < 0)
       ? state.end : undefined;
     return { forecast, isPeriod, isIndex, position, request: { model: forecast, element: entry.field, level, end, domain: entry.domain } };
   }
@@ -925,6 +927,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (entry.contours) {
       if (entry.field === 'theta_e') return '等値線 ' + THETA_E_INTERVAL + ' K間隔';
       if (entry.field === 'upper_temperature') return '等温線 ' + TEMPERATURE_INTERVAL + ' ℃間隔';
+      if (surfaceMoistureInputs(entry.field)) return '地上2 m · 等値線 ' + TEMPERATURE_INTERVAL + ' ℃間隔';
       if (entry.field === 'upper_humidity') return '等値線 ' + HUMIDITY_INTERVAL + '%間隔';
       if (entry.field === 'wind') return '等風速線 ' + (ISOTACH_LEVELS.includes(level)
         ? ISOTACH_INTERVAL + ' kt間隔' : WIND_SPEED_INTERVAL + ' m/s間隔');

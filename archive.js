@@ -1,4 +1,4 @@
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, relativeVorticity, snowGrid, needsElapsedTime } from './layers.js?v=surface-weather';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs } from './layers.js?v=surface-moisture';
 import { calculateUpperSnow } from './upper-snow.js?v=surface-icing';
 import { EXTERNAL_MODELS, amountHours, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=partial-gfs';
 
@@ -318,6 +318,8 @@ export async function openHistory(key, { run, source = 'data_spatial' }, refresh
 }
 
 function inputs(element) {
+  const moisture = surfaceMoistureInputs(element);
+  if (moisture) return moisture;
   if (element === 'wind' || element.endsWith('vorticity')) return ['u', 'v'];
   if (element === 'theta_e' || element === 'wet_area') return ['upper_temperature', 'upper_humidity'];
   if (element === 'snow' || element === 'rain_snow' || element === 'snow_total') return ['rain', 'temperature'];
@@ -339,7 +341,7 @@ function unavailable(model, level, element) {
 
 function sourceRead(request) {
   if (!worker) {
-    worker = new Worker(new URL('./om-codec/worker.js?v=regional-range', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./om-codec/worker.js?v=surface-moisture', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data: { id, fields, error } }) => {
       const pending = requests.get(id);
       if (!pending) return;
@@ -497,6 +499,29 @@ export async function mapFrame(key, domain, run, level, element, end) {
   if (end === run && needsElapsedTime(element)) return {};
   const pair = await getMapRun(key, run);
   return pair[domain] ? pair[domain].archive.frame(level, element, end) : {};
+}
+
+async function surfaceMoisture(key, spec, element, [temperature, humidity, pressure]) {
+  const { elevation } = pressure ? await modelTerrain(key, spec) : {};
+  return sourceRead({ mode: 'surface-moisture', element, temperature, humidity, pressure, elevation });
+}
+
+export async function surfaceMoistureFrame(key, model, element, end) {
+  const spec = SPEC[key].surface;
+  const position = model.frames.findIndex((frame) => frame.end === end);
+  const matchesGrid = spec.grid.every((value, i) => Math.abs(value - model.grid[i]) < 1e-8);
+  if (position >= 0 && matchesGrid) {
+    const packed = await layerFile(model, key).then((file) => {
+      const start = position * file.gridSize;
+      return Promise.all(surfaceMoistureInputs(element).map(async (field) => {
+        const values = await file.load(field);
+        // Copy only this forecast frame when passing data to the worker.
+        return values.slice(start, start + file.gridSize);
+      }));
+    }).catch(() => null);
+    if (packed) return surfaceMoisture(key, spec, element, packed);
+  }
+  return { ...await mapFrame(key, 'surface', model.run, undefined, element, end), grid: spec.grid };
 }
 
 export async function weatherCloudFrame(key, run, end) {
@@ -756,6 +781,7 @@ function archiveFrame(key, model, pair, level, element, end) {
       if (!packed.every((values) => values.some((value) => value !== MISSING))) {
         throw new Error('No valid data cells');
       }
+      if (surfaceMoistureInputs(element)) return await surfaceMoisture(key, model.archive.spec, element, packed);
       if (element === 'wind') return { u: first, v: second };
       if (element.endsWith('vorticity')) return { [element]: relativeVorticity(model.grid, first, second, element) };
       if (element === 'theta_e') return { theta_e: equivalentPotentialTemperature(level, first, second) };

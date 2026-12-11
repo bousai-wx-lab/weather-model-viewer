@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { OmFileReader } from './reader.js';
+import { MISSING, fieldAt } from '../layers.js?v=surface-moisture';
+import { dewPoint, pressureAtElevation, wetBulb } from '../profile-thermodynamics.js?v=cross-section-wind';
 
 const origin = 'https://openmeteo.s3.amazonaws.com';
 const objectPath = /^(?:data_(?:run|spatial)\/(?:jma_(?:msm(?:_upper_level)?|gsm)|ecmwf_ifs|ncep_gfs0(?:13|25))\/\d{4}\/\d{2}\/\d{2}\/\d{4}Z\/[\w-]+\.om|data\/(?:jma_(?:msm|gsm)|ecmwf_ifs|ncep_gfs013)\/static\/HSURF\.om)$/;
@@ -225,9 +227,37 @@ async function read({ path, whole, mode, run, ends, names, shape, bounds, ranges
   }
 }
 
+function surfaceMoisture({ element, temperature, humidity, pressure, elevation }) {
+  const needsPressure = element === 'surface_wet_bulb';
+  if (temperature.length !== humidity.length ||
+      (needsPressure && (temperature.length !== pressure?.length || temperature.length !== elevation?.length))) {
+    throw new Error('Surface moisture inputs do not align');
+  }
+  const values = new Int16Array(temperature.length).fill(MISSING);
+  let available = false;
+  for (let i = 0; i < values.length; i += 1) {
+    const air = fieldAt(temperature, i);
+    const dew = Math.min(air, dewPoint(air, fieldAt(humidity, i)));
+    if (!Number.isFinite(dew)) continue;
+    let value = dew;
+    if (needsPressure) {
+      const msl = fieldAt(pressure, i);
+      // Open-Meteo uses -999 for ocean cells in the model elevation file.
+      const height = elevation[i] === -999 ? 0 : elevation[i];
+      if (!(msl > 0) || !(height >= -500 && height <= 9000)) continue;
+      value = wetBulb(air, dew, pressureAtElevation(msl, air, height));
+    }
+    if (!Number.isFinite(value)) continue;
+    values[i] = Math.round(value * 10);
+    available = true;
+  }
+  if (!available) throw new Error('No valid data cells');
+  return { [element]: values };
+}
+
 self.onmessage = async ({ data: { id, request } }) => {
   try {
-    const fields = await read(request);
+    const fields = request.mode === 'surface-moisture' ? surfaceMoisture(request) : await read(request);
     self.postMessage({ id, fields }, Object.values(fields).map((field) => field.buffer));
   } catch (error) {
     self.postMessage({ id, error: String(error.message) });

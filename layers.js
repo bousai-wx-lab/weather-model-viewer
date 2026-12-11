@@ -123,6 +123,14 @@ export const ELEMENTS = {
 };
 
 ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温', scale: 10 };
+ELEMENTS.surface_dewpoint = { ...ELEMENTS.temperature, name: '露点温度', detail: '地上2 mの気温・相対湿度から算出', scale: 10 };
+ELEMENTS.surface_wet_bulb = { ...ELEMENTS.temperature, name: '湿球温度', detail: '地上2 mの気温・相対湿度と推定地上気圧から算出', scale: 10 };
+
+export function surfaceMoistureInputs(element) {
+  if (element === 'surface_dewpoint') return ['temperature', 'humidity'];
+  if (element === 'surface_wet_bulb') return ['temperature', 'humidity', 'pressure'];
+  return undefined;
+}
 ELEMENTS.upper_humidity = { ...ELEMENTS.humidity, name: '相対湿度' };
 ELEMENTS.rain_snow = { ...ELEMENTS.rain, name: '降水＆降雪（地上雪水比）', combinedSnow: 'snow' };
 ELEMENTS.rain_snow_upper = { ...ELEMENTS.rain, name: '降水＆降雪（上空考慮）', combinedSnow: 'snow_upper' };

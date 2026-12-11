@@ -1,11 +1,11 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=gsm-native-times';
-import { combinedSnowField, elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=surface-weather';
+import { combinedSnowField, elementScale, fieldAt, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, surfaceMoistureInputs, WET_AREA_LIMIT } from './layers.js?v=surface-moisture';
 import {
   EDITABLE_LAYER_COLORS, fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
   isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
   paintIsobars, paintJetAxes, paintPressureStamps, paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, visiblePressureCenters, WindAnimation, windSampler, windSpeedContourFeatures,
-} from './overlays.js?v=gsm-native-times';
+} from './overlays.js?v=surface-moisture';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -790,7 +790,7 @@ export class WeatherMap {
     const key = element + '/' + frame;
     const { image, snowMask, thermal } = recentDrawing(this.images, key, 40, () => {
       const spec = elementScale(element, level);
-      const thermal = element === 'theta_e' || element === 'upper_temperature'
+      const thermal = element === 'theta_e' || element === 'upper_temperature' || surfaceMoistureInputs(element)
         ? smoothThermalGrid(grid, fields[element], spec.scale) : null;
       return { ...rasterize(grid, element, fields, spec, thermal, hideMissing), thermal };
     });

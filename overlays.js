@@ -182,6 +182,16 @@ const fieldContourStyles = {
     style: { opacityBoost: .65, outline: 2.15, width: 1.05, majorOutline: 2.9, majorWidth: 1.55,
       outlineColor: '#30251d', lineColor: '#ffdeb2', majorColor: '#fff2cc', labelColor: '#fff0d7' },
   },
+  surface_dewpoint: {
+    interval: TEMPERATURE_INTERVAL,
+    style: { opacityBoost: .65, outline: 2.2, width: 1.05, majorOutline: 3, majorWidth: 1.55,
+      outlineColor: '#173029', lineColor: '#acf5b8', majorColor: '#e0ffdf', labelColor: '#eeffed' },
+  },
+  surface_wet_bulb: {
+    interval: TEMPERATURE_INTERVAL,
+    style: { opacityBoost: .65, outline: 2.2, width: 1.05, majorOutline: 3, majorWidth: 1.55,
+      outlineColor: '#142c3a', lineColor: '#a9e6ff', majorColor: '#ddf6ff', labelColor: '#ecfaff' },
+  },
   upper_humidity: {
     interval: HUMIDITY_INTERVAL, minimum: 10, maximum: 90,
     style: { outline: 2.2, width: 1, majorOutline: 2.8, majorWidth: 1.4,

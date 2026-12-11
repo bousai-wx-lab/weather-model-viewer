@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=map-layer-order';
+import { WeatherMap } from './map.js?v=surface-moisture';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=map-layer-order';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=surface-moisture';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-five-degrees';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-defaults';
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=partial-gfs';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, usesUpperSnow } from './layers.js?v=surface-moisture';
 import { mixedCadence } from './forecast-models.js';
 
 const byId = (id) => document.getElementById(id);
@@ -56,7 +56,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, year: 'numeric', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=gfs-sounding-progress');
+const archiveModule = () => import('./archive.js?v=surface-moisture');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation-upper'];
@@ -1055,6 +1055,10 @@ async function loadMapFields(request, key, signal) {
   if (end === model.run && needsElapsedTime(element)) return {};
   if (domain === 'indices') return loadIndexFields(request, key, signal);
   if (element === 'weather') return loadWeatherMap(model, key, end);
+  if (surfaceMoistureInputs(element) && !model.archive) {
+    const { surfaceMoistureFrame } = await archiveModule();
+    return surfaceMoistureFrame(key, model, element, end);
+  }
   if (usesUpperSnow(element)) {
     const { upperSnowFrame } = await archiveModule();
     try {
