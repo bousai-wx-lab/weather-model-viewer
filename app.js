@@ -1,6 +1,6 @@
 import { WeatherMap } from './map.js?v=upper-moisture';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=upper-moisture';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=upper-barbs';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-five-degrees';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, upperMoistureInputs, usesUpperSnow } from './layers.js?v=upper-moisture';

@@ -118,7 +118,7 @@ export const WEATHER_PRESETS = {
     coastlineIndex: 3,
     layers: [
       { domain: 'surface', choice: pressureStamps },
-      { domain: 'upper', level: 850, choice: { ...layerChoice('upper', 'wind', 'barbs'), initialBarbDensity: 10 } },
+      { domain: 'upper', level: 850, choice: layerChoice('upper', 'wind', 'barbs') },
       { domain: 'upper', level: 850, choice: layerChoice('upper', 'wind', 'animation') },
       { domain: 'upper', level: 850, choice: { ...layerChoice('upper', 'theta_e'), initialOpacity: 90 } },
     ],
@@ -233,7 +233,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       const entry = weather[index];
       return entry.enabled.checked && equivalent(entry, domain, choice, level?.toString()) &&
         entry.opacity.valueAsNumber === initialOpacity(choice) &&
-        (choice.initialBarbDensity === undefined || entry.density?.valueAsNumber === choice.initialBarbDensity) &&
+        (!entry.density || entry.density.value === entry.density.defaultValue) &&
         (entry.fillToggle?.checked ?? true) === (choice.initialFill ?? true) &&
         !entry.rainSnowMode?.checked &&
         !entry.contourInterval && !entry.contourColor && !entry.fillSteps &&
@@ -636,7 +636,8 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (choice.kind === 'barbs') {
       const controls = find('.overlay-density');
       const density = controls.querySelector('input');
-      density.value = choice.initialBarbDensity ?? density.defaultValue;
+      if (domainName === 'upper') density.defaultValue = density.max;
+      density.value = density.defaultValue;
       entry.density = density;
       entry.densityValue = controls.querySelector('output');
       density.id = id + '-barb-density';
