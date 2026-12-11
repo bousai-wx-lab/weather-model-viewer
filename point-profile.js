@@ -38,7 +38,7 @@ const fieldsByDomain = Object.fromEntries(['surface', 'upper'].map((domain) =>
   [domain, [...new Set(Object.values(elements).flatMap((spec) => spec[domain] ?? []))]]));
 const profilePalettes = {
   temperature: {
-    title: '気温（℃）', limits: [-2, -1, 0, 1, 2, 3, 5, 10],
+    title: '気温・露点温度・湿球温度（℃）', limits: [-2, -1, 0, 1, 2, 3, 5, 10],
     labels: ['−2未満', '−2以上・−1未満', '−1以上・0以下', '0超・1未満', '1以上・2未満', '2以上・3未満',
       '3以上・5未満', '5以上・10未満', '10以上'],
     fills: ['#28396d', '#244d76', '#226271', '#67502b', '#785223', '#854828', '#88393a', '#813049', '#6e254b'],
@@ -50,9 +50,15 @@ const profilePalettes = {
     fills: ['#2f4157', '#24576d', '#28614a', '#6e6026', '#82532b', '#862f46', '#672b69'],
     markers: ['#a9c1df', '#68c9ee', '#66db9b', '#eddb65', '#ffad67', '#ff7393', '#e994eb'],
   },
+  omega: {
+    title: '鉛直流（Pa/s）',
+    labels: ['上昇（負）', '0.00', '下降（正）'],
+    fills: ['#854828', '#293541', '#244d76'],
+  },
 };
 
 export function profileColorBand(element, value) {
+  if (element === 'omega') return 1 + Math.sign(value);
   const { limits } = profilePalettes[element];
   const index = limits.findIndex((limit) => value < limit || (value === 0 && limit === 0));
   return index < 0 ? limits.length : index;
@@ -154,7 +160,9 @@ export function profileValueColor(element, value, marker = false) {
   }
   if (element === 'theta_e') return colorFor(element, value);
   const palette = profilePalettes[element];
-  return palette ? (marker ? palette.markers : palette.fills)[profileColorBand(element, value)] : null;
+  if (!palette) return null;
+  const colors = (marker ? palette.markers : undefined) ?? palette.fills;
+  return colors[profileColorBand(element, value)];
 }
 
 function foreground(background) {
@@ -374,7 +382,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
         cancelParcelEdit();
         const pressure = Number(parcelChoice.slice(2));
         if (parcelChoice.startsWith('p-') && pressure < Number(levelLimit.value)) {
-          levelLimit.value = pressure >= 300 ? '300' : '100';
+          levelLimit.value = [...levelLimit.options].find(({ value }) => Number(value) <= pressure)?.value
+            ?? levelLimit.options[levelLimit.length - 1].value;
           cards.forEach(resetZoom);
           load();
         }
@@ -608,7 +617,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     const { signal } = controller;
     const context = session;
     const top = Number(levelLimit.value);
-    const bands = upperBands.filter(({ levels: [min] }) => min >= top);
+    const bands = upperBands.filter(({ levels: [, max] }) => max >= top);
     const needed = [
       groundBand,
       ...bands,
@@ -746,7 +755,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
   function setData(ground, upper, append = false) {
     const allLevels = upperRows(upper);
     const { gfs } = session;
-    const aloft = gfs ? allLevels.filter(({ level }) => level >= Number(levelLimit.value)) : allLevels;
+    const aloft = allLevels.filter(({ level }) => level >= Number(levelLimit.value));
     if (gfs) {
       session.ground = ground;
       session.parcelRows = allLevels;
@@ -880,7 +889,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
   }
 
   function readingCells(element, readings, from, to) {
-    const colorElement = element === 'surface-temperature' ? 'temperature' : element === 'wind-speed' ? 'wind' : element;
+    const colorElement = ['surface-temperature', 'dewpoint', 'wetbulb'].includes(element) ? 'temperature'
+      : element === 'wind-speed' ? 'wind' : element;
     const cells = [];
     for (let i = to - 1; i >= from; i -= 1) {
       const td = document.createElement('td');
