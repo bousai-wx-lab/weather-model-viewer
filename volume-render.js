@@ -58,6 +58,7 @@ void main() {
     gl_PointSize = pixels*mix(.75,1.,distanceFade);
     elapsed = verticalWind;
   }
+  if (kind == 9.) gl_PointSize = pixels;
   if ((kind == 5. || kind == 8.) && solarLight > .5) {
     float daylight = smoothstep(-.12,.15,sun.z);
     ink *= .46 + .36*daylight + .27*daylight*max(0.,dot(normalize(extra.xyz),sun));
@@ -106,6 +107,12 @@ void main() {
     } else if (glyph == 3.) {
       if (min(abs(xy.x), min(abs(.5*xy.x+.866*xy.y),abs(.5*xy.x-.866*xy.y))) > .17) discard;
     } else if (glyph == 6. && abs(xy.x)+abs(xy.y) > 1.) discard;
+  }
+  if (kind == 9.) {
+    float r = length(gl_PointCoord * 2. - 1.);
+    if (r >= 1.) discard;
+    pigment = mix(pigment,vec3(.06,.09,.13),smoothstep(.62,.78,r));
+    a *= 1. - smoothstep(.82,1.,r);
   }
   if (kind == 5.) {
     vec3 base=texture2D(basemap,uv).rgb;
@@ -286,6 +293,11 @@ export function volumeGraphics(canvas) {
         else draw(layer,3,style.opacity*(layer==='wet' ? .72 : 1));
       }
     }
+    for (const band of bands) {
+      if (!buffers.get(band.index+'/amedas')?.count) continue;
+      selectBand(band);
+      draw('amedas',9,1,7);
+    }
     selectBand(bands[0]);
     draw('probe',0,.9);
   }
@@ -300,22 +312,30 @@ export function baseImage(grid,geometry,size) {
   const ctx=image.getContext('2d');
   ctx.fillStyle='#1f4256';
   ctx.fillRect(0,0,image.width,image.height);
-  for (const [rings,land] of [[geometry.coast,true],[geometry.prefectures,false]]) {
-    ctx.beginPath();
-    for (const ring of rings) {
-      ring.forEach(([east,north],i)=>{
-        const x=(.5+(east-lon)*kx/width)*image.width;
-        const y=(.5-(north-lat)*KM_LAT/height)*image.height;
-        if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
-      });
-      if (land) ctx.closePath();
-    }
-    if (land) { ctx.fillStyle='#485f53'; ctx.fill(); }
-    ctx.lineWidth=land ? 1.45 : .85;
-    ctx.strokeStyle=land ? '#b3cec2' : '#84968a';
-    ctx.stroke();
+  ctx.beginPath();
+  for (const ring of geometry.coast) {
+    ring.forEach(([east,north],i)=>{
+      const x=(.5+(east-lon)*kx/width)*image.width;
+      const y=(.5-(north-lat)*KM_LAT/height)*image.height;
+      if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    });
+    ctx.closePath();
   }
+  ctx.fillStyle='#485f53'; ctx.fill();
+  ctx.lineWidth=1.45; ctx.strokeStyle='#b3cec2'; ctx.stroke();
   return image;
+}
+
+export function amedasGeometry(grid,heightAt,stations) {
+  const vertices=[];
+  const color=rgb('#ffdc78');
+  for (const {point} of stations) {
+    const height=heightAt(point);
+    if (!Number.isFinite(height)) continue;
+    const [lon,lat]=point;
+    add(vertices,[(lon-grid.lon)*grid.kx,(lat-grid.lat)*KM_LAT,height+1],color);
+  }
+  return vertices;
 }
 
 export function terrainMesh(grid,elevation,subdivisions) {

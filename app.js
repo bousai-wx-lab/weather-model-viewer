@@ -1,7 +1,7 @@
 import { WeatherMap } from './map.js?v=map-layer-order';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=map-layer-order';
-import { createPointProfile, municipalityAt } from './point-profile.js?v=gfs-sounding-progress';
+import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-five-degrees';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=section-layer-defaults';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, usesUpperSnow } from './layers.js?v=partial-gfs';
 import { mixedCadence } from './forecast-models.js';
@@ -2045,11 +2045,11 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=terrain-navigation');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=volume-map-layers');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'),
     async (key, run, end, signal) => (await archiveModule()).crossSectionFields(key, run, end, signal, { fullColumn:true }),
     async (key, run, end) => (await archiveModule()).upperSnowFrame(key, run, end),
-    municipalityAt, geographicNames);
+    municipalityAt, geographicNames, loadAmedasStations);
   volumeViewer.open({ key: pane.modelKey, run: pane.model.run, index: pane.index,
     frames: pane.timeFrames, label: MODEL[pane.modelKey].label, formatTime: jst,
     point: pane.map.pin, geometry: mapGeometry });

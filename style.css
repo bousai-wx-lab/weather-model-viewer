@@ -942,6 +942,8 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 #volume-names .park { color: #b4f6ac; }
 #volume-names .medical { color: #ffbfd0; }
 #volume-names .station { color: #bde9ff; }
+#volume-names .amedas { color: #ffdc78; }
+#volume-names .amedas::before { content: none; }
 #volume-canvas:active { cursor: grabbing; }
 .volume-site, .volume-nav, #volume-message, #volume-scale { position: absolute; }
 .volume-site, #volume-message, #volume-scale { background: #101921df; border-radius: 5px; padding: 5px 9px; pointer-events: none; }

@@ -152,6 +152,27 @@ export async function loadElevation(map,signal) {
 }
 
 const pressureCache=new WeakMap();
+
+export function prefectureOverlay(map, boundaries) {
+  const image=document.createElement('canvas');
+  image.width=map.width; image.height=map.height;
+  const ctx=image.getContext('2d');
+  ctx.beginPath();
+  for (const line of boundaries) {
+    line.forEach((point,index)=>{
+      const [x,y]=map.pixel(point);
+      if (index===0) ctx.moveTo(x,y);
+      else ctx.lineTo(x,y);
+    });
+  }
+  ctx.lineJoin='round';
+  ctx.lineCap='round';
+  const width=Math.max(1.4,map.width/1024);
+  ctx.lineWidth=width*2.5; ctx.strokeStyle='#18252e'; ctx.stroke();
+  ctx.lineWidth=width; ctx.strokeStyle='#d5e7ec'; ctx.stroke();
+  return image;
+}
+
 export function pressureOverlay(map,fields) {
   let bands=pressureCache.get(fields);
   if (!bands) {

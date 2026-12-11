@@ -78,8 +78,9 @@ function projector(view,width,height,elevation) {
   };
 }
 
-export function createPlaceLabels(host,toggle,geography,elevation) {
+export function createPlaceLabels(host,toggle,geography,elevation,stationElevation) {
   let request,scene,currentView,names=[],base=[],stamp='',version=0;
+  let stations=[];
   const invalidate=()=>{version++;};
   function clear() {
     request?.abort(); request=null; scene=null; currentView=null; names=[];host.replaceChildren();invalidate();
@@ -87,6 +88,10 @@ export function createPlaceLabels(host,toggle,geography,elevation) {
   function updated() {
     invalidate();
     if (currentView) draw(currentView);
+  }
+  function setStations(next) {
+    stations=next;
+    invalidate();
   }
   async function load(target) {
     clear();scene=target;
@@ -124,14 +129,14 @@ export function createPlaceLabels(host,toggle,geography,elevation) {
   }
   function draw(view) {
     currentView=view;
-    if (!scene || !toggle.checked) return;
+    if (!scene) return;
     const width=host.clientWidth,height=host.clientHeight;
     const key=[version,width,height,view.lat,view.lon,view.radius,view.yaw,view.pitch,view.exaggeration,view.focusHeight,view.lens,view.distance].join('/');
     if (key===stamp) return;
     stamp=key;
     const project=projector(view,width,height,elevation);
     const candidates=[];
-    for (const label of [...base,...names]) {
+    for (const label of toggle.checked ? [...base,...names] : []) {
       if (label.placeClass==='country' && view.radius<500) continue;
       const p=project(label.point);
       if (!p) continue;
@@ -140,6 +145,15 @@ export function createPlaceLabels(host,toggle,geography,elevation) {
       if (kmPerPixel>limit) continue;
       candidates.push({...label,...p});
     }
+    if (stations.length && view.radius<=160) {
+      const projectStation=projector(view,width,height,stationElevation);
+      for (const {name,point} of stations) {
+        const p=projectStation(point);
+        if (p && p.depth<=.35*(view.lens*.5)*height) {
+          candidates.push({name,type:'amedas',rank:2,order:-1,...p});
+        }
+      }
+    }
     candidates.sort((a,b)=>a.rank-b.rank || a.order-b.order || a.depth-b.depth || a.name.localeCompare(b.name));
     const boxes=[],seen=new Set(),fragment=document.createDocumentFragment();
     const budget=Math.max(5,Math.min(26,Math.round(width*height/38000)));
@@ -147,7 +161,7 @@ export function createPlaceLabels(host,toggle,geography,elevation) {
       if (seen.has(c.name)) continue;
       const size=c.rank<=2 ? 15 : c.rank<=5 ? 13 : 12;
       const span=7+Array.from(c.name).reduce((n,ch)=>n+size*(ch.charCodeAt(0)<256 ? .62 : 1),0);
-      const left=Math.round(c.x),top=Math.round(c.y-9),right=left+span;
+      const left=Math.round(c.x+(c.type==='amedas' ? 6 : 0)),top=Math.round(c.y-9),right=left+span;
       if (right>width-4 || boxes.some(([l,t,r,b])=>left<r+28 && right>l-28 && top<b+15 && top+18>t-15)) continue;
       if (!c.visible()) continue;
       const el=document.createElement('span');
@@ -158,5 +172,5 @@ export function createPlaceLabels(host,toggle,geography,elevation) {
     }
     host.replaceChildren(fragment);
   }
-  return {load,draw,clear,invalidate};
+  return {load,draw,clear,invalidate,setStations};
 }

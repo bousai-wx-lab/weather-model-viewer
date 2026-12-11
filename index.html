@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=camera-height">
-  <script src="app.js?v=map-layer-order" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=volume-map-layers">
+  <script src="app.js?v=volume-map-layers" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -424,6 +424,9 @@
         <h3>地表・視点</h3>
         <label>地図 <select id="volume-map"><option value="aerial">航空写真・衛星画像</option><option value="detail">詳細地図</option><option value="terrain">地形図（色別標高）</option><option value="shade">陰影起伏図</option><option value="simple">簡易地図</option></select></label>
         <label><input type="checkbox" id="volume-labels" checked> 地名・施設名</label>
+        <label><input type="checkbox" id="volume-prefectures"> 県境（都道府県境）</label>
+        <label><input type="checkbox" id="volume-amedas" aria-describedby="volume-amedas-status"> アメダス地点</label>
+        <small id="volume-amedas-status" role="status" hidden></small>
         <label><input type="checkbox" id="volume-pressure"> 等圧線（2 hPa）</label>
         <label><input type="checkbox" id="volume-buildings" checked> 近景の建物</label>
         <small id="volume-ground-info"></small>
@@ -438,6 +441,7 @@
           <p>地上10 mと気圧面を選ぶと、選択時刻の水平風を2D地図と比較できます。白い粒は面に沿った水平風です。左上の数値は表示地点の値です。</p>
           <p>湿潤域はモデルの気温と相対湿度から求めた湿数の指定値、赤い面は気温0 ℃です。</p>
           <p>地形には国土地理院の標高を使い、未提供域はモデル標高で補います。等圧線は海面更正気圧です。街区まで拡大すると建物の外形と高さを立体表示します。高さには推定値を含み、建物の周囲の風は予報モデルの解像度です。</p>
+          <p>「地表・視点」で県境とアメダス地点を切り替えられます。アメダス地点は<a href="https://www.jma.go.jp/bosai/amedas/const/amedastable.json">気象庁の地点一覧</a>の座標をもとに、地表に黄色い丸で示します。近くでは地点名も表示します。</p>
           <p>太陽の方位と高度は中心地点・予報日時から計算し、実時間と同じ速さで進みます。夜間も地図を読める明るさを保ちます。</p>
           <p>降水粒子は推定です。地上降水のある格子で厚さが最大の湿潤層（湿数3 ℃以下）の中ほどから地表までを描きます。上空では、溶けた粒が0 ℃以下の層を通るときに、判定に応じて着氷性の雨や凍雨の色を使います。地面に達する粒の色は、同じ格子の2D地図の地上の降水相に合わせます。</p>
         </details>

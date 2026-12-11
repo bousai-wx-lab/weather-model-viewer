@@ -1415,9 +1415,19 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     const topOffset = temperatureOffset(pressureTop);
     const stride = Math.max(step, Math.ceil(Math.max(max - start, topOffset) / (4 * step)) * step);
     let span = element === 'humidity' ? 100 : 4 * stride;
+    if (freezingScale) span = Math.max(5, span);
     if (freezingScale && parcelEditing) {
       card.editScale ??= { start, span };
       ({ start, span } = card.editScale);
+    }
+    card.maxZoom = freezingScale ? Math.min(8, span / 5) : 8;
+    if (card.zoom.scale > card.maxZoom) {
+      const { scale, left, top } = card.zoom;
+      const change = (1 / scale - 1 / card.maxZoom) / 2;
+      const extent = 1 - 1 / card.maxZoom;
+      card.zoom = { scale: card.maxZoom, left: clamp(left + change, 0, extent), top: clamp(top + change, 0, extent) };
+      card.reset.hidden = extent === 0;
+      card.chart.classList.toggle('profile-pan-ready', extent > 0);
     }
     const left = width >= 260 ? 74 : 62;
     const right = width - 50;
@@ -1450,20 +1460,37 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     const gridSpacing = (right - left) / 4;
     const skewPixels = (right - left) * topOffset / span;
     card.skewSlope = skewPixels / (bottom - top);
-    clipPlot(ctx, card.box);
-    for (let j = -Math.ceil(skewPixels / gridSpacing); j <= 4; j += 1) {
-      const at = left + gridSpacing * j;
-      line(ctx, [[at + skewPixels, top], [at, bottom]], '#34414d');
-    }
-    ctx.restore();
     // The temperatures on the lower edge change when a Skew-T is panned vertically.
     const bottomOffset = topOffset * (1 - card.zoom.top - 1 / card.zoom.scale);
-    for (let j = 0; j <= 4; j += 1) {
-      const value = start + span * (card.zoom.left + j / (4 * card.zoom.scale)) - bottomOffset;
-      const at = left + gridSpacing * j;
-      ctx.fillStyle = '#c3ced8';
-      const tick = number(value, spec.digits);
-      ctx.fillText(tick, at - ctx.measureText(tick).width / 2, height - 17);
+    const bottomLeft = start + span * card.zoom.left - bottomOffset;
+    const visibleSpan = span / card.zoom.scale;
+    const axis = [];
+    if (freezingScale) {
+      const first = Math.ceil((bottomLeft - topOffset / card.zoom.scale - 1e-8) / 5) * 5;
+      for (let temp = first; temp <= bottomLeft + visibleSpan + 1e-8; temp += 5) {
+        axis.push({ at: plot.x((temp + bottomOffset - start) / span), label: number(temp, 0), zero: temp === 0 });
+      }
+    } else {
+      for (let j = 0; j <= 4; j += 1) {
+        axis.push({ at: left + gridSpacing * j, label: number(bottomLeft + visibleSpan * j / 4, spec.digits) });
+      }
+    }
+    clipPlot(ctx, card.box);
+    for (const { at, zero } of axis) {
+      if (!zero) line(ctx, [[at + skewPixels, top], [at, bottom]], '#34414d');
+    }
+    ctx.restore();
+    ctx.fillStyle = '#c3ced8';
+    const verticalLabels = freezingScale && (right - left) * 5 / visibleSpan < 28;
+    for (const { at, label } of axis) {
+      if (at < left - .01 || at > right + .01) continue;
+      if (verticalLabels) {
+        ctx.save();
+        ctx.translate(at + 3, bottom + 5);
+        ctx.rotate(Math.PI / 2);
+        ctx.fillText(label, 0, 0);
+        ctx.restore();
+      } else ctx.fillText(label, at - ctx.measureText(label).width / 2, height - 17);
     }
     ctx.fillText(spec.unit, width - 34, height - 3);
     const points = aloft.map(({ level }, j) => current[j] ? [x(current[j].value, level), y(level)] : null);
@@ -1561,7 +1588,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     const y = clamp((event.clientY - bounds.top - top) / (bottom - top), 0, 1);
     const wheelPixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bounds.height : 1);
     const old = card.zoom;
-    const scale = clamp(old.scale * Math.exp(-wheelPixels * .0025), 1, 8);
+    const scale = clamp(old.scale * Math.exp(-wheelPixels * .0025), 1, card.maxZoom ?? 8);
     if (scale === old.scale) return;
     const change = 1 / old.scale - 1 / scale;
     const extent = 1 - 1 / scale;

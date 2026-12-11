@@ -1,9 +1,9 @@
-import { createPlaceLabels } from './volume-labels.js?v=volume-observer';
-import { createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=ground-continuity';
+import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
+import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=volume-map-layers';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=ground-continuity';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=volume-map-layers';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -23,7 +23,7 @@ function horizontalWind(u,v) {
 }
 const format = n => Math.round(n).toLocaleString('ja-JP');
 
-export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt, geographicNames) {
+export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt, geographicNames, loadStations) {
   const get = id => dialog.querySelector('#volume-' + id);
   const canvas = get('canvas'), time = get('time'), editor = get('edit');
   const layers = {};
@@ -39,9 +39,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const minRadius=.12;
   const maxRadius=()=>Math.max(7500,6000*canvas.clientHeight/Math.max(1,canvas.clientWidth));
   let scene, solarTimer, clockStart=0, gesture, grab;
+  let stations;
   const imagery=createGroundImagery();
   const sceneBuildingLimit=1.4;
-  const places=createPlaceLabels(get('names'),get('labels'),geographicNames,surfaceHeight);
+  const places=createPlaceLabels(get('names'),get('labels'),geographicNames,surfaceHeight,point=>renderedHeight(point)+1);
   get('labels').onchange=()=>{
     if (scene) places.load(scene);
     mapStatus();refresh();
@@ -103,7 +104,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   function paintGround(band) {
     const {map,image}=band;
-    if (!get('pressure').checked || !band.weather) {
+    const showPressure=get('pressure').checked && band.weather;
+    const showPrefectures=get('prefectures').checked;
+    if (!showPressure && !showPrefectures) {
       graphics.setBasemap(image,band.index);
       return;
     }
@@ -113,9 +116,39 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     }
     const ctx=band.composite.getContext('2d');
     ctx.drawImage(image,0,0);
-    band.pressure ??=pressureOverlay(map,data);
-    ctx.drawImage(band.pressure,0,0);
+    if (showPrefectures) {
+      band.prefectures ??=prefectureOverlay(map,context.geometry.prefectures);
+      ctx.drawImage(band.prefectures,0,0);
+    }
+    if (showPressure) {
+      band.pressure ??=pressureOverlay(map,data);
+      ctx.drawImage(band.pressure,0,0);
+    }
     graphics.setBasemap(band.composite,band.index);
+  }
+  function uploadAmedas(band) {
+    const points=get('amedas').checked && stations
+      ? amedasGeometry(band.grid,band.terrainHeight,stations) : [];
+    graphics.upload('amedas',points,'POINTS',band.index);
+  }
+  async function updateAmedas() {
+    const toggle=get('amedas'), status=get('amedas-status');
+    status.hidden=true;
+    if (toggle.checked && !stations) {
+      status.textContent='アメダス地点を読み込み中…';
+      status.hidden=false;
+      try {
+        stations=await loadStations();
+      } catch {
+        if (dialog.open && toggle.checked) status.textContent='アメダス地点を取得できません。切り替えると再試行します。';
+        return;
+      }
+      if (!dialog.open || !toggle.checked) return;
+      status.hidden=true;
+    }
+    places.setStations(toggle.checked ? stations : []);
+    scene?.bands.forEach(uploadAmedas);
+    refresh();
   }
   function queueGround(band) {
     if (band.paintTimer) return;
@@ -175,7 +208,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     mapStatus();
   }
   get('map').onchange=changeMap;
-  get('pressure').onchange=()=>{scene?.bands.forEach(paintGround);refresh();};
+  for (const id of ['prefectures','pressure']) get(id).onchange=()=>{scene?.bands.forEach(paintGround);refresh();};
+  get('amedas').onchange=updateAmedas;
   get('buildings').onchange=buildings;
   get('solar').onchange=()=>{updateSun();refresh();};
   get('relief').onchange=()=>cameraChanged();
@@ -474,6 +508,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         const {vertices,heightAt}=terrainMesh(g,elevation,subdivisions);
         band.terrainHeight=heightAt;
         graphics.upload('terrain',vertices,'TRIANGLES',index);
+        if (get('amedas').checked && stations) uploadAmedas(band);
       }
       uploadTerrain(world ? 128 : 64);
       if (!world) loadElevation(map,target.controller.signal).then(dem=>{
@@ -897,6 +932,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     time.replaceChildren(...next.frames.map(f=>new Option(next.formatTime(f.end)+' JST',f.end)));
     time.selectedIndex=next.index;
     dialog.showModal(); home(); frame();
+    if (get('amedas').checked) void updateAmedas();
     clearInterval(solarTimer);
     solarTimer=setInterval(()=>{if (dialog.open && !document.hidden && get('solar').checked) {updateSun();refresh();}},5000);
   } };
