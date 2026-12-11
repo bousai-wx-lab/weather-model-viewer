@@ -1,4 +1,4 @@
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs } from './layers.js?v=surface-moisture';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, upperMoistureInputs } from './layers.js?v=upper-moisture';
 import { calculateUpperSnow } from './upper-snow.js?v=surface-icing';
 import { EXTERNAL_MODELS, amountHours, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=partial-gfs';
 
@@ -318,7 +318,7 @@ export async function openHistory(key, { run, source = 'data_spatial' }, refresh
 }
 
 function inputs(element) {
-  const moisture = surfaceMoistureInputs(element);
+  const moisture = surfaceMoistureInputs(element) ?? upperMoistureInputs(element);
   if (moisture) return moisture;
   if (element === 'wind' || element.endsWith('vorticity')) return ['u', 'v'];
   if (element === 'theta_e' || element === 'wet_area') return ['upper_temperature', 'upper_humidity'];
@@ -335,13 +335,17 @@ function unavailable(model, level, element) {
   const { meta, pwReason } = model.archive;
   if (element === 'pw') return pwReason;
   if (level && !model.levels[level]) return level + ' hPa はこの初期値で配信されていません。';
-  const missing = inputs(element).map((field) => variable(field, level)).filter((name) => !meta.variables.has(name));
-  return missing.length ? '必要な配信データなし（' + missing.join('、') + '）' : '';
+  const missing = inputs(element).filter((field) => !meta.variables.has(variable(field, level)));
+  if (!missing.length) return '';
+  if (upperMoistureInputs(element)) {
+    return 'この気圧面の' + missing.map((field) => field === 'upper_temperature' ? '気温' : '湿度').join('・') + 'データなし';
+  }
+  return '必要な配信データなし（' + missing.map((field) => variable(field, level)).join('、') + '）';
 }
 
 function sourceRead(request) {
   if (!worker) {
-    worker = new Worker(new URL('./om-codec/worker.js?v=surface-moisture', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./om-codec/worker.js?v=upper-moisture', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data: { id, fields, error } }) => {
       const pending = requests.get(id);
       if (!pending) return;
@@ -503,25 +507,40 @@ export async function mapFrame(key, domain, run, level, element, end) {
 
 async function surfaceMoisture(key, spec, element, [temperature, humidity, pressure]) {
   const { elevation } = pressure ? await modelTerrain(key, spec) : {};
-  return sourceRead({ mode: 'surface-moisture', element, temperature, humidity, pressure, elevation });
+  return sourceRead({ mode: 'moisture-temperature', element, temperature, humidity, pressure, elevation });
+}
+
+function upperMoisture(element, level, [temperature, humidity], scale) {
+  return sourceRead({ mode: 'moisture-temperature', element, temperature, humidity, level, scale });
+}
+
+async function bundledMoistureInputs(key, model, level, end, names, grid) {
+  const position = model.frames.findIndex((frame) => frame.end === end);
+  if (position < 0 || !grid.every((value, i) => Math.abs(value - model.grid[i]) < 1e-8)) return null;
+  return layerFile(model, key, level).then((file) => {
+    const start = position * file.gridSize;
+    return Promise.all(names.map(async (field) => {
+      const values = await file.load(field);
+      // Copy only the selected forecast frame when passing it to the worker.
+      return values.slice(start, start + file.gridSize);
+    }));
+  }).catch(() => null);
 }
 
 export async function surfaceMoistureFrame(key, model, element, end) {
   const spec = SPEC[key].surface;
-  const position = model.frames.findIndex((frame) => frame.end === end);
-  const matchesGrid = spec.grid.every((value, i) => Math.abs(value - model.grid[i]) < 1e-8);
-  if (position >= 0 && matchesGrid) {
-    const packed = await layerFile(model, key).then((file) => {
-      const start = position * file.gridSize;
-      return Promise.all(surfaceMoistureInputs(element).map(async (field) => {
-        const values = await file.load(field);
-        // Copy only this forecast frame when passing data to the worker.
-        return values.slice(start, start + file.gridSize);
-      }));
-    }).catch(() => null);
-    if (packed) return surfaceMoisture(key, spec, element, packed);
-  }
+  const packed = await bundledMoistureInputs(key, model, undefined, end, surfaceMoistureInputs(element), spec.grid);
+  if (packed) return surfaceMoisture(key, spec, element, packed);
   return { ...await mapFrame(key, 'surface', model.run, undefined, element, end), grid: spec.grid };
+}
+
+export async function upperMoistureFrame(key, model, level, element, end) {
+  const { grid } = SPEC[key].upper;
+  const packed = await bundledMoistureInputs(key, model, level, end, upperMoistureInputs(element), grid);
+  if (packed?.[0].some((value, i) => value !== MISSING && packed[1][i] > 0)) {
+    return upperMoisture(element, level, packed, 10);
+  }
+  return { ...await mapFrame(key, 'upper', model.run, level, element, end), grid };
 }
 
 export async function weatherCloudFrame(key, run, end) {
@@ -776,6 +795,10 @@ function archiveFrame(key, model, pair, level, element, end) {
         if (element === 'rain_snow') return { rain: quantize(raw.precipitation, SURFACE.rain), snowUnavailable: true };
         throw new Error('この予報時刻の地上気温がありません。');
       }
+      if (upperMoistureInputs(element)) {
+        // Keep the original humidity precision on dry upper pressure surfaces.
+        return await upperMoisture(element, level, names.map((field) => raw[variable(field, level)]), 1);
+      }
       const packed = names.map((field) => quantize(raw[variable(field, level)], (level ? UPPER : SURFACE)[field]));
       const [first, second] = packed;
       if (!packed.every((values) => values.some((value) => value !== MISSING))) {
@@ -789,6 +812,9 @@ function archiveFrame(key, model, pair, level, element, end) {
       if (showSnow) return { rain: first, snow: snowGrid(first, second) };
       return { [element]: first };
     } catch (error) {
+      if (upperMoistureInputs(element) && error.message === 'No valid data cells') {
+        throw new Error('この時刻の配信値から露点温度・湿球温度を算出できません。', { cause: error });
+      }
       const missing = gridMissing(error);
       if (missing && (end === model.run || !model.archive.meta.times.includes(end))) return {};
       const reason = missing ? 'この予報時刻に必要な格子データがありません。'

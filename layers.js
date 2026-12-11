@@ -125,6 +125,8 @@ export const ELEMENTS = {
 ELEMENTS.upper_temperature = { ...ELEMENTS.temperature, name: '気温', scale: 10 };
 ELEMENTS.surface_dewpoint = { ...ELEMENTS.temperature, name: '露点温度', detail: '地上2 mの気温・相対湿度から算出', scale: 10 };
 ELEMENTS.surface_wet_bulb = { ...ELEMENTS.temperature, name: '湿球温度', detail: '地上2 mの気温・相対湿度と推定地上気圧から算出', scale: 10 };
+ELEMENTS.upper_dewpoint = { ...ELEMENTS.surface_dewpoint, detail: '選択した気圧面の気温・相対湿度から算出' };
+ELEMENTS.upper_wet_bulb = { ...ELEMENTS.surface_wet_bulb, detail: '選択した気圧面の気温・相対湿度・気圧から算出' };
 
 // Adjacent half-degree bands use distinct hues and lightness even over a visible basemap.
 const nearFreezingColors = [
@@ -143,6 +145,15 @@ export function surfaceMoistureInputs(element) {
   if (element === 'surface_wet_bulb') return ['temperature', 'humidity', 'pressure'];
   return undefined;
 }
+
+export function upperMoistureInputs(element) {
+  if (element === 'upper_dewpoint' || element === 'upper_wet_bulb') return ['upper_temperature', 'upper_humidity'];
+  return undefined;
+}
+
+export const isMoistureTemperature = (element) =>
+  Boolean(surfaceMoistureInputs(element) || upperMoistureInputs(element));
+
 ELEMENTS.upper_humidity = { ...ELEMENTS.humidity, name: '相対湿度' };
 ELEMENTS.rain_snow = { ...ELEMENTS.rain, name: '降水＆降雪（地上雪水比）', combinedSnow: 'snow' };
 ELEMENTS.rain_snow_upper = { ...ELEMENTS.rain, name: '降水＆降雪（上空考慮）', combinedSnow: 'snow_upper' };
@@ -240,7 +251,7 @@ export function elementScale(element, level, fillSteps, rainSnowMode) {
       }),
     };
   }
-  if (surfaceMoistureInputs(element) || (rainSnowMode && element === 'temperature')) {
+  if (isMoistureTemperature(element) || (rainSnowMode && element === 'temperature')) {
     return { ...scale, colors: surfaceMoistureColors, limits: surfaceMoistureLimits, legendRowSize: 6 };
   }
   return scale;

@@ -1,4 +1,4 @@
-import { fieldAt, ISOTACH_INTERVAL, ISOTACH_LEVELS, KNOTS_PER_MPS, MISSING } from './layers.js?v=moisture-contrast';
+import { fieldAt, ISOTACH_INTERVAL, ISOTACH_LEVELS, KNOTS_PER_MPS, MISSING } from './layers.js?v=upper-moisture';
 
 export const ISOBAR_INTERVAL = 2;
 export const THETA_E_INTERVAL = 3;
@@ -228,6 +228,8 @@ const fieldContourStyles = {
       outlineColor: '#172234', lineColor: '#e3eafa', majorColor: '#ffffff', labelColor: '#eef3ff' },
   },
 };
+fieldContourStyles.upper_dewpoint = fieldContourStyles.surface_dewpoint;
+fieldContourStyles.upper_wet_bulb = fieldContourStyles.surface_wet_bulb;
 
 export function fieldContourFeatures(grid, values, element, interval = fieldContourStyles[element].interval) {
   const { minimum, maximum, style } = fieldContourStyles[element];

@@ -27,14 +27,14 @@
     },
     {
       "path": "app.js",
-      "bytes": 92158,
-      "sha256": "c50b365d1054589ba62de482ff99165e2ecab9cc32bb50ef1522d46a1f9869d6",
+      "bytes": 92377,
+      "sha256": "934fa07609d6825d8ce736f581a305eb7782e8cf699c120196bef7c27881d98b",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
-      "bytes": 61099,
-      "sha256": "cf00efd01a48d218024f22af4171b94bbbf7e5521d838acac0fd193a3609ea0d",
+      "bytes": 62566,
+      "sha256": "d25fe9d0cbbcafbf75c6a17d48849e9715a829a98a02ad4406f56dacb220aa30",
       "mime_type": "text/javascript"
     },
     {
@@ -99,26 +99,26 @@
     },
     {
       "path": "index.html",
-      "bytes": 83622,
-      "sha256": "24e59954347202e1e87389fbd668f73bf55a6624018934a736ec1f180a995524",
+      "bytes": 83966,
+      "sha256": "d557c4520c971aa5f4ccae0fcaf7aaeeeb2a8f4bca6d566a00a63bbe2fd9c480",
       "mime_type": "text/html"
     },
     {
       "path": "layer-stack.js",
-      "bytes": 49524,
-      "sha256": "03922e1fb51bb36ead2f24874992093121622d841c97d6ac6b5f6485c3d91233",
+      "bytes": 50006,
+      "sha256": "557b8d13dd6bd1320bece7199e5fe053f0d06fa597fe4c186e9f24b4d789d126",
       "mime_type": "text/javascript"
     },
     {
       "path": "layers.js",
-      "bytes": 34905,
-      "sha256": "9d3ef8420fe0e8003b6945d9872d818017b54846aa8963fdf1a7fb8c17c4219a",
+      "bytes": 35485,
+      "sha256": "5e21ec52f27aa8d4439e06a9599dc8b4b639d7d35fc16d444ffc8f7bf58fbbfc",
       "mime_type": "text/javascript"
     },
     {
       "path": "map.js",
-      "bytes": 41060,
-      "sha256": "63774a0d6c3a007ac70f7cb5035cb18a5da0ffd00643a5292adde47f5c9f98cc",
+      "bytes": 41049,
+      "sha256": "88ce334b063edcb6e1de981dabc19ac9565fb9ac28db07ae9c83b0b9673fa668",
       "mime_type": "text/javascript"
     },
     {
@@ -147,14 +147,14 @@
     },
     {
       "path": "om-codec/worker.js",
-      "bytes": 12792,
-      "sha256": "83a49ce8fca2f5be56ad140706d95d813aa26bc37cd42105c246ed5c60b8e1bb",
+      "bytes": 13040,
+      "sha256": "f38c60b83b2c5a92f0b344c53b3825723c087c7d8bb6792aad3d788e3a44ae31",
       "mime_type": "text/javascript"
     },
     {
       "path": "overlays.js",
-      "bytes": 57210,
-      "sha256": "5344e43304806c76f861a780c154e6cde0e5b38ee30a6153b903606727f82dcc",
+      "bytes": 57353,
+      "sha256": "599cb9a33619cf442f481680df3bbb1f5b01c8b09286e00626a25b600a445896",
       "mime_type": "text/javascript"
     },
     {

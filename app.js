@@ -1,9 +1,9 @@
-import { WeatherMap } from './map.js?v=moisture-contrast';
+import { WeatherMap } from './map.js?v=upper-moisture';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=moisture-contrast';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=upper-moisture';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-five-degrees';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, usesUpperSnow } from './layers.js?v=moisture-contrast';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, upperMoistureInputs, usesUpperSnow } from './layers.js?v=upper-moisture';
 import { mixedCadence } from './forecast-models.js';
 
 const byId = (id) => document.getElementById(id);
@@ -56,7 +56,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, year: 'numeric', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=surface-moisture');
+const archiveModule = () => import('./archive.js?v=upper-moisture');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation-upper'];
@@ -1064,6 +1064,10 @@ async function loadMapFields(request, key, signal) {
     const { surfaceMoistureFrame } = await archiveModule();
     return surfaceMoistureFrame(key, model, element, end);
   }
+  if (upperMoistureInputs(element) && !model.archive) {
+    const { upperMoistureFrame } = await archiveModule();
+    return upperMoistureFrame(key, model, level, element, end);
+  }
   if (usesUpperSnow(element)) {
     const { upperSnowFrame } = await archiveModule();
     try {
@@ -1171,8 +1175,8 @@ function showHover(pane, pixels) {
     const cell = cellIndex(grid, point);
     if (!cell) continue;
     let label;
-    if (surfaceMoistureInputs(element)) {
-      const value = map.surfaceMoistureAt(layer, point);
+    if (isMoistureTemperature(element)) {
+      const value = map.moistureTemperatureAt(layer, point);
       if (!Number.isFinite(value)) continue;
       label = value.toFixed(2) + ' ℃（地図）';
     } else {

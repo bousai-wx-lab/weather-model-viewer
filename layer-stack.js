@@ -1,7 +1,7 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, usesUpperSnow } from './layers.js?v=moisture-contrast';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, isMoistureTemperature, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=upper-moisture';
 import {
   contourSettings, EDITABLE_LAYER_COLORS, hasHighlightedContours, highlightedContourLegend, isHighlightedContour,
-} from './overlays.js?v=moisture-contrast';
+} from './overlays.js?v=upper-moisture';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
@@ -37,6 +37,7 @@ const options = {
   upper: [
     withContours('theta_e'), { ...withContours('height'), name: '等高度線' },
     withContours('upper_temperature'), withContours('upper_humidity'),
+    withContours('upper_dewpoint'), withContours('upper_wet_bulb'),
     ...['wet_area', 'omega', 'vorticity'].map(filled),
     { field: 'upper_temperature', name: '寒気の等温線', kind: 'cold-isotherms' },
     { field: 'upper_temperature', name: '暖気の等温線', kind: 'warm-isotherms' },
@@ -254,6 +255,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       return field === 'pw' ? forecast.surface.archive?.pwReason ?? '' : '';
     }
     if (domain === 'upper' && !forecast.levels?.[level]) return 'この気圧面は配信なし';
+    if (upperMoistureInputs(field) && !forecast.archive && level < 300) return 'この気圧面の湿度データなし';
     return forecast.archive?.reason(level, field) ?? '';
   }
 
@@ -319,7 +321,10 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       button.setAttribute('aria-pressed', String(pressed));
       button.disabled = !pressed && (!state || Boolean(button.title));
     }
-    const message = state && !state[domainName] ? 'この初期値では配信なし' : '';
+    const moistureUnavailable = domainName === 'upper' && state?.upper &&
+      unavailable({ field: 'upper_dewpoint' }, 'upper', level, state);
+    const message = state && !state[domainName] ? 'この初期値では配信なし'
+      : moistureUnavailable ? '露点温度・湿球温度は表示できません。' + moistureUnavailable : '';
     if (notice.textContent !== message) notice.textContent = message;
     notice.hidden = !message;
   }
@@ -732,7 +737,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     }
     if (entry.field === 'shortwave' && position < 0) return { reason: forecast.interval + '時間ごとの配信時刻に表示' };
     const end = !isPeriod && (isIndex || entry.field === 'weather' || usesUpperSnow(entry.field) ||
-      surfaceMoistureInputs(entry.field) || forecast.archive || position < 0)
+      isMoistureTemperature(entry.field) || forecast.archive || position < 0)
       ? state.end : undefined;
     return { forecast, isPeriod, isIndex, position, request: { model: forecast, element: entry.field, level, end, domain: entry.domain } };
   }

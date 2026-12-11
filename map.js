@@ -1,12 +1,12 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=gsm-native-times';
-import { combinedSnowField, elementScale, fieldAt, gridSample, ISOTACH_LEVELS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, surfaceMoistureInputs, WET_AREA_LIMIT } from './layers.js?v=moisture-contrast';
+import { combinedSnowField, elementScale, fieldAt, gridSample, ISOTACH_LEVELS, isMoistureTemperature, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=upper-moisture';
 import {
   EDITABLE_LAYER_COLORS, fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
   isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
   paintIsobars, paintJetAxes, paintPressureStamps, paintUpperContours, paintWindBarbs,
   pressureFeatures, smoothThermalGrid, visiblePressureCenters, WindAnimation, windSampler, windSpeedContourFeatures,
   withContourColor,
-} from './overlays.js?v=moisture-contrast';
+} from './overlays.js?v=upper-moisture';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -793,7 +793,7 @@ export class WeatherMap {
       () => smoothThermalGrid(grid, fields[element], elementScale(element, level).scale));
   }
 
-  surfaceMoistureAt(layer, point) {
+  moistureTemperatureAt(layer, point) {
     const [west, south, dx, dy, width, height] = layer.grid;
     const [lon, lat] = point;
     // The outer half of the boundary cells is painted with the edge value.
@@ -811,7 +811,7 @@ export class WeatherMap {
     const [x1, y1] = this.pixel([west - dx / 2, south + (ny - .5) * dy]);
     const [x2, y2] = this.pixel([west + (nx - .5) * dx, south - dy / 2]);
     const key = fieldImageKey(element, frame, fillSteps, rainSnowMode);
-    const smooth = element === 'theta_e' || element === 'upper_temperature' || Boolean(surfaceMoistureInputs(element));
+    const smooth = element === 'theta_e' || element === 'upper_temperature' || isMoistureTemperature(element);
     const { image, snowMask } = recentDrawing(this.images, key, 40, () => {
       const spec = elementScale(element, level, fillSteps, rainSnowMode);
       return rasterize(grid, element, fields, spec, smooth ? this.thermalField(layer) : null, hideMissing);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { OmFileReader } from './reader.js';
-import { MISSING, fieldAt } from '../layers.js?v=surface-moisture';
+import { MISSING, fieldAt } from '../layers.js?v=upper-moisture';
 import { dewPoint, pressureAtElevation, wetBulb } from '../profile-thermodynamics.js?v=cross-section-wind';
 
 const origin = 'https://openmeteo.s3.amazonaws.com';
@@ -227,26 +227,30 @@ async function read({ path, whole, mode, run, ends, names, shape, bounds, ranges
   }
 }
 
-function surfaceMoisture({ element, temperature, humidity, pressure, elevation }) {
-  const needsPressure = element === 'surface_wet_bulb';
-  if (temperature.length !== humidity.length ||
-      (needsPressure && (temperature.length !== pressure?.length || temperature.length !== elevation?.length))) {
-    throw new Error('Surface moisture inputs do not align');
+function moistureTemperature({ element, temperature, humidity, pressure, elevation, level, scale = 10 }) {
+  const wet = element.endsWith('_wet_bulb');
+  const needsSurfacePressure = wet && level === undefined;
+  if (!temperature || temperature.length !== humidity?.length ||
+      (needsSurfacePressure && (temperature.length !== pressure?.length || temperature.length !== elevation?.length))) {
+    throw new Error('Moisture temperature inputs do not align');
   }
   const values = new Int16Array(temperature.length).fill(MISSING);
   let available = false;
   for (let i = 0; i < values.length; i += 1) {
-    const air = fieldAt(temperature, i);
-    const dew = Math.min(air, dewPoint(air, fieldAt(humidity, i)));
+    const air = fieldAt(temperature, i, scale);
+    if (!(air >= -120 && air <= 75)) continue;
+    const dew = Math.min(air, dewPoint(air, fieldAt(humidity, i, scale)));
     if (!Number.isFinite(dew)) continue;
     let value = dew;
-    if (needsPressure) {
+    let localPressure = level;
+    if (needsSurfacePressure) {
       const msl = fieldAt(pressure, i);
       // Open-Meteo uses -999 for ocean cells in the model elevation file.
       const height = elevation[i] === -999 ? 0 : elevation[i];
       if (!(msl > 0) || !(height >= -500 && height <= 9000)) continue;
-      value = wetBulb(air, dew, pressureAtElevation(msl, air, height));
+      localPressure = pressureAtElevation(msl, air, height);
     }
+    if (wet) value = wetBulb(air, dew, localPressure);
     if (!Number.isFinite(value)) continue;
     values[i] = Math.round(value * 10);
     available = true;
@@ -257,7 +261,7 @@ function surfaceMoisture({ element, temperature, humidity, pressure, elevation }
 
 self.onmessage = async ({ data: { id, request } }) => {
   try {
-    const fields = request.mode === 'surface-moisture' ? surfaceMoisture(request) : await read(request);
+    const fields = request.mode === 'moisture-temperature' ? moistureTemperature(request) : await read(request);
     self.postMessage({ id, fields }, Object.values(fields).map((field) => field.buffer));
   } catch (error) {
     self.postMessage({ id, error: String(error.message) });
