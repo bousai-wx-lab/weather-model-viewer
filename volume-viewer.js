@@ -1,10 +1,10 @@
-import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=scattered-cloud-depth';
+import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-optical-path';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=scattered-cloud-depth';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-optical-path';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -347,8 +347,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         entry('描画範囲の推定雲形 · '+([...cloudTypes].join('・') || '描画条件を満たす雲層なし'));
         if (data.missingCover.length) entry('雲量欠測 · '+data.missingCover.join('・'));
         entry('雲量・湿数・鉛直流・風から推定。立体表示では雲量・湿度が欠ける層を省略します。');
-        entry(data.overview ? '広域を上から見ると、Surfaceの全雲量に合わせて雲域を表示します。雲形と陰影は推定です。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
-        entry('少量の雲は、層別雲量と上昇流などに応じて雲片として配置します。個々の位置は推定です。');
+        entry(data.overview ? '広域の雲の広がりはSurfaceの全雲量が基準です。雲量0%でも、湿潤な上昇層や地上飽和があれば薄い雲片を推定します。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
+        entry('「濃さ」100%でも、薄い層や湿潤・上昇の弱い部分は透けます。雲粒密度と個々の雲の位置は推定です。');
         entry('地表から1 km以内の雲底は地上パーセルのLCL。飽和時は霧を含みます。');
       }
     }
@@ -385,7 +385,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         } else fields.missingCover.push(['下層','中層','上層'][i]);
       }
       fields.cloudField=estimateClouds(fields,context.key,cover);
-      fields.overview=cloudOverview(fields.cloudField,total,totalGrid,cover);
+      fields.overview=await cloudOverview(fields.cloudField,total,totalGrid,cover,()=>data===fields && dialog.open);
+      if (data!==fields || !dialog.open) return;
       if (!fields.overview && !Object.keys(cover).length) throw new Error('missing cover');
       fields.cloudStatus='ready';
       buildLayer('clouds'); readout();
@@ -538,6 +539,11 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         const map=data.overview;
         const cell=map && cellIndex(map.grid,point);
         if (cell && map.amount[2*cell.index+1]) readings.push('全雲量 '+map.amount[2*cell.index]+' %');
+        if (cell && map.amount[2*cell.index+1] && map.amount[2*cell.index]===0) {
+          const moist=c.profile.slice(1).filter(level=>Number.isFinite(level.wet))
+            .reduce((best,level)=>!best || level.wet<best.wet ? level : best,null);
+          if (moist && moist.wet<=4) readings.push('湿潤の兆候 '+moist.pressure+' hPa・湿数 '+moist.wet.toFixed(1)+' ℃');
+        }
         const level=surfaceLcl(c);
         if (Number.isFinite(level)) readings.push('地上パーセルLCL 地上 '+format(level-c.height)+' m');
       }

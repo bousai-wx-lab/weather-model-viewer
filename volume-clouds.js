@@ -32,13 +32,46 @@ function moistureMargin(level) {
   return 3 + clamp((-level.temperature-10)*.10,0,4) - level.wet;
 }
 
+// Convert the model water dew point to a deficit relative to the ambient
+// mixed-phase saturation pressure. Ice is weighted progressively in cold air.
+function saturationDeficit(temperature, wet) {
+  if (!Number.isFinite(temperature+wet)) return NaN;
+  const td=temperature-Math.max(0,wet);
+  const logWater=t=>17.67*t/(243.5+t);
+  const iceWeight=clamp((-temperature-12)/26,0,1);
+  const logSaturation=(1-iceWeight)*logWater(temperature)+iceWeight*22.46*temperature/(272.62+temperature);
+  return Math.max(0,logSaturation-logWater(td));
+}
+
+function layerEvidence(column, base, top) {
+  let path=0, humidity=0, risingMoisture=0;
+  for (let i=1;i<column.profile.length;i++) {
+    const a=column.profile[i-1], b=column.profile[i];
+    const floor=Math.max(a.height,base), roof=Math.min(b.height,top);
+    if (b.gapBelow || roof<=floor) continue;
+    const fraction=((floor+roof)/2-a.height)/(b.height-a.height);
+    const mix=(x,y)=>x+(y-x)*fraction;
+    const deficit=saturationDeficit(mix(a.temperature,b.temperature),mix(a.wet,b.wet));
+    if (!Number.isFinite(deficit)) continue;
+    const moist=Math.exp(-Math.pow(deficit/.19,1.45));
+    const w=Number.isFinite(a.w+b.w) ? mix(a.w,b.w) : b.w;
+    const lift=Number.isFinite(w) ? Math.max(0,w)/(.07+Math.max(0,w)) : 0;
+    path+=roof-floor;
+    humidity+=(roof-floor)*moist;
+    risingMoisture+=(roof-floor)*moist*lift;
+  }
+  return {moist:path ? humidity/path : 0, lifted:path ? risingMoisture/path : 0, path};
+}
+
 export function cloudEnvelopes(column, covers, model) {
   const decks = [];
   if (!column) return decks;
   const limits = bandLimits(model,column.profile[0].pressure);
   for (let i=1; i<column.profile.length; i++) {
     const a=column.profile[i-1], b=column.profile[i];
-    const ma=moistureMargin(a), mb=moistureMargin(b);
+    // Search well into the moist fringe. Its optical contribution tapers
+    // continuously with the actual deficit inside the interval.
+    const ma=.38-saturationDeficit(a.temperature,a.wet), mb=.38-saturationDeficit(b.temperature,b.wet);
     if (b.gapBelow || !Number.isFinite(ma+mb) || (ma<0 && mb<0)) continue;
     const base=ma<0 ? ma/(ma-mb) : 0, top=mb<0 ? ma/(ma-mb) : 1;
     const logRatio=Math.log(b.pressure/a.pressure);
@@ -87,8 +120,11 @@ export function cloudEnvelopes(column, covers, model) {
       // Do not extend a detached layer through a missing profile segment.
       if (column.profile.some((level,i)=>level.gapBelow && level.height>lcl &&
           column.profile[i-1].height<deck.base)) return false;
-      deck.base=lcl;
-      placed=true;
+      const dryGap=column.profile.some(level=>level.height>=lcl && level.height<deck.base &&
+        saturationDeficit(level.temperature,level.wet)>.38);
+      deck.base=dryGap ? Math.max(column.height+1000,deck.base) : lcl;
+      if (deck.top<=deck.base) return false;
+      placed=!dryGap;
     }
     deck.parts=deck.parts.filter(p=>p.top>deck.base);
     deck.parts[0].base=deck.base;
@@ -200,9 +236,37 @@ export function estimateClouds(fields, model, cover) {
     const point=[west+i*dx,south+j*dy], read=gridSample(fields.surfaceGrid,point);
     const covers=coverKeys.map(k=>read(cover[k]));
     let result=[];
-    if (covers.some(value=>value>0)) {
+    if (covers.some(v=>Number.isFinite(v) && v>=0)) {
       const column=columnAt(fields,point);
-      const decks=cloudEnvelopes(column,covers,model);
+      // Inspect valid clear bands too. A zero band may only contribute a
+      // small diagnostic fragment with independent thermodynamic support.
+      const candidates=cloudEnvelopes(column,covers.map(v=>v===0 ? 1 : v),model);
+      const decks=[];
+      for (const candidate of candidates) {
+        let deck;
+        for (const part of candidate.parts) {
+          const evidence=layerEvidence(column,part.base,part.top);
+          Object.assign(part,evidence);
+          // A marginal low-level interval is a poor base for small reported
+          // fragments. Let the parcel-based placement below evaluate them.
+          if (part.band===0 && covers[0]>0 && covers[0]<=25 && evidence.moist<.18 &&
+              part.base-column.height<=1000.01) { deck=null; continue; }
+          if (covers[part.band]===0) {
+            const fog=candidate.fog && part===candidate.parts[0];
+            const coincidence=clamp((evidence.moist-.45)/.55,0,1)*evidence.lifted;
+            part.cover=Math.min(.12,(fog ? .09*evidence.moist : 0)+.14*coincidence)*
+              (1-Math.exp(-evidence.path/140));
+            if (part.cover<.001) { deck=null; continue; }
+            part.inferred=true;
+          }
+          if (!deck) {
+            deck={base:part.base,top:part.top,parts:[],fog:candidate.fog && part===candidate.parts[0]};
+            decks.push(deck);
+          }
+          deck.parts.push(part);
+          deck.top=part.top;
+        }
+      }
       const neighbors=level=>{
         const field=fields.air['vertical_velocity_'+level.pressure+'hPa'];
         if (!field) return [];
@@ -222,7 +286,10 @@ export function estimateClouds(fields, model, cover) {
         return null;
       }
       result=decks.flatMap(deck=>classifyDeck(deck,column,column.rain/fields.rainHours,neighbors,waveAxis));
-      result.push(...scatteredParts(column,covers,model,decks));
+      for (const part of scatteredParts(column,covers,model,decks)) {
+        Object.assign(part,layerEvidence(column,part.base,part.top));
+        result.push(part);
+      }
       result.sort((a,b)=>a.top-b.top);
     }
     if (cache.size>=24000) cache.clear();
@@ -239,10 +306,11 @@ export function estimateClouds(fields, model, cover) {
     const value=gridSample(fields.upperGrid,[west+i*dx,south+j*dy])(fields.air.vertical_velocity_925hPa);
     return Number.isFinite(value) && value<-.02;
   }
-  return {sample,windAngle,lowAscent,west,south,dx,dy,nx,ny};
+  return {sample,windAngle,lowAscent,upperGrid:fields.upperGrid,west,south,dx,dy,nx,ny};
 }
 
 export function cloudLabel(p) {
+  if (p.inferred) return cloudNames[p.type]+'（湿潤・上昇または地上飽和から推定）';
   if (p.uncertain) return '下層の雲片（雲形不明）';
   if (p.wave) return cloudNames[p.type]+'（波状）';
   if (p.fog && p.type===St) return '霧（層雲）';
@@ -265,16 +333,24 @@ const cloudStyles=[
 ];
 export const cloudStride=22;
 function appearance(part) {
-  const [fibre,cell,tower,size,thickness,shade]=cloudStyles[part.type];
+  const [fibre,cell,tower,size,k,shade]=cloudStyles[part.type];
+  // Effective extinction per km, parameterised because condensate and particle
+  // radii are unavailable. Fractional sky cover is accounted for separately.
+  const moist=part.moist ?? .35, lifted=part.lifted ?? 0;
+  // For model-reported sub-grid fragments the dry grid mean includes the
+  // clear surroundings. Apply the in-cloud estimate only inside their area.
+  const extinction=k*((part.scattered ? .85 : .22)+1.85*moist+.95*lifted)*(part.inferred ? .65 : 1);
   // A streak has the same axis when the wind turns by 180 degrees.
-  return [fibre,cell,tower,clamp(size+(part.developed ? .12 : 0),0,1),
+  const depth=Number.isFinite(part.top-part.base) ? part.top-part.base : 600;
+  const scale=clamp(size*.63+.25*depth/(depth+700)+.19*lifted+(part.developed ? .1 : 0),0,1);
+  return [fibre,cell,tower,scale,
     Number.isFinite(part.angle) ? Math.cos(2*part.angle) : 0,
-    Number.isFinite(part.angle) ? Math.sin(2*part.angle) : 0,thickness,shade];
+    Number.isFinite(part.angle) ? Math.sin(2*part.angle) : 0,extinction,shade];
 }
 
 // The cover mask uses every native Surface cell. The much slower diagnosis of
 // texture and lighting runs on a separate lattice and is linearly filtered.
-export function cloudOverview(field, total, grid, covers) {
+export async function cloudOverview(field, total, grid, covers, current=()=>true) {
   if (!total || total.length!==grid[4]*grid[5]) return null;
   const amount=new Uint8Array(total.length*2);
   let valid=false;
@@ -283,50 +359,82 @@ export function cloudOverview(field, total, grid, covers) {
     amount[2*i]=Math.round(total[i]); amount[2*i+1]=255; valid=true;
   }
   if (!valid) return null;
-  const width=Math.min(81,field.nx),height=Math.min(81,field.ny);
+  // Sample at upper-air spacing when possible. Use grid-aligned strides to
+  // avoid shifting isolated signals between the close and overhead views.
+  const strideX=Math.max(1,Math.round(field.upperGrid[2]/field.dx),Math.ceil((field.nx-1)/256));
+  const strideY=Math.max(1,Math.round(field.upperGrid[3]/field.dy),Math.ceil((field.ny-1)/256));
+  const width=Math.ceil((field.nx-1)/strideX)+1,height=Math.ceil((field.ny-1)/strideY)+1;
   const form=new Uint8Array(width*height*4), optics=new Uint8Array(form.length);
-  for (let y=0;y<height;y++) for (let x=0;x<width;x++) {
-    const i=Math.round(x*(field.nx-1)/(width-1)),j=Math.round(y*(field.ny-1)/(height-1));
-    const parts=field.sample(i,j);
-    const values=Array(8).fill(0);
-    let sum=0,transmission=1;
-    function add(style,weight) {
-      for (let k=0;k<8;k++) values[k]+=style[k]*weight;
-      sum+=weight;
+  const attenuation=new Uint8Array(form.length);
+  let slice=performance.now();
+  for (let y=0;y<height;y++) {
+    if (performance.now()-slice>16) {
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if (!current()) return null;
+      slice=performance.now();
     }
-    // The highest deck contributes first; thin ice lets a lower deck show through.
-    for (let k=parts.length-1;k>=0;k--) {
-      const part=parts[k], style=appearance(part);
-      if (part.wave || part.anvil) {
-        // From above, aligned rolls and spreading anvil ice contribute a
-        // filamentary component even when the parent cloud is convective.
-        const drift=part.anvil ? .42 : .23;
-        style[0]=style[0]*(1-drift)+drift;
-        style[1]*=1-drift; style[2]*=1-drift;
+    for (let x=0;x<width;x++) {
+      const i=Math.min(field.nx-1,x*strideX),j=Math.min(field.ny-1,y*strideY);
+      const parts=field.sample(i,j);
+      const values=Array(8).fill(0);
+      let sum=0,transmission=1,clearReported=1,clearInferred=1;
+      let reportedTransmission=1,inferredTransmission=1,weightedTop=0,totalLift=0;
+      function add(style,weight) {
+        for (let k=0;k<8;k++) values[k]+=style[k]*weight;
+        sum+=weight;
       }
-      const absorption=part.cover*(1-Math.exp(-style[6]*Math.min(2,(part.top-part.base)/800)));
-      add(style,transmission*absorption); transmission*=1-absorption;
-    }
-    // Total cloud can be known even if the pressure levels miss a thin deck.
-    // Its column projection needs no invented base or humidity.
-    if (sum===0) {
-      for (const [k,type] of [Sc,As,Ci].entries()) {
-        const value=covers[coverKeys[k]]?.[j*field.nx+i];
-        if (value>0) {
-          const genus=k===0 && value<=25 && field.lowAscent(i,j) ? Cu : type;
-          add(appearance({type:genus,angle:field.windAngle(i,j,k)}),value/100);
+      // The highest deck contributes first; thin ice lets a lower deck show through.
+      for (let k=parts.length-1;k>=0;k--) {
+        const part=parts[k], style=appearance(part);
+        if (part.wave || part.anvil) {
+          // From above, aligned rolls and spreading anvil ice contribute a
+          // filamentary component even when the parent cloud is convective.
+          const drift=part.anvil ? .42 : .23;
+          style[0]=style[0]*(1-drift)+drift;
+          style[1]*=1-drift; style[2]*=1-drift;
         }
+        const absorption=part.cover*(-Math.expm1(-style[6]*(part.top-part.base)/1000));
+        if (part.inferred) {
+          clearInferred*=1-part.cover;
+          inferredTransmission*=1-absorption;
+        } else {
+          clearReported*=1-part.cover;
+          reportedTransmission*=1-absorption;
+        }
+        weightedTop+=transmission*absorption*part.top;
+        totalLift+=transmission*absorption*(part.lifted ?? 0);
+        add(style,transmission*absorption);
+        transmission*=1-absorption;
       }
-      if (!sum) add(appearance({type:As,angle:NaN}),1);
+      // Total cloud can be known even if the pressure levels miss a thin deck.
+      // Its column projection needs no invented base or humidity.
+      if (sum===0) {
+        for (const [k,type] of [Sc,As,Ci].entries()) {
+          const value=covers[coverKeys[k]]?.[j*field.nx+i];
+          if (value>0) {
+            const genus=k===0 && value<=25 && field.lowAscent(i,j) ? Cu : type;
+            add(appearance({type:genus,angle:field.windAngle(i,j,k)}),value/100);
+          }
+        }
+        if (!sum) add(appearance({type:As,angle:NaN}),1);
+      }
+      const offset=4*(y*width+x);
+      for (let k=0;k<8;k++) values[k]/=sum;
+      for (let k=0;k<4;k++) form[offset+k]=Math.round(values[k]*255);
+      optics.set([.5+.5*values[4],.5+.5*values[5],Math.min(1,totalLift/sum),values[7]].map(v=>Math.round(v*255)),offset);
+      // Conditional opacity inside cloudy area. Unknown vertical placement gets
+      // a modest estimate; the observed/modelled area fraction has its own map.
+      const fallback=.3+.26*(1-values[0]);
+      attenuation.set([
+        clearReported<1 ? (1-reportedTransmission)/(1-clearReported) : fallback,
+        1-clearInferred, clearInferred<1 ? (1-inferredTransmission)/(1-clearInferred) : 0,
+        weightedTop/sum/16000
+      ].map(v=>Math.round(255*clamp(v,0,1))),offset);
     }
-    const offset=4*(y*width+x);
-    for (let k=0;k<8;k++) values[k]/=sum;
-    for (let k=0;k<4;k++) form[offset+k]=Math.round(values[k]*255);
-    optics.set([.5+.5*values[4],.5+.5*values[5],values[6]/4,values[7]].map(v=>Math.round(v*255)),offset);
   }
-  const styleGrid=[field.west,field.south,field.dx*(field.nx-1)/(width-1),
-    field.dy*(field.ny-1)/(height-1),width,height];
-  return {grid,amount,styleGrid,form,optics};
+  const styleGrid=[field.west,field.south,field.dx*strideX,
+    field.dy*strideY,width,height];
+  return {grid,amount,styleGrid,form,optics,attenuation};
 }
 
 const cubeFaces=[[0,2,3,0,3,1],[4,5,7,4,7,6],[0,1,5,0,5,4],
@@ -411,7 +519,8 @@ export function cloudLobeTexture() {
     }
     return Math.min(1,sum);
   }
-  const pixels=new Uint8Array(size*size*2);
+  const pixels=new Uint8Array(size*size*4);
+  const histogram=new Uint32Array(256);
   for (let j=0;j<size;j++) for (let i=0;i<size;i++) {
     const x=(i+.5)*cells/size,y=(j+.5)*cells/size;
     let d=2;
@@ -419,9 +528,20 @@ export function cloudLobeTexture() {
       const centre=centres[((cy+cells)%cells)*cells+(cx+cells)%cells];
       d=Math.min(d,(x-cx-centre[0])**2+(y-cy-centre[1])**2);
     }
-    pixels[2*(j*size+i)+1]=Math.round(255*noise((i+.5)/size,(j+.5)/size));
-    pixels[2*(j*size+i)]=Math.round(255*Math.sqrt(Math.max(0,1-1.7*d)));
+    const offset=4*(j*size+i), value=Math.round(255*noise((i+.5)/size,(j+.5)/size));
+    pixels[offset+3]=value;
+    histogram[value]++;
+    pixels[offset]=Math.round(255*Math.sqrt(Math.max(0,1-1.7*d)));
   }
+  // The rank channel gives an area fraction a direct spatial meaning without
+  // forcing one cloud centre into every forecast grid cell.
+  let below=0;
+  const ranks=histogram.map(n=>{
+    const rank=Math.round(255*(below+.5*n)/(size*size));
+    below+=n;
+    return rank;
+  });
+  for (let k=0;k<pixels.length;k+=4) pixels[k+1]=ranks[pixels[k+3]];
   return {pixels,size};
 }
 
@@ -434,9 +554,10 @@ uniform vec3 sun;
 varying vec4 cloudBox;
 varying vec3 cloudForm;
 varying vec4 cloudMaterial, cloudOptics;
-uniform sampler2D cloudAmount, overviewForm, overviewOptics;
+uniform sampler2D cloudAmount, overviewForm, overviewOptics, overviewAttenuation;
 uniform vec4 amountUV, formUV;
 uniform vec2 amountSize;
+uniform float solarLight;
 uniform float hasAmount, overviewAlpha, overviewPixel;
 
 vec2 nativeCover(vec2 uv) {
@@ -450,20 +571,19 @@ vec2 nativeCover(vec2 uv) {
 }
 
 float noiseAt(vec2 uv) { return texture2D(cloudPattern,uv).a; }
-vec2 inAxis(vec2 p,float n) {
-  float a=mod(n,4.)*.78539816;
-  vec2 v=vec2(cos(a),sin(a));
-  return vec2(dot(p,v),dot(p,vec2(-v.y,v.x)));
+// Filter a stationary field along the local wind. Sampling symmetric offsets
+// keeps the texture continuous as the wind turns through north or reverses.
+vec2 windAxis(vec2 orient) {
+  float angle=dot(orient,orient)>.0001 ? .5*atan(orient.y,orient.x) : 0.;
+  return vec2(cos(angle),sin(angle))*min(1.,length(orient));
 }
-// Cross-fade stationary fields with fixed axes and wavelengths. Rotating or
-// scaling absolute coordinates by a changing wind creates false stripes.
+float alongWind(vec2 uv,vec2 offset) {
+  return .28*noiseAt(uv)+.22*(noiseAt(uv-offset)+noiseAt(uv+offset))
+    +.14*(noiseAt(uv-2.*offset)+noiseAt(uv+2.*offset));
+}
 vec2 streaks(vec2 point,vec2 orient) {
-  float axis=dot(orient,orient)>.0001 ? atan(orient.y,orient.x)*(.63661977) : 0.;
-  float i=floor(axis),t=smoothstep(0.,1.,fract(axis));
-  vec2 a=inAxis(point,i),b=inAxis(point,i+1.);
-  vec2 x=vec2(noiseAt(a*vec2(.0009,.012)),noiseAt(a*vec2(.003,.047)+.31));
-  vec2 y=vec2(noiseAt(b*vec2(.0009,.012)),noiseAt(b*vec2(.003,.047)+.31));
-  return mix(vec2(noiseAt(point*.0045),noiseAt(point*.018+.31)),mix(x,y,t),clamp(length(orient),0.,1.));
+  vec2 d=windAxis(orient);
+  return vec2(alongWind(point*.0047+.41,d*.039),alongWind(point*.016+.13,d*.065));
 }
 
 vec2 cloudStructure(vec2 point,float h,vec4 form,vec4 optics,float wave,float anvil) {
@@ -489,91 +609,85 @@ vec2 cloudStructure(vec2 point,float h,vec4 form,vec4 optics,float wave,float an
   return vec2(structure,clamp(ceiling,.06,1.));
 }
 
-// Allocate a fraction of a native cell to opaque puffs or narrow wisps.
-// Their centres stay fixed during pans. Coarse pixels integrate the fraction.
-float seedAt(vec2 p) {
-  vec3 v=fract(p.xyx*vec3(.1031,.1030,.0973));
-  v+=dot(v,v.yzx+33.33);
-  return fract((v.x+v.y)*v.z);
-}
-vec2 scatteredCloud(vec2 cell,float cover,vec4 form,vec2 orient,float pixelWidth) {
-  float groups=seedAt(floor(cell)+13.)>.64 ? 2. : 1.;
-  vec2 lattice=cell*groups, id=floor(lattice);
-  float phase=seedAt(id+.41)*6.283185;
-  // Split the same total area unevenly between neighbouring fragments.
-  float fraction=1.;
-  if (groups>1.) {
-    vec2 quadrant=mod(id,2.), parent=floor(cell);
-    float xShare=.27+.46*seedAt(parent+31.8);
-    float yShare=.26+.48*seedAt(parent+quadrant.x*2.+54.);
-    fraction=4.*mix(xShare,1.-xShare,quadrant.x)*mix(yShare,1.-yShare,quadrant.y);
-  }
-  float radius=sqrt(cover*fraction*.31831);
-  float stretch=min(1.+2.25*form.x+.32*form.y,.46/max(.001,radius));
-  vec2 axes=radius*vec2(stretch,1./stretch);
-  float direction=dot(orient,orient)>.004 ? .5*atan(orient.y,orient.x) : phase;
-  vec2 d=vec2(cos(direction),sin(direction));
-  vec2 margin=min(vec2(.49),1.11*vec2(length(axes*vec2(d.x,d.y)),length(axes*d.yx)));
-  vec2 centre=mix(margin,1.-margin,vec2(seedAt(id+1.3),seedAt(id+7.7)));
-  vec2 r=fract(lattice)-centre;
-  vec2 q=vec2(dot(r,d),dot(r,vec2(-d.y,d.x)))/max(axes,vec2(.0001));
-  q.y+=form.x*.22*sin(2.8*q.x+phase);
-  float theta=atan(q.y,q.x+.000001);
-  float rim=1.+.12*cos(3.*theta+phase)+.07*cos(5.*theta-phase)+.035*sin(8.*theta+phase);
-  float shape=1.-smoothstep(rim-.22,rim+.17,length(q));
-  float dome=sqrt(max(0.,1.-dot(q,q)/(rim*rim)));
-  float cap=mix(.17+.79*dome,.56+.27*dome,form.x);
-  return vec2(mix(shape,cover,smoothstep(.7,2.4,pixelWidth*groups/max(axes.y,.0001))),cap);
+// CDF of a weighted sum of two uniform ranks. Cross-fading otherwise pulls
+// the extremes towards the mean and systematically loses small fractions.
+float blendRanks(float x,float y,float f) {
+  float v=mix(x,y,f), a=min(f,1.-f), b=1.-a;
+  if (a<.001) return v;
+  if (v<a) return .5*v*v/(a*b);
+  if (v>b) return 1.-.5*(1.-v)*(1.-v)/(a*b);
+  return (v-.5*a)/b;
 }
 
-vec2 cloudSample(vec2 point,vec2 cell,float h,float cover) {
+float cloudFootprint(vec2 point,float cover,vec4 form,vec2 orient,float pixelWidth) {
+  if (cover<=0.) return 0.;
+  if (cover>=1.) return 1.;
+  vec2 warp=vec2(noiseAt(point*.0027+.13),noiseAt(point*.0022+.71))-.5;
+  vec2 p=point+warp*27.;
+  float fine=texture2D(cloudPattern,p*.036+.19).g;
+  float broad=texture2D(cloudPattern,p*.0073+.57).g;
+  float cells=blendRanks(fine,broad,.27+.48*form.w);
+  float ribbon=streaks(p,orient).x;
+  float rank=mix(cells,clamp(.5+3.1*(ribbon-.51),0.,1.),.45*form.x*clamp(length(orient),0.,1.));
+  float edge=min(.085,.85*min(cover,1.-cover));
+  float mask=smoothstep(1.-cover-edge,1.-cover+edge,rank);
+  return mix(mask,cover,smoothstep(.10,1.10,pixelWidth));
+}
+
+vec2 cloudSample(vec2 point,float h,float cover) {
   float weight=max(.00001,cloudBox.w);
-  vec4 optics=cloudOptics/weight;
-  vec2 shape=cloudStructure(point,h,cloudMaterial/weight,optics,glyph/weight,cloudForm.x/weight);
-  float edge=mix(.88,.12,cover);
-  float mask=smoothstep(edge-.085,edge+.085,shape.x);
-  if (cover<.30) {
-    vec2 sparse=scatteredCloud(cell,cover,cloudMaterial/weight,optics.xy,0.);
-    float blend=smoothstep(.17,.30,cover);
-    mask=mix(sparse.x,mask,blend);
-    shape.y=mix(sparse.y,shape.y,blend);
-  }
+  vec4 optics=cloudOptics/weight, form=cloudMaterial/weight;
+  vec2 shape=cloudStructure(point,h,form,optics,glyph/weight,cloudForm.x/weight);
+  float mask=cloudFootprint(point,cover,form,optics.xy,0.);
   float vertical=smoothstep(0.,.045,h)*(1.-smoothstep(shape.y-.13,shape.y+.03,h));
   float light=optics.w*(.55+.43*h)+.23*(shape.x-.45);
-  return vec2(mask*vertical*optics.z,light);
+  return vec2(mask*vertical*optics.z*(.45+1.25*shape.x),light);
 }
 
 // At overview scale each pixel looks through the whole atmospheric column.
 // Register it on the same geographic footprint as Surface, even for a column
 // whose vertical samples cannot resolve a cloud base.
 vec4 columnPixel() {
-  vec2 cover=nativeCover(amountUV.xy+localPoint*amountUV.zw);
-  if (cover.x<=0.) return vec4(0.);
+  vec2 nativeUV=amountUV.xy+localPoint*amountUV.zw;
+  if (any(lessThan(nativeUV,vec2(0.))) || any(greaterThanEqual(nativeUV,vec2(1.)))) return vec4(0.);
+  if (texture2D(cloudAmount,(floor(nativeUV*amountSize)+.5)/amountSize).a<.5) return vec4(0.);
+  vec2 cover=nativeCover(nativeUV);
   vec2 uv=formUV.xy+localPoint*formUV.zw;
+  vec4 attenuation=texture2D(overviewAttenuation,uv);
+  bool diagnostic=cover.x<=0.;
+  float amount=diagnostic ? attenuation.g : cover.y;
+  if (amount<=0.) return vec4(0.);
   vec4 form=texture2D(overviewForm,uv),optics=texture2D(overviewOptics,uv);
   optics.xy=2.*optics.xy-1.;
   vec2 point=cloudOrigin+localPoint*vec2(cloudXScale,1.);
-  vec2 shape=cloudStructure(point,.82,form,optics,0.,0.);
-  // The native cell determines support; relief varies within that support.
-  float amount=clamp(cover.y,max(.001,cover.x-.045),min(1.,cover.x+.045));
-  if (cover.x>.999) amount=1.;
-  float contrast=.75*(1.-amount)*min(1.5,cloudDetail);
-  float opacity=clamp(amount*(1.+(shape.x-.50)*contrast*2.),0.,1.);
-  if (cover.x<.30) {
-    vec2 cell=(amountUV.xy+localPoint*amountUV.zw)*amountSize;
-    vec2 sparse=scatteredCloud(cell,cover.x,form,optics.xy,overviewPixel);
-    float blend=smoothstep(.17,.30,cover.x);
-    opacity=mix(sparse.x,opacity,blend);
-    shape.x=mix(sparse.y,shape.x,blend);
-  }
-  float shadow=cloudStructure(point+sun.xy*3.5,.82,form,optics,0.,0.).x;
-  float relief=shape.x-shadow;
-  float sunlight=.72+.25*optics.w+(.12+.18*(form.y+form.z))*(shape.x-.46)
-    +(.25+.55*(form.y+form.z))*relief;
-  // A veil can transmit sunlight across a completely cloud-covered cell.
-  opacity*=mix(.65,1.,smoothstep(.07,.35,optics.z));
-  return vec4(mix(vec3(.78,.84,.90),vec3(1.,.995,.98),clamp(sunlight,0.,1.))
-    *cloudLight*sunlight,overviewAlpha*opacity);
+  vec2 warp=vec2(noiseAt(point*.0017+.21),noiseAt(point*.0013+.64))-.5;
+  vec2 p=point+warp*41.;
+  vec2 threads=streaks(p,optics.xy);
+  float cell=noiseAt(p*.014+.32);
+  float buoyancy=clamp((.24*form.y+form.z)*(.4+1.7*optics.z),0.,1.);
+  float detail=mix(.72*threads.x+.28*threads.y,cell,buoyancy);
+  // Once several fragments fall in a pixel, use their projected area. At
+  // country scale the resolved model bands carry most of the contrast.
+  float resolved=smoothstep(.035,.52,overviewPixel);
+  float fragments=mix(1.-smoothstep(.04,.65,amount),1.,buoyancy);
+  float breakup=mix(fragments,.13*buoyancy,resolved);
+  float footprint=mix(amount,cloudFootprint(point,amount,form,optics.xy,overviewPixel),breakup);
+  float transmission=1.-(diagnostic ? attenuation.b : attenuation.r);
+  float pathScale=max(.08,1.+(detail-.51)*(1.5+buoyancy))*cloudDetail;
+  float opacity=footprint*(1.-pow(clamp(transmission,0.,1.),max(.01,pathScale)));
+  // Estimate illumination of the optically dominant cloud top. Neighbour
+  // heights are in km and the offsets are in the same horizontal units.
+  vec2 toward=sun.xy*6.;
+  vec4 ahead=texture2D(overviewAttenuation,uv+toward*formUV.zw);
+  vec4 behind=texture2D(overviewAttenuation,uv-toward*formUV.zw);
+  float slope=(behind.a-ahead.a)*16./12.;
+  slope*=smoothstep(0.,.04,min(attenuation.a,min(ahead.a,behind.a)));
+  float direct=clamp(sun.z+slope*length(sun.xy),0.,1.);
+  float skyLight=mix(.84,.45+.48*sqrt(direct),solarLight);
+  float rollLight=threads.y-streaks(p+sun.xy*2.8,optics.xy).y;
+  float contrast=(.18+.48*buoyancy)*(detail-.51)+(.12*form.x+.52*buoyancy)*rollLight;
+  vec3 cloudColor=mix(vec3(.77,.84,.92),vec3(1.,.99,.97),.24+.65*attenuation.r);
+  return vec4(cloudColor*cloudLight*(skyLight+contrast),overviewAlpha*opacity);
 }
 // Distance to the exit on one axis, in physical kilometres. Branch before
 // division so near-parallel rays do not lose thin cloud paths to cancellation.
@@ -605,19 +719,22 @@ vec4 cloudPixel() {
     float h=clamp(cloudForm.y+(ink.z+t*travel.z)*cloudForm.z,0.,1.);
     float cover=cloudBox.w;
     if (hasAmount>.5) {
-      vec2 amount=nativeCover(amountUV.xy+xy*amountUV.zw);
-      if (amount.x<=0.) continue;
-      cover=min(cover,amount.y);
+      vec2 uv=amountUV.xy+xy*amountUV.zw;
+      if (any(lessThan(uv,vec2(0.))) || any(greaterThanEqual(uv,vec2(1.)))) continue;
+      vec4 native=texture2D(cloudAmount,(floor(uv*amountSize)+.5)/amountSize);
+      if (native.a<.5) continue;
+      vec2 amount=nativeCover(uv);
+      if (amount.x>0.) cover=min(cover,amount.y);
+      else cover=min(cover,texture2D(overviewAttenuation,formUV.xy+xy*formUV.zw).g);
     }
     if (cover<=0.) continue;
-    vec2 cell=hasAmount>.5 ? (amountUV.xy+xy*amountUV.zw)*amountSize : (origin+t*ray)/6.;
-    vec2 cloud=cloudSample(origin+t*ray,cell,h,cover);
-    float absorb=1.-exp(-cloud.x*min(path/8.,3.)*cloudDetail*alpha/max(.18,min(cloudBox.z,2.)));
+    vec2 cloud=cloudSample(origin+t*ray,h,cover);
+    float absorb=1.-exp(-cloud.x*(path/8.)*cloudDetail);
     light+=through*absorb*cloud.y;
     through*=1.-absorb;
     if (through<.015) break;
   }
   float opacity=1.-through;
   if (opacity<.004) discard;
-  return vec4(vec3(.94,.965,1.)*cloudLight*(light/opacity),opacity);
+  return vec4(vec3(.94,.965,1.)*cloudLight*(light/opacity),alpha*opacity);
 }`;
