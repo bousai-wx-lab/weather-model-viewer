@@ -391,24 +391,67 @@ function appearance(part) {
     Number.isFinite(part.angle) ? Math.sin(2*part.angle) : 0,extinction,shade];
 }
 
+// A geographic extinction field shared by every viewing distance. Each texel
+// contains the path integral in its altitude interval, including partial thin
+// decks. Interpolation in height and on the horizontal grid has no tile faces.
+const altitudeBins=64, atlasSide=8;
+const binHeight=i=>-500+24500*(.28*i/altitudeBins+.72*(i/altitudeBins)**2);
+function storeCloudProfile(volume,width,height,x,y,parts,values) {
+  values.fill(0);
+  for (const part of parts) {
+    const style=appearance(part);
+    const first=Math.max(0,Math.floor(altitudeBins*(Math.sqrt(.28**2+2.88*Math.max(0,(part.base+500)/24500))-.28)/1.44));
+    for (let k=first;k<altitudeBins && binHeight(k)<part.top;k++) {
+      const lo=binHeight(k), hi=binHeight(k+1);
+      const base=Math.max(lo,part.base), top=Math.min(hi,part.top);
+      if (top<=base) continue;
+      const h=clamp(((base+top)*.5-part.bottom)/Math.max(1,part.ceiling-part.bottom),0,1);
+      // A convective deck occupies its widest area below the domed top.
+      const rounded=clamp(style[1]+style[2],0,1);
+      const taper=1-rounded*(.62*h**3+.15*(1-h)**7);
+      const fraction=part.cover*taper*(top-base)/(hi-lo);
+      const extinction=fraction*style[6];
+      values[4*k]+=extinction;
+      values[4*k+1]+=fraction;
+      values[4*k+2]+=extinction*style[7]*(.60+.43*h);
+      values[4*k+3]+=extinction*clamp(style[1]+style[2],0,1);
+    }
+  }
+  for (let k=0;k<altitudeBins;k++) {
+    const sigma=values[4*k];
+    if (!sigma) continue;
+    const i=4*((y+(k>>3)*height)*width*atlasSide+x+(k%atlasSide)*width);
+    // Square-root encoding retains the weak signal at a moist fringe.
+    volume[i]=Math.round(255*Math.sqrt(clamp(sigma/24,0,1)));
+    volume[i+1]=Math.round(255*clamp(values[4*k+1],0,1));
+    volume[i+2]=Math.round(volume[i]*clamp(values[4*k+2]/sigma,0,1));
+    volume[i+3]=Math.round(volume[i]*clamp(values[4*k+3]/sigma,0,1));
+  }
+}
+
 // The cover mask uses every native Surface cell. The much slower diagnosis of
 // texture and lighting runs on a separate lattice and is linearly filtered.
 export async function cloudOverview(field, total, grid, covers, current=()=>true) {
-  if (!total || total.length!==grid[4]*grid[5]) return null;
-  const amount=new Uint8Array(total.length*4);
-  let valid=false;
-  for (let i=0;i<total.length;i++) {
+  grid=grid??[field.west,field.south,field.dx,field.dy,field.nx,field.ny];
+  const cellsInMap=grid[4]*grid[5];
+  const amount=new Uint8Array(cellsInMap*4);
+  let validCells=0;
+  for (let i=0;total?.length===cellsInMap && i<cellsInMap;i++) {
     if (!Number.isFinite(total[i]) || total[i]<0 || total[i]>100) continue;
-    amount[4*i]=Math.round(total[i]); amount[4*i+3]=255; valid=true;
+    amount[4*i]=Math.round(total[i]); amount[4*i+3]=255; validCells++;
   }
-  if (!valid) return null;
+  if (!validCells && !Object.keys(covers).length) return null;
   // Sample at upper-air spacing when possible. Use grid-aligned strides to
   // avoid shifting isolated signals between the close and overhead views.
-  const strideX=Math.max(1,Math.round(field.upperGrid[2]/field.dx),Math.ceil((field.nx-1)/256));
-  const strideY=Math.max(1,Math.round(field.upperGrid[3]/field.dy),Math.ceil((field.ny-1)/256));
+  const strideX=Math.max(1,Math.round(field.upperGrid[2]/field.dx),Math.ceil((field.nx-1)/255));
+  const strideY=Math.max(1,Math.round(field.upperGrid[3]/field.dy),Math.ceil((field.ny-1)/255));
   const width=Math.ceil((field.nx-1)/strideX)+1,height=Math.ceil((field.ny-1)/strideY)+1;
   const form=new Uint8Array(width*height*4), optics=new Uint8Array(form.length);
   const attenuation=new Uint8Array(form.length), motifs=new Uint8Array(form.length);
+  const volume=new Uint8Array(width*height*altitudeBins*4);
+  const profileScratch=new Float32Array(altitudeBins*4);
+  let volumeTop=0;
+  const volumeTypes=new Set();
   const cells=width*height, patterns=new Uint8Array(cells), shield=new Uint8Array(cells);
   const systems=new Uint8Array(cells),cores=new Uint8Array(cells), highAngle=new Float32Array(cells).fill(NaN);
   const lightRain=new Uint8Array(cells), ceilings=new Float32Array(cells);
@@ -422,6 +465,13 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
     for (let x=0;x<width;x++) {
       const i=Math.min(field.nx-1,x*strideX),j=Math.min(field.ny-1,y*strideY);
       const parts=field.sample(i,j);
+      if (parts.length) {
+        storeCloudProfile(volume,width,height,x,y,parts,profileScratch);
+        for (const part of parts) {
+          volumeTop=Math.max(volumeTop,part.top);
+          volumeTypes.add(cloudLabel(part));
+        }
+      }
       const cell=y*width+x, signature=[0,0,0,0];
       const values=Array(8).fill(0);
       let bestPattern=0;
@@ -583,7 +633,8 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
       maxCeiling=Math.max(maxCeiling,amount[k+1]*24000/255);
     }
   }
-  return {grid,amount,styleGrid,form,optics,attenuation,motifs,patterns,systems,maxCeiling};
+  return {grid,amount,styleGrid,form,optics,attenuation,motifs,patterns,systems,maxCeiling,volume,volumeTop,volumeTypes,
+    hasTotal:validCells>0,completeTotal:validCells===cellsInMap};
 }
 
 const cubeFaces=[[0,2,3,0,3,1],[4,5,7,4,7,6],[0,1,5,0,5,4],

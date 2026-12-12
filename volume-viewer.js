@@ -1,11 +1,11 @@
 import { patternNames } from './volume-cloud-patterns.js?v=satellite-forms';
-import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-column-depth';
+import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-ray-volume';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-column-depth';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-ray-volume';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -348,7 +348,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         entry('描画範囲の推定雲形 · '+([...cloudTypes].join('・') || '描画条件を満たす雲層なし'));
         if (data.missingCover.length) entry('雲量欠測 · '+data.missingCover.join('・'));
         entry('雲量・湿数・鉛直流・風から推定。立体表示では雲量・湿度が欠ける層を省略します。');
-        entry(data.overview ? '広域の雲の広がりはSurfaceの全雲量が基準です。雲量0%でも、湿潤な上昇層や地上飽和があれば薄い雲片を推定します。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
+        entry(data.overview?.hasTotal ? '広域の雲の広がりはSurfaceの全雲量が基準です。雲量0%でも、湿潤な上昇層や地上飽和があれば薄い雲片を推定します。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
         entry('「濃さ」100%でも、薄い層や湿潤・上昇の弱い部分は透けます。雲粒密度と個々の雲の位置は推定です。');
         entry('薄い上層雲では、雲層の風と200〜300 hPaの強風がそろうほど、風に沿った長い筋を描きます。');
         entry('地点の雲パターンは、風の鉛直シア・安定度・地形・Surface降水量などを使った推定です。');
@@ -402,7 +402,14 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   function buildLayer(id) {
     if (!grid || !layers[id].on) return;
     counts[id]=0;
-    if (id==='clouds') { cloudTypes.clear(); if (!data.cloudField) return; }
+    if (id==='clouds') {
+      cloudTypes.clear();
+      if (!data.cloudField) return;
+      if (data.overview?.volume) {
+        for (const label of data.overview.volumeTypes) cloudTypes.add(label);
+        return;
+      }
+    }
     if (id==='wind') { windStrata.clear(); seededHeight=get('height').valueAsNumber; }
     for (const band of scene?.bands ?? []) {
       if (!band.weather) continue;
@@ -615,7 +622,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         if (scene!==target || !dem) return;
         band.dem=dem; places.invalidate();
         uploadTerrain(index===0 ? 144 : 64);
-        if (layers.clouds.on && data?.cloudField) {
+        if (layers.clouds.on && data?.cloudStatus==='ready' && !data.overview?.volume) {
           graphics.upload('clouds',cloudGeometry(data.cloudField,g,inner,cloudTypes,band.terrainHeight),'TRIANGLES',index);
         }
         focusHeight();
