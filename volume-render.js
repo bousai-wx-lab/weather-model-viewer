@@ -1,4 +1,4 @@
-import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-visibility-v4';
+import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-banks-v5';
 import { atHeight, clamp, cameraPosition, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -212,9 +212,14 @@ float rollBands(vec2 p,vec2 normal,float spacing) {
   return line;
 }
 
+vec2 warpedPoint(vec2 p) {
+  vec2 warp=texture2D(cloudPattern,p*.0083+.13,-8.).ar-vec2(.5,.74);
+  return p+warp*vec2(1.35,.52);
+}
+
 // All distances here are physical kilometres. Reconstruct the displaced
 // profile BEFORE testing for empty space, including at the edges of cells.
-vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint,float nearby) {
+vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint,float nearby,float grouped,vec2 patternOffset) {
   float k=clamp(64.*(sqrt(.0784+2.88*max(0.,(z+.5)/24.5))-.28)/1.44-.5,0.,63.);
   float a=floor(k),b=min(63.,a+1.),f=fract(k);
   vec2 lo=sliceUV(uv,a),hi=sliceUV(uv,b);
@@ -227,7 +232,7 @@ vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint,float nearb
   if (bounds.a<.001) return vec3(0.);
   vec4 layer=mix(altitudeSlice(lo,a,z,lower),altitudeSlice(hi,b,z,upper),f);
   layer.yzw/=bounds.a;
-  if (layer.x<.00001 || layer.y<-.2 || layer.y>1.16) return vec3(0.);
+  if (layer.x<.00001 || (grouped<=0. && (layer.y<-.2 || layer.y>1.16))) return vec3(0.);
   float detail=1.-smoothstep(.20,1.25,footprint);
   float unresolved=smoothstep(.035,.55,footprint);
   float soften=max(unresolved,nearby);
@@ -245,10 +250,40 @@ vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint,float nearb
   float align=clamp(length(axis),0.,1.);
   axis/=max(.001,align);
   vec2 crossFlow=vec2(-axis.y,axis.x);
-  vec2 world=cloudOrigin+xy*vec2(cloudXScale,1.);
-  vec2 p=world-shift*vec2(cloudXScale,1.);
-  vec2 warp=texture2D(cloudPattern,p*.0083+.13,-8.).ar-vec2(.5,.74);
-  p+=warp*vec2(1.35,.52);
+  vec2 scale=vec2(cloudXScale,1.);
+  vec2 world=cloudOrigin+xy*scale;
+  vec2 sourcePoint=world-shift*scale;
+  // From above, the envelope of the moist layer carries the optical depth.
+  // Keep the wind-aligned ridges and shade the tops within each bank.
+  // Do not turn the small billows into separate opaque objects.
+  vec3 bankSample=vec3(0.);
+  if (grouped>0.) {
+    vec2 p=warpedPoint(sourcePoint+patternOffset*scale);
+    vec4 groups=texture2D(cloudPattern,p*.011+.29,-8.);
+    float variation=groups.a-.5;
+    float flow=0.;
+    if (align>.025) {
+      float ridges=wavePacket(p,crossFlow,mix(8.,45.,ice));
+      flow=align*(.13*ridges+alongWind(p*.014+.13,axis*.054)-.5);
+      if (motifs.w>.05) flow+=.18*motifs.w*wavePacket(p,axis,12.);
+    }
+    float swell=texture2D(cloudPattern,p*.032+.62,-8.).a-.5;
+    float envelope=.94*variation+.28*swell+flow;
+    float occupied=smoothstep(-.30,.30,envelope+.32*(cover-.5));
+    float spread=mix(.02,.44,max(sheet,cover));
+    float depth=mix(spread,2.-spread,occupied);
+    // The atlas already accounts for partial bins. Clipping them a second
+    // time at the ray midpoint makes rings along the edge of thin decks.
+    float crown=.43*envelope+.22*swell+.15*focus*(groups.r*groups.r-.5);
+    float light=clamp(.67+.17*clamp(h,0.,1.)+crown,.43,1.01);
+    // Taper a partially supported edge before a nearly overcast column's
+    // high optical depth can expose the outline of a single profile cell.
+    float support=smoothstep(0.,.64,bounds.a);
+    bankSample=vec3(layer.x*depth*support,light,0.);
+    if (grouped>=1.) return bankSample;
+  }
+  if (h<-.2 || h>1.16) return vec3(bankSample.x*grouped,bankSample.y,0.);
+  vec2 p=warpedPoint(sourcePoint);
   vec4 groups=texture2D(cloudPattern,p*.011+.29,-8.);
   float dry=1.-cover;
   float cells=clamp(focus*1.3+.78*dry+.32*max(motifs.x,motifs.y),0.,1.)*(1.-ice);
@@ -395,7 +430,9 @@ vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint,float nearb
     float occluder=billow((q+.29*toward)*vec3(.72,.72,1.25));
     shade+=.40*detail*fine*(bubble-occluder)*(.32+.68*cells);
   }
-  return vec3(layer.x*density,shade,walls);
+  float mass=mix(layer.x*density,bankSample.x,grouped);
+  float weight=grouped*bankSample.x/max(mass,.00001);
+  return vec3(mass,mix(shade,bankSample.y,weight),walls*(1.-weight));
 }
 vec4 atmosphericRay(vec2 ndc) {
   vec2 slope=ndc/lens;
@@ -436,6 +473,10 @@ vec4 atmosphericRay(vec2 ndc) {
   // visible column, or a ring of undersampled rays surrounds the centre.
   float steep=max(smoothstep(.24,.58,abs(ray.z)/max(.0001,metric*camera.w)),
     smoothstep(.62,.90,-ray.z));
+  float overhead=max(smoothstep(.54,.84,-ray.z),smoothstep(.62,1.04,camera.y)*smoothstep(.06,.38,-ray.z));
+  // Keep neighbouring heights of a bank lit by the same pattern even
+  // with a stretched vertical axis. Never shift forecast sampling or depth.
+  vec2 parallax=ray.xy*(max(0.,camera.w-1.)/max(.45,-ray.z));
   for (int i=0;i<192;i++) {
     float remaining=stop-t0;
     if (remaining<=0.) break;
@@ -480,7 +521,11 @@ vec4 atmosphericRay(vec2 ndc) {
     // Distance to this sample, never the zoom radius or the altitude AGL.
     float km=t*metric;
     float nearby=1.-smoothstep(.04,.72,km);
-    vec3 layer=shapedCloud(xy,z,styleUV,amount,max(ds*.4,t*pixelAngle),nearby);
+    float footprint=max(ds*.4,t*pixelAngle);
+    float clearance=eyeAltitude-z;
+    float grouped=overhead*smoothstep(.06,.92,clearance);
+    vec2 patternOffset=parallax*max(0.,z)*overhead*smoothstep(1.,max(3.,z+1.),clearance);
+    vec3 layer=shapedCloud(xy,z,styleUV,amount,footprint,nearby,grouped,patternOffset);
     if (layer.x<.00001) continue;
     float opticalDepth=-log(max(.001,1.-amount));
     float fade=cloudRange>0. ? 1.-smoothstep(.88,1.,km/cloudRange) : 1.;
@@ -488,7 +533,10 @@ vec4 atmosphericRay(vec2 ndc) {
     // occupied air in front of the terrain. A gap or a thin wisp stays clear.
     float extinction=(1.-column)*layer.x*opticalDepth*fade;
     float mist=nearby*smoothstep(.10,.82,extinction);
-    float loss=1.-exp(-ds*cloudDetail*(extinction+mist*15.));
+    // The column depth describes a vertical path. Height exaggeration
+    // must not thicken its edges along oblique rays in an overhead view.
+    float path=mix(ds,stepSize*abs(vertical)/camera.w,grouped);
+    float loss=1.-exp(-path*cloudDetail*(extinction+mist*15.));
     immersion+=transmission*loss*mist;
     // Estimate light through the actual neighbouring volume only on
     // reaching a visible surface. Limit the extra work to two taps per ray.
@@ -500,7 +548,7 @@ vec4 atmosphericRay(vec2 ndc) {
       vec2 style=styleUV+offset*formUV.zw;
       vec4 neighbor=texture2D(cloudAmount,(floor(probe*amountSize)+.5)/amountSize);
       float fraction=columnAmount(probe,style,neighbor);
-      float blocker=fraction>0. ? shapedCloud(xy+offset,z+depth*toward.z,style,fraction,.04,nearby).x : 0.;
+      float blocker=fraction>0. ? shapedCloud(xy+offset,z+depth*toward.z,style,fraction,.04,nearby,grouped,patternOffset).x : 0.;
       float tau=depth*blocker*cloudDetail*(-log(max(.001,1.-fraction)));
       float estimate=mix(.81+.30*exp(-tau),.72+.43*exp(-.94*tau),layer.z);
       illumination=mix(illumination,estimate,.78);
