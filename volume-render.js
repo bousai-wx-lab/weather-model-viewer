@@ -1,4 +1,4 @@
-import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-ray-volume';
+import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-moist-continuity';
 import { atHeight, clamp, cameraPosition, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -184,7 +184,7 @@ vec4 atmosphericRay(vec2 ndc) {
     float align=min(1.,length(orient))*max(optics.w,max(motif.z,.7*motif.w));
     if (align>.02) rank=mix(rank,fibreRank(q,normalize(windAxis(orient))),align);
     float total=reported && cell.r>.0 ? clamp(native.r*2.55/max(.001,native.a),0.,1.) : 0.;
-    vec4 attenuation=texture2D(overviewAttenuation,styleUV);
+    vec4 attenuation=attenuationAt(styleUV);
     float cover=reported ? min(layer.g,max(total,attenuation.g)) : layer.g;
     if (cover<=0.) continue;
     float cut=total>.001 ? native.b+max(0.,total-cover) : 1.-cover;
@@ -322,7 +322,7 @@ export function volumeGraphics(canvas) {
       [3,'cloudAmount',gl.RGBA,grid,overview.amount],
       [4,'overviewForm',gl.RGBA,styleGrid,overview.form],
       [5,'overviewOptics',gl.RGBA,styleGrid,overview.optics],
-      [6,'overviewAttenuation',gl.RGBA,styleGrid,overview.attenuation],
+      [6,'overviewAttenuation',gl.RGBA,[0,0,0,0,styleGrid[4],styleGrid[5]*2],overview.attenuation],
       [7,'overviewMotifs',gl.RGBA,styleGrid,overview.motifs],
     ]) {
       const texture=gl.createTexture(); columnTextures.push(texture);

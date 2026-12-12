@@ -45,7 +45,7 @@ function saturationDeficit(temperature, wet) {
 }
 
 function layerEvidence(column, base, top) {
-  let path=0, humidity=0, risingMoisture=0, corePath=0, risingCore=0;
+  let path=0, humidity=0, risingMoisture=0, corePath=0, risingCore=0, wetPath=0;
   for (let i=1;i<column.profile.length;i++) {
     const a=column.profile[i-1], b=column.profile[i];
     const floor=Math.max(a.height,base), roof=Math.min(b.height,top);
@@ -55,7 +55,8 @@ function layerEvidence(column, base, top) {
     for (const offset of [.211325,.788675]) {
       const f=(floor+(roof-floor)*offset-a.height)/(b.height-a.height);
       const mix=(x,y)=>x+(y-x)*f;
-      const deficit=saturationDeficit(mix(a.temperature,b.temperature),mix(a.wet,b.wet));
+      const wet=mix(a.wet,b.wet);
+      const deficit=saturationDeficit(mix(a.temperature,b.temperature),wet);
       if (!Number.isFinite(deficit)) continue;
       const moist=Math.exp(-Math.pow(deficit/.19,1.45));
       const core=Math.exp(-Math.pow(deficit/.075,1.6));
@@ -64,10 +65,13 @@ function layerEvidence(column, base, top) {
       const dz=(roof-floor)*.5;
       path+=dz; humidity+=dz*moist; risingMoisture+=dz*moist*lift;
       corePath+=dz*core; risingCore+=dz*core*lift;
+      const dry=clamp(wet/3,0,1);
+      wetPath+=dz*(1-dry*dry*(3-2*dry));
     }
   }
   return {moist:path ? humidity/path : 0, lifted:path ? risingMoisture/path : 0,
-    core:path ? corePath/path : 0, coreLift:path ? risingCore/path : 0, corePath, path};
+    core:path ? corePath/path : 0, coreLift:path ? risingCore/path : 0, corePath, path,
+    gapFill:wetPath/Math.max(300,path)};
 }
 
 export function cloudEnvelopes(column, covers, model) {
@@ -447,7 +451,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
   const strideY=Math.max(1,Math.round(field.upperGrid[3]/field.dy),Math.ceil((field.ny-1)/255));
   const width=Math.ceil((field.nx-1)/strideX)+1,height=Math.ceil((field.ny-1)/strideY)+1;
   const form=new Uint8Array(width*height*4), optics=new Uint8Array(form.length);
-  const attenuation=new Uint8Array(form.length), motifs=new Uint8Array(form.length);
+  const attenuation=new Uint8Array(form.length*2), motifs=new Uint8Array(form.length);
   const volume=new Uint8Array(width*height*altitudeBins*4);
   const profileScratch=new Float32Array(altitudeBins*4);
   let volumeTop=0;
@@ -455,6 +459,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
   const cells=width*height, patterns=new Uint8Array(cells), shield=new Uint8Array(cells);
   const systems=new Uint8Array(cells),cores=new Uint8Array(cells), highAngle=new Float32Array(cells).fill(NaN);
   const lightRain=new Uint8Array(cells), ceilings=new Float32Array(cells);
+  const wetLayers=new Array(cells);
   let slice=performance.now();
   for (let y=0;y<height;y++) {
     if (performance.now()-slice>16) {
@@ -473,6 +478,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
         }
       }
       const cell=y*width+x, signature=[0,0,0,0];
+      wetLayers[cell]=parts.filter(part=>!part.inferred && !part.scattered && part.gapFill>0);
       const values=Array(8).fill(0);
       let bestPattern=0;
       let sum=0,transmission=1,clearReported=1,clearInferred=1;
@@ -547,6 +553,29 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
         1-clearInferred, clearInferred<1 ? (1-inferredTransmission)/(1-clearInferred) : 0,
         weightedTop/sum/16000
       ].map(v=>Math.round(255*clamp(v,0,1))),offset);
+    }
+  }
+  // Fill micro-gaps only inside horizontally connected, overlapping moist layers.
+  // Store this weight below the optical data to keep the same texture unit count.
+  for (let y=0;y<height;y++) for (let x=0;x<width;x++) {
+    const cell=y*width+x;
+    if (!wetLayers[cell].length) continue;
+    const neighbors=[];
+    if (x+1<width) neighbors.push(cell+1);
+    if (y+1<height) neighbors.push(cell+width);
+    for (const near of neighbors) {
+      let fill=0;
+      for (const a of wetLayers[cell]) for (const b of wetLayers[near]) {
+        if (a.band!==b.band) continue;
+        const overlap=Math.min(a.top,b.top)-Math.max(a.base,b.base);
+        const fraction=overlap/Math.min(a.top-a.base,b.top-b.base);
+        fill=Math.max(fill,Math.min(a.gapFill,b.gapFill)*fraction);
+      }
+      const weight=Math.round(255*fill);
+      for (const k of [cell,near]) {
+        const offset=form.length+4*k;
+        attenuation[offset]=Math.max(attenuation[offset],weight);
+      }
     }
   }
   const styleGrid=[field.west,field.south,field.dx*strideX,
@@ -796,6 +825,14 @@ uniform vec2 amountSize;
 uniform float solarLight;
 uniform float hasAmount, overviewAlpha, overviewPixel, columnAngle, eyeAltitude;
 
+vec2 attenuationUV(vec2 uv,float tile) {
+  float halfRow=.5/profileSize.y;
+  return vec2(uv.x,.5*(clamp(uv.y,halfRow,1.-halfRow)+tile));
+}
+vec4 attenuationAt(vec2 uv) {
+  return texture2D(overviewAttenuation,attenuationUV(uv,0.));
+}
+
 float columnWeight(vec2 uv) {
   float top=texture2D(cloudAmount,uv).g*24.;
   return columnAngle*smoothstep(top+.35,top+1.65,eyeAltitude);
@@ -970,10 +1007,11 @@ vec4 columnPixel() {
   vec2 uv=formUV.xy+localPoint*formUV.zw;
   float column=columnWeight(nativeUV);
   if (column<=0.) return vec4(0.);
-  vec4 attenuation=texture2D(overviewAttenuation,uv);
+  vec4 attenuation=attenuationAt(uv);
   bool diagnostic=cover.x<=0.;
   float amount=diagnostic ? attenuation.g : cover.y;
   if (amount<=0.) return vec4(0.);
+  float fill=diagnostic ? 0. : texture2D(overviewAttenuation,attenuationUV(uv,1.)).r;
   vec4 form=texture2D(overviewForm,uv),optics=texture2D(overviewOptics,uv);
   optics.xy=2.*optics.xy-1.;
   vec2 point=cloudOrigin+localPoint*vec2(cloudXScale,1.);
@@ -995,13 +1033,13 @@ vec4 columnPixel() {
   float resolved=smoothstep(.035,.52,overviewPixel);
   vec4 motifs=texture2D(overviewMotifs,uv);
   float relief=patternRelief(point,motifs,optics.xy,form.w);
-  detail+=.45*relief;
+  detail=mix(detail,.5,.7*fill)+.45*relief*(1.-fill);
   // The broad native field sets the area. Retain subcell breaks and a
   // continuous depth variation even in extensive ice layers.
   float mask=diagnostic ? cloudFootprint(point,amount,form,optics.xy,overviewPixel)
     : reportedFootprint(point,nativeUV,cover.x,optics.xy,max(jet,max(motifs.z,.7*motifs.w)));
-  float footprint=mix(mask,amount,.08+.87*resolved);
-  footprint=clamp(footprint+1.2*amount*(1.-amount)*relief,0.,1.);
+  float footprint=mix(mask,amount,mix(.08+.87*resolved,1.,fill));
+  footprint=clamp(footprint+(1.-fill)*1.2*amount*(1.-amount)*relief,0.,1.);
   float transmission=1.-(diagnostic ? attenuation.b : attenuation.r);
   float contrastDepth=mix(2.2,3.5,clamp(form.x+jet,0.,1.));
   float pathScale=exp((detail-.50)*contrastDepth)*cloudDetail;
@@ -1009,14 +1047,15 @@ vec4 columnPixel() {
   // Estimate illumination of the optically dominant cloud top. Neighbour
   // heights are in km and the offsets are in the same horizontal units.
   vec2 toward=sun.xy*6.;
-  vec4 ahead=texture2D(overviewAttenuation,uv+toward*formUV.zw);
-  vec4 behind=texture2D(overviewAttenuation,uv-toward*formUV.zw);
+  vec4 ahead=attenuationAt(uv+toward*formUV.zw);
+  vec4 behind=attenuationAt(uv-toward*formUV.zw);
   float slope=(behind.a-ahead.a)*16./12.;
   slope*=smoothstep(0.,.04,min(attenuation.a,min(ahead.a,behind.a)));
   float direct=clamp(sun.z+slope*length(sun.xy),0.,1.);
   float skyLight=mix(.84,.45+.48*sqrt(direct),solarLight);
   float rollLight=threads.y-streaks(p+sun.xy*2.8,optics.xy).y;
-  float contrast=(.18+.48*buoyancy+.25*jet)*(detail-.51)+alignment*(.12*form.x+.52*buoyancy)*rollLight;
+  float contrast=(.18+.48*buoyancy+.25*jet)*(detail-.51)
+    +alignment*(.12*form.x+.52*buoyancy)*rollLight*(1.-.65*fill);
   vec3 cloudColor=mix(vec3(.77,.84,.92),vec3(1.,.99,.97),.24+.65*attenuation.r);
   return vec4(cloudColor*cloudLight*(skyLight+contrast),overviewAlpha*column*opacity);
 }
