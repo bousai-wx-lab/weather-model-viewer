@@ -1,4 +1,4 @@
-import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=satellite-forms';
+import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-column-depth';
 import { atHeight, clamp, cameraPosition, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -168,7 +168,7 @@ export function volumeGraphics(canvas) {
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error('3D描画を初期化できません。');
   gl.useProgram(program);
   const attrs = ['position','color','extra','symbol','auxiliary','material','optics','motifs'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','cloudOrigin','cloudXScale','cloudEye','cloudLight','cloudDetail','cloudPattern','cloudAmount','overviewForm','overviewOptics','overviewAttenuation','overviewMotifs','amountUV','amountSize','formUV','overviewAlpha','hasAmount','overviewPixel']
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','cloudOrigin','cloudXScale','cloudEye','cloudLight','cloudDetail','cloudPattern','cloudAmount','overviewForm','overviewOptics','overviewAttenuation','overviewMotifs','amountUV','amountSize','formUV','overviewAlpha','hasAmount','overviewPixel','columnAngle','eyeAltitude']
     .map(k => [k,gl.getUniformLocation(program,k)]));
   let cloudTexture;
   function bindCloudTexture() {
@@ -195,7 +195,7 @@ export function volumeGraphics(canvas) {
     const {grid,styleGrid}=overview;
     gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
     for (const [unit,name,format,dims,pixels] of [
-      [3,'cloudAmount',gl.LUMINANCE_ALPHA,grid,overview.amount],
+      [3,'cloudAmount',gl.RGBA,grid,overview.amount],
       [4,'overviewForm',gl.RGBA,styleGrid,overview.form],
       [5,'overviewOptics',gl.RGBA,styleGrid,overview.optics],
       [6,'overviewAttenuation',gl.RGBA,styleGrid,overview.attenuation],
@@ -304,11 +304,12 @@ export function volumeGraphics(canvas) {
     if (!grid) return;
     const eye=cameraPosition(view);
     const ease=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
-    const columnBlend=overview && layers.clouds.on
-      ? ease((eye.altitude-15000)/6500)*ease((view.pitch-.52)/.66) : 0;
-    gl.uniform1f(uniforms.overviewAlpha,columnBlend*layers.clouds.opacity);
+    const columnAngle=overview && layers.clouds.on ? ease((view.pitch-.52)/.66) : 0;
+    gl.uniform1f(uniforms.columnAngle,columnAngle);
+    gl.uniform1f(uniforms.eyeAltitude,eye.altitude/1000);
+    gl.uniform1f(uniforms.overviewAlpha,columnAngle>0 ? layers.clouds.opacity : 0);
     gl.uniform1f(uniforms.hasAmount,overview ? 1 : 0);
-    if (columnBlend>0) gl.uniform1f(uniforms.overviewPixel,2*view.distance/
+    if (columnAngle>0) gl.uniform1f(uniforms.overviewPixel,2*view.distance/
       (view.lens*height*overview.grid[3]*KM_LAT));
     if (layers.clouds.on) {
       bindCloudTexture();
@@ -410,7 +411,7 @@ export function volumeGraphics(canvas) {
     for (const layer of ['freezing','wet','clouds','wind','windMotion','rain']) {
       const style=layers[layer==='windMotion' ? 'wind' : layer];
       if (!style?.on || (layer==='windMotion' && !style.markers)) continue;
-      if (layer==='clouds' && columnBlend>=1) continue;
+      if (layer==='clouds' && columnAngle===1 && eye.altitude>=overview.maxCeiling+1650) continue;
       gl.uniform1f(uniforms.clock,layer==='windMotion' ? windClock : clock);
       for (let i=bands.length-1;i>=0;i--) {
         if (!bands[i].weather) continue;
@@ -418,7 +419,7 @@ export function volumeGraphics(canvas) {
         if (layer==='clouds') {
           const g=bands[i].grid;
           gl.uniform3f(uniforms.cloudEye,(eye.point[0]-g.lon)*g.kx,(eye.point[1]-g.lat)*KM_LAT,eye.altitude/1000);
-          draw(layer,10,style.opacity*(1-columnBlend));
+          draw(layer,10,style.opacity);
         } else if (layer==='wind') draw(layer,1,style.opacity);
         else if (layer==='windMotion') draw(layer,6,style.opacity,3);
         else if (layer==='rain') draw(layer,4,style.opacity,14);
