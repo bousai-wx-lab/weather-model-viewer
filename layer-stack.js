@@ -1,4 +1,4 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, isMoistureTemperature, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=rain-snow-bands';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, isMoistureTemperature, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=omega-ascent-red';
 import {
   contourSettings, EDITABLE_LAYER_COLORS, hasHighlightedContours, highlightedContourLegend, isHighlightedContour,
 } from './overlays.js?v=upper-moisture';
@@ -981,7 +981,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (entry.kind === 'pressure-stamps') return '高・低気圧の中心';
     if (entry.kind === 'barbs') return '短5・長10・旗50 kt';
     if (entry.field === 'wet_area') return 'T−Td < 3 ℃ · 露点に近いほど白';
-    if (entry.field === 'omega') return 'Pa/s · 負が上昇、正が下降';
+    if (entry.field === 'omega') return 'Pa/s · 赤系は上昇（負）、青系は下降（正）';
     if (entry.contourSettings) {
       const step = (entry.contourInterval ?? entry.contourSettings.interval) + ' ' + entry.contourSettings.unit + '間隔';
       if (isHighlightedContour(entry.kind)) {

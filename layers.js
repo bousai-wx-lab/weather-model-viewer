@@ -111,7 +111,7 @@ export const ELEMENTS = {
   },
   omega: {
     name: '鉛直速度', unit: 'Pa/s', scale: 100, digits: 2, extendsBelow: true,
-    colors: ['#3455a0', '#487ccc', '#6aaddc', '#a4d0e1', '#e5e4e1', '#e5b894', '#d98963', '#c3614f', '#a54248'],
+    colors: ['#a54248', '#c3614f', '#d98963', '#e5b894', '#e5e4e1', '#a4d0e1', '#6aaddc', '#487ccc', '#3455a0'],
     limits: [-3, -2, -1, -.5, -.2, .2, .5, 1, 2],
   },
   vorticity: {
