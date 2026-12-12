@@ -596,6 +596,12 @@ function storeCloudProfile(volume,shape,bounds,width,height,x,y,parts,column,val
   let columnDepth=0;
   for (const part of parts) {
     const roll=cappedRoll(part,column);
+    // A break in a stratiform deck does not imply a field of small cumuli.
+    // Encode layer continuity even in weak ascent or after ascent has ceased.
+    // Preserve organised bands, and let a separately diagnosed core protrude.
+    const stratiform=part.type===St || part.type===As || part.type===Ns || part.type===Cs;
+    const continuity=part.fog ? 1 : stratiform ? (part.wave || roll ? .47 : .84)
+      : part.type===Ci || part.uncertain ? .38 : 0;
     const embedded=turret && part.top>turret.base && part.base<turret.base+turret.depth
       ? clamp((part.cover-.62)/.22,0,1)*clamp((part.outerLift-.12)/.50,0,1) : 0;
     const [axisX,axisY]=roll ? [roll.x,roll.y] : organisation(part,column);
@@ -636,7 +642,7 @@ function storeCloudProfile(volume,shape,bounds,width,height,x,y,parts,column,val
       values[n+1]+=extinction*h;
       // Signed response. Broad ascent flattens a deck where a local
       // core is absent, while a resolved peak keeps its own shape.
-      const sheet=clamp((part.broadLift||0)*2.4,0,1)*clamp(1-core/.08,0,1);
+      const sheet=Math.max(continuity,clamp((part.broadLift||0)*2.4,0,1)*clamp(1-core/.08,0,1));
       // The separate column map retains the tower even when the
       // surrounding moist layer is stratiform. Sparse cloud, missing
       // neighbours and unrelated upper-level sheets add no background.

@@ -1,4 +1,4 @@
-import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-turrets-v3';
+import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-visibility-v4';
 import { atHeight, clamp, cameraPosition, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -131,7 +131,7 @@ float thermal(vec3 v,vec3 centre,vec3 radii) {
   return (1.-length((v-centre)/radii))*min(radii.x,radii.z);
 }
 float towerMask(vec2 p,float t,float depth,float size,float cover,float bubble,
-                float buds,float fray,float erosion,out float edge) {
+                float buds,float fray,float softness,out float edge) {
   // Use the closest of four independently offset roots. Every camera
   // sees the same sites. Their number is independent of the MSM grid.
   float spacing=1.86*size;
@@ -188,11 +188,13 @@ float towerMask(vec2 p,float t,float depth,float size,float cover,float bubble,
   body=max(body,thermal(v,vec3(-.69*r,.24*r,.34*tall),vec3(.61*r,.58*r,.27*tall)));
   body=max(body,thermal(v,vec3(.37*r,-.48*r,.53*tall),vec3(.61*r,.50*r,.29*tall)));
   body=max(body,thermal(v,vec3(.04*r,-.42*r,neck+.76*cap),vec3(.38*r,.35*r,.45*cap)));
-  float skin=sqrt(size)*(.115*(bubble-.46)+.17*(buds-.45)+.108*(fray-.44)+.069*erosion);
+  // Keep the domes in the same place. Only their mixing layer widens
+  // at close range or when a pixel spans a significant part of a dome.
+  float skin=sqrt(size)*(.115*(bubble-.46)+.14*(buds-.45)+.065*(fray-.44));
   float silhouette=body+skin;
-  edge=smoothstep(-.04,.13,silhouette);
-  float sides=smoothstep(.0,.048,second-best);
-  return smoothstep(-.045,.052,silhouette)*smoothstep(-.02,.055,t)*sides;
+  edge=smoothstep(-.04-softness,.13+softness,silhouette);
+  float sides=mix(1.,smoothstep(.0,.048,second-best),1.-smoothstep(.02,.19,softness));
+  return smoothstep(-.045-softness,.052+softness,silhouette)*smoothstep(-.02,.055,t)*sides;
 }
 
 // Resolve shallow capped streets as broken trains of small cumuli.
@@ -212,7 +214,7 @@ float rollBands(vec2 p,vec2 normal,float spacing) {
 
 // All distances here are physical kilometres. Reconstruct the displaced
 // profile BEFORE testing for empty space, including at the edges of cells.
-vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint) {
+vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint,float nearby) {
   float k=clamp(64.*(sqrt(.0784+2.88*max(0.,(z+.5)/24.5))-.28)/1.44-.5,0.,63.);
   float a=floor(k),b=min(63.,a+1.),f=fract(k);
   vec2 lo=sliceUV(uv,a),hi=sliceUV(uv,b);
@@ -227,6 +229,8 @@ vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint) {
   layer.yzw/=bounds.a;
   if (layer.x<.00001 || layer.y<-.2 || layer.y>1.16) return vec3(0.);
   float detail=1.-smoothstep(.20,1.25,footprint);
+  float unresolved=smoothstep(.035,.55,footprint);
+  float soften=max(unresolved,nearby);
   float h=layer.y;
   float regime=(255.*layer.z-128.)/127.;
   float focus=smoothstep(.03,.48,regime);
@@ -250,24 +254,17 @@ vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint) {
   float cells=clamp(focus*1.3+.78*dry+.32*max(motifs.x,motifs.y),0.,1.)*(1.-ice);
   sheet*=1.-ice;
   cells*=1.-.90*sheet;
-  // A narrow root feeding successively displaced, round, overlapping
-  // lobes. The finer octave also cuts pockets out of the flanks.
+  // Use the same field at every magnification. Only keep fine lobes
+  // where convective structure is supported, and attenuate subpixel
+  // detail before it can split a connected bank into isolated specks.
   vec3 q=vec3(p,z);
-  // Decouple the coarse and fine billow lattices. Break up the margins at
-  // tens of metres without turning every forecast grid point into a tower.
   q.xy=mat2(.8,.6,-.6,.8)*q.xy;
-  q+=.18*(texture2D(cloudPattern,p*.093+.4,-8.).arb-vec3(.5,.74,.32));
+  float fine=(1.-sheet)*(1.-ice)*(1.-soften);
   float bubble=billow(q*vec3(.72,.72,1.25));
-  float buds=billow(q*vec3(1.94,1.94,2.65)+vec3(0.,4.1,.5));
-  float fray=billow(q*vec3(5.1,5.1,5.9)+vec3(.41,.7,.3));
-  float scallop=.53*bubble+.28*buds+.19*fray;
-  float nearEdge=1.-smoothstep(.03,.15,footprint);
-  float erosion=0.;
-  if (nearEdge>.01) {
-    // Small wisps erode the same volume from any direction.
-    erosion=nearEdge*(.68*billow(q*vec3(11.,11.,14.))+
-      .32*billow(q*vec3(22.,22.,25.)+.35)-.47);
-  }
+  float buds=mix(bubble,billow(q*vec3(1.94,1.94,2.65)+vec3(0.,4.1,.5)),fine);
+  float fray=mix(buds,billow(q*vec3(5.1,5.1,5.9)+vec3(.41,.7,.3)),fine*.55);
+  float scallop=mix(.46,.53*bubble+.28*buds+.19*fray,
+    (1.-.92*sheet)*(1.-.78*ice)*(1.-.65*soften));
   float stem=groups.r*groups.r;
   float head=billow(q*vec3(.44,.44,.69)+vec3(0.,0.,.4));
   float tuft=mix(bubble,head,.32);
@@ -305,7 +302,7 @@ vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint) {
   level+=.065*thick*(1.-ice);
   level-=.073*(1.-smoothstep(.06,.24,amount))*(1.-ice);
   level+=.08*focus+.035*smoothstep(.55,.8,amount)*(1.-ice);
-  float rough=clamp(cells+.34*align,0.,1.);
+  float rough=clamp(cells+.34*align,0.,1.)*(1.-sheet)*(1.-.75*soften);
   float top=mix(.82+.51*(textureValue-.5)+.29*(scallop-.5),
     .09+.54*stem+.41*tuft+.55*(scallop-.45),cells);
   top+=.18*align*row+.12*(fray-.45)*rough;
@@ -316,20 +313,26 @@ vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint) {
   float turret=stem-.54*dz*dz+.49*(tuft-.46)+.29*(buds-.45)+.17*(fray-.42);
   float plume=smoothstep(.55,.70,turret)*smoothstep(.1,.75,focus)*(1.-ice);
   top=mix(top,1.,plume);
-  top=mix(top,.86+.16*(groups.a-.5),sheet);
+  // Low rolling relief belongs to the deck itself: move its top without
+  // punching clear holes through the layer at every lobe minimum.
+  float swell=.88*(texture2D(cloudPattern,p*.028+.62,-8.).a-.5)
+    +.12*(head-.45)+.16*row;
+  top=mix(top,.86+.26*(groups.a-.5)+.30*swell,sheet);
   top=clamp(top,.09,1.);
-  h+=rough*(.093*(.5-fray)-.047*erosion);
-  textureValue+=erosion*(.06+.13*rough);
+  h+=rough*.058*(.5-fray);
   float base=.035+.08*rough*(.65-buds)+.075*ice*row;
   // Fine ice bands may shear apart into streamers while retaining a broad shield.
   top-=ice*.18*(1.-smoothstep(.41,.77,textureValue));
   base+=.14*ice*(1.-smoothstep(.41,.77,textureValue));
-  float crown=smoothstep(-.042,.057,top-h);
-  float shapeMask=smoothstep(level-.039,level+.039,textureValue+.18*cells*(scallop-.48)
+  float rim=.045+.055*unresolved+.10*nearby;
+  float crown=smoothstep(-rim,rim,top-h);
+  float shapeMask=smoothstep(level-rim,level+rim,textureValue+.18*cells*(scallop-.48)
     -.075*rough*max(0.,h-.52)+.05*focus);
-  float broadMask=smoothstep(level-.09,level+.09,groups.a+.09*(scallop-.5));
+  // Soft, contiguous layers can retain long bands and broad openings.
+  float bankValue=mix(groups.a,textureValue,.68*align)+.07*swell;
+  float broadMask=smoothstep(level-.13-rim,level+.13+rim,bankValue);
   shapeMask=mix(shapeMask,broadMask,sheet);
-  float filled=max(shapeMask,plume)*crown*smoothstep(-.045,.045,h-base);
+  float filled=max(shapeMask,plume)*crown*smoothstep(-rim,rim,h-base);
   // Separate weakly ascending cloud above the thermals from the
   // rooted population. Keep any anvil at the top of deep convection.
   vec4 columnCore=cloudMap(source,1.);
@@ -349,12 +352,13 @@ vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint) {
       float drift=mix(.95,.62,smoothstep(.12,.86,columnCore.z));
       vec2 root=world-shift*vec2(cloudXScale,1.)*(drift+.26*relativeHeight);
       float broad=smoothstep(2.25,5.8,thickness);
-      float small=0.,large=0.,rim=0.;
-      if (broad<1.) small=towerMask(root,t,thickness,1.,amount,bubble,buds,fray,erosion,crownDepth);
-      if (broad>0.) large=towerMask(root,t,thickness,3.3,amount,bubble,buds,fray,erosion,rim);
+      float softness=.16*nearby+min(.28,.45*footprint);
+      float small=0.,large=0.,largeDepth=0.;
+      if (broad<1.) small=towerMask(root,t,thickness,1.,amount,bubble,buds,fray,softness,crownDepth);
+      if (broad>0.) large=towerMask(root,t,thickness,3.3,amount,bubble,buds,fray,softness,largeDepth);
       float body=mix(small,large,broad);
       body*=1.-smoothstep(.97,1.06,t);
-      crownDepth=mix(crownDepth,rim,broad);
+      crownDepth=mix(crownDepth,largeDepth,broad);
       // Retain a stratiform background in widespread and embedded rain.
       float bank=smoothstep(.62,.95,amount)*(.16+.56*sheet);
       // Small, separate condensations in the lowest part of the layer.
@@ -366,30 +370,32 @@ vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint) {
   if(mixedDepth>.22 && align>.04 && layer.w>.95) {
     capped=smoothstep(.2,.6,mixedDepth)*smoothstep(.04,.58,align)*(1.-walls);
     float ridge=rollBands(p,crossFlow,clamp(5.4*mixedDepth,3.9,11.));
-    vec2 uvPatch=p*.075+.25;
+    vec2 uvPatch=p*.044+.25;
     vec2 along=axis*.027;
     float patch=.58*texture2D(cloudPattern,uvPatch,-8.).r
       +.21*(texture2D(cloudPattern,uvPatch+along,-8.).r+texture2D(cloudPattern,uvPatch-along,-8.).r);
-    float chain=.16*ridge+.52*(patch*patch-.50)+.63*(scallop-.44)+.54*(groups.a-.5);
-    float puff=smoothstep(.22-.40*amount,.34-.40*amount,chain);
+    float chain=.21*ridge+.42*(patch*patch-.50)+.31*(scallop-.44)+.58*(groups.a-.5);
+    float puff=smoothstep(.22-.40*amount-rim,.34-.40*amount+rim,chain);
     float crest=.38+.28*patch+.38*chain+.26*(scallop-.43);
     puff*=smoothstep(-.05,.10,h)*(1.-smoothstep(crest-.12,crest+.1,h));
     filled=mix(filled,puff,capped);
   }
-  filled*=smoothstep(-.02,.03,layer.y)*(1.-smoothstep(.97,1.02,layer.y));
+  float fringe=.025+min(.2,layer.w*.105)*nearby;
+  filled*=smoothstep(-fringe,fringe,layer.y)*(1.-smoothstep(1.-fringe,1.+fringe,layer.y));
   float density=mix(1.,filled*(1.48+.55*focus)/max(.20,amount),detail);
   density*=mix(1.,.57+1.5*smoothstep(.33,.73,textureValue),ice);
   density*=mix(1.,.58,ice)*clamp(1.+.32*(layer.w-2.),1.,2.6);
   density*=1.+walls*(1.50+1.85*relativeHeight)+.18*capped;
   float shade=clamp(.45+.46*h+.29*(scallop-.43)+.18*(textureValue-.5)+.10*ice,.35,1.04);
+  shade+=sheet*.21*swell;
   shade=mix(shade,.42+.50*relativeHeight+.14*crownDepth+.13*(scallop-.5),walls);
-  if (density>.001 && detail>.1) {
+  if (density>.001 && detail>.1 && fine>.01) {
     vec3 toward=mix(vec3(-.54,.33,.76),sun,solarLight);
     toward.xy=mat2(.8,.6,-.6,.8)*toward.xy;
     float occluder=billow((q+.29*toward)*vec3(.72,.72,1.25));
-    shade+=.45*detail*(bubble-occluder)*(.45+.55*cells);
+    shade+=.40*detail*fine*(bubble-occluder)*(.32+.68*cells);
   }
-  return vec3(layer.x*density,shade+.15*rough*erosion,walls);
+  return vec3(layer.x*density,shade,walls);
 }
 vec4 atmosphericRay(vec2 ndc) {
   vec2 slope=ndc/lens;
@@ -420,12 +426,16 @@ vec4 atmosphericRay(vec2 ndc) {
   // Reserve close samples for the first few km at all height scales.
   float phase=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
   float t0=start;
-  float transmission=1.;
+  float transmission=1.,immersion=0.;
   float illumination=1.;
   float nextLight=.94;
   vec3 light=vec3(0.);
   float daylight=mix(1.,.76+.24*sqrt(max(0.,sun.z)),solarLight)*cloudLight;
-  float steep=smoothstep(.24,.58,abs(ray.z)/max(.0001,metric*camera.w));
+  // With exaggerated heights the edges of a nadir image can have a
+  // shallow physical angle. Still distribute the samples over the whole
+  // visible column, or a ring of undersampled rays surrounds the centre.
+  float steep=max(smoothstep(.24,.58,abs(ray.z)/max(.0001,metric*camera.w)),
+    smoothstep(.62,.90,-ray.z));
   for (int i=0;i<192;i++) {
     float remaining=stop-t0;
     if (remaining<=0.) break;
@@ -435,10 +445,18 @@ vec4 atmosphericRay(vec2 ndc) {
     // A high, steep view must still resolve a thin cirrus deck and shallow
     // fragments near the ground. Do not consume the steps in empty air.
     float grazing=max(dt,remaining/max(1.,budget*(1.+.0005*budget*budget)));
-    float stepSize=min(remaining,mix(grazing,max(.042/metric,(stop-start)/191.),steep));
-    if (cloudRange>0. && cloudRange<=5.) stepSize=min(remaining,max(.012/metric,(stop-start)/191.));
+    float stepSize=min(remaining,mix(grazing,max(.042/metric,remaining/budget),steep));
+    if (cloudRange>0. && cloudRange<=5.) stepSize=min(remaining,max(.012/metric,remaining/budget));
+    // Resolve entry and exit even when a horizontal ray has hundreds of
+    // kilometres left. Keep the same total sample budget at grazing angles.
+    float fromEye=t0*metric;
+    float closeStep=(.014+.16*fromEye)/metric;
+    stepSize=mix(min(stepSize,closeStep),stepSize,smoothstep(.18,.66,fromEye));
     if (i==191) stepSize=remaining;
-    float t=t0+stepSize*(.18+.64*fract(phase+float(i)*.618034));
+    // Use coherent midpoints for resolved steps. Strong independent
+    // jitter makes even a smooth horizontal layer look like point sprites.
+    float jitter=.11*smoothstep(.22,1.2,stepSize*metric);
+    float t=t0+stepSize*(.5+jitter*(fract(phase+float(i)*.618034)-.5));
     t0+=stepSize;
     vec3 v=eye+ray*t;
     float u=radius+v.z, eq=meridian.y*u-meridian.x*v.y;
@@ -459,11 +477,19 @@ vec4 atmosphericRay(vec2 ndc) {
     if (amount<=0.) continue;
     float vertical=dot(ray,normalize(vec3(v.xy,u)));
     float ds=stepSize*sqrt(max(.00001,1.-vertical*vertical*(1.-1./(camera.w*camera.w))));
-    vec3 layer=shapedCloud(xy,z,styleUV,amount,max(ds*.4,t*pixelAngle));
+    // Distance to this sample, never the zoom radius or the altitude AGL.
+    float km=t*metric;
+    float nearby=1.-smoothstep(.04,.72,km);
+    vec3 layer=shapedCloud(xy,z,styleUV,amount,max(ds*.4,t*pixelAngle),nearby);
     if (layer.x<.00001) continue;
     float opticalDepth=-log(max(.001,1.-amount));
-    float fade=cloudRange>0. ? 1.-smoothstep(.88,1.,t*metric/cloudRange) : 1.;
-    float loss=1.-exp(-ds*cloudDetail*(1.-column)*layer.x*opticalDepth*fade);
+    float fade=cloudRange>0. ? 1.-smoothstep(.88,1.,km/cloudRange) : 1.;
+    // Unresolved droplets scatter light locally. Only integrate through
+    // occupied air in front of the terrain. A gap or a thin wisp stays clear.
+    float extinction=(1.-column)*layer.x*opticalDepth*fade;
+    float mist=nearby*smoothstep(.10,.82,extinction);
+    float loss=1.-exp(-ds*cloudDetail*(extinction+mist*15.));
+    immersion+=transmission*loss*mist;
     // Estimate light through the actual neighbouring volume only on
     // reaching a visible surface. Limit the extra work to two taps per ray.
     if (transmission*(1.-loss)<nextLight) {
@@ -474,18 +500,20 @@ vec4 atmosphericRay(vec2 ndc) {
       vec2 style=styleUV+offset*formUV.zw;
       vec4 neighbor=texture2D(cloudAmount,(floor(probe*amountSize)+.5)/amountSize);
       float fraction=columnAmount(probe,style,neighbor);
-      float blocker=fraction>0. ? shapedCloud(xy+offset,z+depth*toward.z,style,fraction,.04).x : 0.;
+      float blocker=fraction>0. ? shapedCloud(xy+offset,z+depth*toward.z,style,fraction,.04,nearby).x : 0.;
       float tau=depth*blocker*cloudDetail*(-log(max(.001,1.-fraction)));
       float estimate=mix(.81+.30*exp(-tau),.72+.43*exp(-.94*tau),layer.z);
       illumination=mix(illumination,estimate,.78);
       nextLight=nextLight>.9 ? .48 : 0.;
     }
-    float shade=clamp(layer.y*illumination,.31,1.07);
+    float shade=mix(clamp(layer.y*illumination,.31,1.07),.86+.08*layer.y,mist);
     light+=transmission*loss*daylight*shade*vec3(.94,.965,1.);
     transmission*=1.-loss;
     if (transmission<.012) break;
   }
-  return vec4(light,1.-transmission);
+  // In dense fog the usual display transparency would leave the
+  // distant ground visible. Preserve both endpoints of the opacity slider.
+  return vec4(light,1.-transmission)*alpha*(1.+immersion*(1.-alpha));
 }
 
 void main() {
@@ -871,7 +899,7 @@ export function volumeGraphics(canvas) {
     function drawAtmosphere() {
       const image=cloudTarget(canvas.clientWidth,canvas.clientHeight);
       const key=[terrainRevision,view.lon,view.lat,view.pitch,view.yaw,view.focusHeight,view.distance,view.near,
-        view.exaggeration,view.lens,layers.clouds.density,cloudRange,...(view.sun??[])].join('/');
+        view.exaggeration,view.lens,layers.clouds.density,layers.clouds.opacity,cloudRange,...(view.sun??[])].join('/');
       if (image.key!==key || image.field!==overview) {
         gl.bindFramebuffer(gl.FRAMEBUFFER,image.frame);
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,image.depth);
@@ -904,7 +932,7 @@ export function volumeGraphics(canvas) {
         gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
         gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D,shapeTexture);
         gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D,boundsTexture);
-        drawScreen(12);
+        drawScreen(12,layers.clouds.opacity);
         gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D,opticsTexture);
         gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D,formTexture);
         gl.activeTexture(gl.TEXTURE0);
@@ -915,7 +943,7 @@ export function volumeGraphics(canvas) {
       gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,image.cloud);
-      drawScreen(13,layers.clouds.opacity);
+      drawScreen(13);
       gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
       gl.enable(gl.DEPTH_TEST);
     }
