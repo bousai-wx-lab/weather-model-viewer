@@ -2070,14 +2070,18 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=contour-settings');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=lcl-clouds');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'),
     async (key, run, end, signal) => (await archiveModule()).crossSectionFields(key, run, end, signal, { fullColumn:true }),
     async (key, run, end) => (await archiveModule()).upperSnowFrame(key, run, end),
     municipalityAt, geographicNames, loadAmedasStations);
+  const model=pane.model, key=pane.modelKey;
   volumeViewer.open({ key: pane.modelKey, run: pane.model.run, index: pane.index,
     frames: pane.timeFrames, label: MODEL[pane.modelKey].label, formatTime: jst,
-    point: pane.map.pin, geometry: mapGeometry });
+    point: pane.map.pin, geometry: mapGeometry,
+    loadClouds: (end,grid) => model.grid?.every((v,i)=>Math.abs(v-grid[i])<1e-8)
+      ? cloudsAtTime(model,key,end)
+      : archiveModule().then(m=>m.weatherCloudFrame(key,model.run,end)) });
 });
 
 curveButton.addEventListener('click', () => {

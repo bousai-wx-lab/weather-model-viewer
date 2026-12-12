@@ -27,8 +27,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 92584,
-      "sha256": "3f75f8f4909c99d55110084efcdf937fc00f11acb19ad42267fcb35dfe573c90",
+      "bytes": 92813,
+      "sha256": "2a5fe214567a2dbb60eb54ddf6a502396acaa985b2709bb5a35513f1715ecdea",
       "mime_type": "text/javascript"
     },
     {
@@ -99,8 +99,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 84133,
-      "sha256": "b57978e8b69293ec64eb2f3b206fc2f6b82f7b011c2bc86bde7a7fafb115c132",
+      "bytes": 84705,
+      "sha256": "489e2e963078df1800210ca6cd0229724494fea129827ede24db96b2910217ea",
       "mime_type": "text/html"
     },
     {
@@ -171,8 +171,8 @@
     },
     {
       "path": "release-allowlist.json",
-      "bytes": 4241,
-      "sha256": "ad2ab430f990a873907edf63b77543a9334c94312b5c10bef6742a8beeb15728",
+      "bytes": 4265,
+      "sha256": "73b17c1584a4cedc990a11f317c27e0bc9c12959692977e41b84b6064ab40ad1",
       "mime_type": "application/json"
     },
     {
@@ -195,8 +195,8 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 6772,
-      "sha256": "dde7ad6208b00ab2096351900214d5ec24c9ef3d34e1988378057ff96a8d6a2d",
+      "bytes": 6792,
+      "sha256": "e70fbd12ec2dad6065510effd9c7a4adcd5151638be2e9dd0b7373a436276784",
       "mime_type": "text/x-python"
     },
     {
@@ -260,6 +260,12 @@
       "mime_type": "text/javascript"
     },
     {
+      "path": "volume-clouds.js",
+      "bytes": 17895,
+      "sha256": "4d687a78ea40f21503713e318fa3633296b9edb8d5dceb4ade5a9f4c9a2e33b0",
+      "mime_type": "text/javascript"
+    },
+    {
       "path": "volume-data.js",
       "bytes": 14790,
       "sha256": "be5f449028676e55b836e36a3054f377225fbd0b1dc5b655281af7f26411e905",
@@ -279,14 +285,14 @@
     },
     {
       "path": "volume-render.js",
-      "bytes": 23823,
-      "sha256": "e841c1d829e5f84b87ea2c7b039afd3a3c5f0a24a4982740f2edf785966067b6",
+      "bytes": 27283,
+      "sha256": "782b0cdf27e05e177528e2729bfa301eeace61a75e7b85b83df2237b1656acc4",
       "mime_type": "text/javascript"
     },
     {
       "path": "volume-viewer.js",
-      "bytes": 43149,
-      "sha256": "b487d447903488166fb76b0e389c362212d44cf5ca4bc532502a45a1419656b3",
+      "bytes": 46011,
+      "sha256": "a11a629ef94d953401d96d436740b1280059d86cc35cc1a9d684c6d5be1b2250",
       "mime_type": "text/javascript"
     }
   ]

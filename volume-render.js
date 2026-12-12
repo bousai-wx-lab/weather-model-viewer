@@ -1,11 +1,15 @@
-import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
+import { cloudLobeTexture, cloudShader } from './volume-clouds.js?v=lcl-clouds';
+import { atHeight, clamp, cameraPosition, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
 
 const vertex = `
 attribute vec3 position, color;
 attribute vec4 extra;
-attribute float symbol, pace;
+attribute float symbol;
+attribute vec3 auxiliary;
+varying vec4 cloudBox;
+varying vec3 cloudForm;
 uniform vec4 camera; // yaw, pitch, view radius in km, vertical exaggeration
 uniform vec2 originDelta, radiansPerKm, meridian, lens, clip, extent;
 varying vec2 localPoint;
@@ -37,7 +41,7 @@ void main() {
   glyph = symbol;
   float verticalWind=0.;
   if (kind == 6.) {
-    float f = fract(clock*pace - extra.w);
+    float f = fract(clock*auxiliary.x - extra.w);
     if (f >= symbol) { gl_Position = vec4(2.,2.,2.,1.); return; }
     float fraction=f/symbol;
     p += extra.xyz*fraction;
@@ -53,6 +57,8 @@ void main() {
   gl_PointSize = clamp(pixels*camera.z/max(gl_Position.w,camera.z*.25),1.,100.);
   distanceFade = clamp(2.15*camera.z/max(camera.z*.25,gl_Position.w),.12,1.);
   ink = color; elapsed = extra.x;
+  cloudBox = extra; cloudForm = auxiliary;
+  if (kind == 10.) elapsed = p.z*.001;
   if (kind == 6.) {
     // Fixed screen-space diameter keeps close passes from covering the map.
     gl_PointSize = pixels*mix(.75,1.,distanceFade);
@@ -81,9 +87,11 @@ uniform vec2 innerCenter, innerExtent;
 varying vec2 localPoint;
 varying vec3 ink;
 varying float elapsed, glyph, distanceFade;
+${cloudShader}
 void main() {
   float a = alpha;
   if (all(lessThan(abs(localPoint-innerCenter),innerExtent))) discard;
+  if (kind == 10.) { gl_FragColor=cloudPixel(); return; }
   vec3 pigment=ink;
   if (kind == 6.) {
     vec3 glow = elapsed > .01 ? vec3(1.,.388,.322) : elapsed < -.01 ? vec3(.282,.600,1.) : vec3(.329,.875,.525);
@@ -152,9 +160,24 @@ export function volumeGraphics(canvas) {
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error('3D描画を初期化できません。');
   gl.useProgram(program);
-  const attrs = ['position','color','extra','symbol','pace'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight']
+  const attrs = ['position','color','extra','symbol','auxiliary'].map(k => gl.getAttribLocation(program,k));
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','cloudOrigin','cloudXScale','cloudEye','cloudLight','cloudDetail','cloudPattern']
     .map(k => [k,gl.getUniformLocation(program,k)]));
+  let cloudTexture;
+  function bindCloudTexture() {
+    gl.activeTexture(gl.TEXTURE2);
+    if (!cloudTexture) {
+      const {pixels,size}=cloudLobeTexture();
+      cloudTexture=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,cloudTexture);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.LUMINANCE,size,size,0,gl.LUMINANCE,gl.UNSIGNED_BYTE,pixels);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    } else gl.bindTexture(gl.TEXTURE_2D,cloudTexture);
+    gl.uniform1i(uniforms.cloudPattern,2);
+    gl.activeTexture(gl.TEXTURE0);
+  }
   const textures = new Map();
   const anisotropy=gl.getExtension('EXT_texture_filter_anisotropic');
   function setBasemap(image, band=0) {
@@ -177,20 +200,53 @@ export function volumeGraphics(canvas) {
     gl.generateMipmap(gl.TEXTURE_2D);
   }
   const buffers = new Map();
+  const uintIndices=gl.getExtension('OES_element_index_uint');
+  function disposeBatch(batch) {
+    gl.deleteBuffer(batch.buffer);
+    if (batch.indices) gl.deleteBuffer(batch.indices);
+  }
+  // Only the box order changes when the camera turns; the cloud vertices
+  // and the weather diagnostics stay on the GPU and CPU respectively.
+  function drawCloudBoxes(batch,view) {
+    const sector=[Math.round(view.yaw*12),Math.round(view.pitch*12),view.exaggeration].join('/');
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,batch.indices);
+    if (batch.sector!==sector) {
+      const dx=-Math.sin(view.yaw)*Math.cos(view.pitch),dy=Math.cos(view.yaw)*Math.cos(view.pitch);
+      const dz=-Math.sin(view.pitch)*view.exaggeration/1000;
+      for (const box of batch.boxes) box.depth=dx*box.x+dy*box.y+dz*box.z;
+      batch.boxes.sort((a,b)=>b.depth-a.depth);
+      let offset=0;
+      for (const box of batch.boxes) for (let k=0;k<36;k++) batch.order[offset++]=box.start+k;
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,batch.order,gl.DYNAMIC_DRAW);
+      batch.sector=sector;
+    }
+    gl.drawElements(gl.TRIANGLES,batch.count,batch.order.BYTES_PER_ELEMENT===2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT,0);
+  }
   function clear() {
-    for (const { buffer } of buffers.values()) gl.deleteBuffer(buffer);
+    for (const batch of buffers.values()) disposeBatch(batch);
     buffers.clear();
     for (const texture of textures.values()) gl.deleteTexture(texture);
     textures.clear();
   }
   function upload(layer, vertices, mode, band=0) {
     const name=band+'/'+layer;
-    const stride=layer==='windMotion' ? 12 : 11;
-    if (buffers.has(name)) gl.deleteBuffer(buffers.get(name).buffer);
+    const stride=layer==='clouds' ? 14 : layer==='windMotion' ? 12 : 11;
+    if (buffers.has(name)) disposeBatch(buffers.get(name));
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
     gl.bufferData(gl.ARRAY_BUFFER,vertices instanceof Float32Array ? vertices : new Float32Array(vertices),gl.STATIC_DRAW);
-    buffers.set(name,{ buffer, stride, count: vertices.length / stride, mode: gl[mode] });
+    const batch={buffer,stride,count:vertices.length/stride,mode:gl[mode]};
+    if (layer==='clouds' && batch.count && (batch.count<=65536 || uintIndices)) {
+      batch.indices=gl.createBuffer();
+      batch.order=batch.count<=65536 ? new Uint16Array(batch.count) : new Uint32Array(batch.count);
+      batch.boxes=[];
+      for (let start=0;start<batch.count;start+=36) {
+        const k=start*stride;
+        batch.boxes.push({start,x:vertices[k]+vertices[k+6]/2,y:vertices[k+1]+vertices[k+7]/2,
+          z:vertices[k+2]+vertices[k+8]*500,depth:0});
+      }
+    }
+    buffers.set(name,batch);
   }
   function render(view, grid, layers, clock, bands, windClock, lineClock) {
     const ratio = Math.min(devicePixelRatio || 1, 2);
@@ -239,9 +295,9 @@ export function volumeGraphics(canvas) {
         gl.enableVertexAttribArray(attrs[i]);
         gl.vertexAttribPointer(attrs[i],size,gl.FLOAT,false,batch.stride*4,[0,12,24,40][i]);
       });
-      if (batch.stride===12) {
+      if (batch.stride>11) {
         gl.enableVertexAttribArray(attrs[4]);
-        gl.vertexAttribPointer(attrs[4],1,gl.FLOAT,false,48,44);
+        gl.vertexAttribPointer(attrs[4],batch.stride-11,gl.FLOAT,false,batch.stride*4,44);
       } else {
         gl.disableVertexAttribArray(attrs[4]);
         gl.vertexAttrib1f(attrs[4],0);
@@ -249,7 +305,8 @@ export function volumeGraphics(canvas) {
       gl.uniform1f(uniforms.kind,kind);
       gl.uniform1f(uniforms.alpha,alpha);
       gl.uniform1f(uniforms.pixels,pixels * ratio);
-      gl.drawArrays(batch.mode,0,batch.count);
+      if (batch.indices) drawCloudBoxes(batch,view);
+      else gl.drawArrays(batch.mode,0,batch.count);
     };
     if (!bands?.length) return;
     selectBand(bands[0]);
@@ -280,14 +337,23 @@ export function volumeGraphics(canvas) {
     gl.disable(gl.POLYGON_OFFSET_FILL);
     draw('buildings',8,1);
     gl.depthMask(false);
-    for (const layer of ['freezing','wet','wind','windMotion','rain']) {
+    for (const layer of ['freezing','wet','clouds','wind','windMotion','rain']) {
       const style=layers[layer==='windMotion' ? 'wind' : layer];
-      if (!style.on || (layer==='windMotion' && !style.markers)) continue;
+      if (!style?.on || (layer==='windMotion' && !style.markers)) continue;
+      if (layer==='clouds') bindCloudTexture();
       gl.uniform1f(uniforms.clock,layer==='windMotion' ? windClock : clock);
       for (let i=bands.length-1;i>=0;i--) {
         if (!bands[i].weather) continue;
         selectBand(bands[i]);
-        if (layer==='wind') draw(layer,1,style.opacity);
+        if (layer==='clouds') {
+          const g=bands[i].grid, eye=cameraPosition(view);
+          gl.uniform3f(uniforms.cloudEye,(eye.point[0]-g.lon)*g.kx,(eye.point[1]-g.lat)*KM_LAT,eye.altitude/1000);
+          gl.uniform2f(uniforms.cloudOrigin,(g.lon-135)*91,(g.lat-36)*KM_LAT);
+          gl.uniform1f(uniforms.cloudXScale,91/g.kx);
+          gl.uniform1f(uniforms.cloudLight,view.sun ? .48+.52*daylight : 1);
+          gl.uniform1f(uniforms.cloudDetail,style.density);
+          draw(layer,10,style.opacity);
+        } else if (layer==='wind') draw(layer,1,style.opacity);
         else if (layer==='windMotion') draw(layer,6,style.opacity,3);
         else if (layer==='rain') draw(layer,4,style.opacity,14);
         else draw(layer,3,style.opacity*(layer==='wet' ? .72 : 1));

@@ -1,18 +1,20 @@
+import { cloudGeometry, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=lcl-clouds';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=volume-map-layers';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=lcl-clouds';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
   wind: ['風の流線', ['#63d8f4','#ff994c'], ['弱風','強風'], .95],
   rain: ['降水粒子（推定）', phases.colors, phases.labels, .92],
   wet: ['湿数', ['#c6dde8'], ['湿潤域'], .36],
+  clouds: ['推定雲（十種雲形）', [], [], .88],
   freezing: ['フリージングレベル', ['#ff979e'], ['0 ℃面'], .24],
 };
-const modes = { wind: 'LINES', rain: 'POINTS', wet: 'TRIANGLES', freezing: 'TRIANGLES' };
+const modes = { wind: 'LINES', rain: 'POINTS', wet: 'TRIANGLES', clouds: 'TRIANGLES', freezing: 'TRIANGLES' };
 const initialView = { yaw: 0, pitch: .18, radius: 6, mode: 'eye', lens: 1.65 };
 const tokyoBayView = { lon: 139.86, lat: 35.56, yaw: .84, pitch: .19, height: 500 };
 const deg = 180 / Math.PI;
@@ -36,6 +38,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   let redraw = false, cameraReadoutPending = false;
   let recenterTimer = 0;
   const counts = {};
+  const cloudTypes=new Set();
   const windStrata=new Set();
   let seededHeight;
   const minRadius=.12;
@@ -336,9 +339,20 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       });
     }
     if (layers.wet.on) entry('湿数 '+get('threshold').value+' ℃以下');
+    if (layers.clouds.on) {
+      const status=data?.cloudStatus;
+      if (status==='loading') entry('推定雲 · 層別雲量を取得中…');
+      else if (status==='unavailable') entry('推定雲 · この時刻の層別雲量を取得できません');
+      else if (status==='ready') {
+        entry('描画範囲の推定雲形 · '+([...cloudTypes].join('・') || '描画条件を満たす雲層なし'));
+        if (data.missingCover.length) entry('雲量欠測 · '+data.missingCover.join('・'));
+        entry('雲量・湿数・鉛直流・風から推定。雲片や晴れ間の位置は模式表示。雲量・湿度が欠ける層は省略。');
+        entry('地表から1 km以内の雲底は地上パーセルのLCL。飽和時は霧を含みます。');
+      }
+    }
     if (layers.freezing.on) entry('気温 0 ℃の面');
     for (const [id,style] of Object.entries(layers)) {
-      if (grid && style.on && !counts[id]) entry(id==='rain' && !data.ground.precipitation ? 'この時刻の降水量データなし' : definitions[id][0]+'：表示範囲に該当データなし');
+      if (id!=='clouds' && grid && style.on && !counts[id]) entry(id==='rain' && !data.ground.precipitation ? 'この時刻の降水量データなし' : definitions[id][0]+'：表示範囲に該当データなし');
     }
   }
   async function prepareGroundPhase() {
@@ -353,15 +367,41 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     fields.groundPhaseStatus=fields.groundPhase ? 'ready' : 'unavailable';
     buildLayer('rain'); legend(); refresh();
   }
+  async function prepareClouds() {
+    const fields=data;
+    if (!layers.clouds.on || !fields || fields.cloudStatus) return;
+    fields.cloudStatus='loading'; legend();
+    try {
+      const raw=await context.loadClouds(time.value,fields.surfaceGrid);
+      if (data!==fields || !dialog.open) return;
+      const cover={};
+      fields.missingCover=[];
+      for (const [i,key] of coverKeys.entries()) {
+        const values=raw[key];
+        if (values?.length===fields.surfaceGrid[4]*fields.surfaceGrid[5] && values.some(v=>v>=0 && v<=100)) {
+          cover[key]=Float32Array.from(values,v=>v>=0 && v<=100 ? v : NaN);
+        } else fields.missingCover.push(['下層','中層','上層'][i]);
+      }
+      if (!Object.keys(cover).length) throw new Error('missing cover');
+      fields.cloudField=estimateClouds(fields,context.key,cover);
+      fields.cloudStatus='ready';
+      buildLayer('clouds'); readout();
+    } catch {
+      if (fields!==data || !dialog.open) return;
+      fields.cloudStatus='unavailable';
+    }
+    legend(); refresh();
+  }
   function buildLayer(id) {
     if (!grid || !layers[id].on) return;
     counts[id]=0;
+    if (id==='clouds') { cloudTypes.clear(); if (!data.cloudField) return; }
     if (id==='wind') { windStrata.clear(); seededHeight=get('height').valueAsNumber; }
     for (const band of scene?.bands ?? []) {
       if (!band.weather) continue;
-      const vertices=weatherGeometry(id,band.grid,layers[id],data.levels,get('threshold').valueAsNumber,band.inner,view.mode==='eye' ? view.focusHeight : NaN);
+      const vertices=id==='clouds' ? cloudGeometry(data.cloudField,band.grid,band.inner,cloudTypes,band.terrainHeight) : weatherGeometry(id,band.grid,layers[id],data.levels,get('threshold').valueAsNumber,band.inner,view.mode==='eye' ? view.focusHeight : NaN);
       const primary=id==='wind' ? vertices.lines : vertices;
-      counts[id]+=primary.length/11;
+      counts[id]+=primary.length/(id==='clouds' ? 14 : 11);
       graphics.upload(id,primary,modes[id],band.index);
       if (id==='wind') {
         for (const layer of vertices.seeded.keys()) windStrata.add(layer);
@@ -406,6 +446,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     box.onchange=()=>{
       layers[id].on=box.checked;
       if (box.checked) { editor.value=id; showStyle(); buildLayer(id); }
+      if (id==='clouds' && box.checked) {
+        if (data?.cloudStatus==='unavailable') data.cloudStatus=undefined;
+        void prepareClouds();
+      }
       if (id==='rain' && box.checked) {
         if (data?.groundPhaseStatus==='unavailable') data.groundPhaseStatus=undefined;
         void prepareGroundPhase();
@@ -446,7 +490,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   for (const key of ['opacity','density']) get(key).oninput=()=>{
     layers[editor.value][key]=get(key).valueAsNumber/100;
     get(key+'-out').value=get(key).value+'%';
-    if (key==='density') buildLayer(editor.value);
+    if (key==='density' && editor.value!=='clouds') buildLayer(editor.value);
     legend(); refresh();
   };
   get('threshold').onchange=()=>{
@@ -486,6 +530,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       if (layers.wet.on) {
         const wet=atHeight(c,z,'wet');
         if (Number.isFinite(wet)) readings.push('湿数 '+wet.toFixed(1)+' ℃');
+      }
+      if (layers.clouds.on && data.cloudField) {
+        const level=surfaceLcl(c);
+        if (Number.isFinite(level)) readings.push('地上パーセルLCL 地上 '+format(level-c.height)+' m');
       }
       if (z>c.top) readings.push('上層データ範囲外');
     }
@@ -544,6 +592,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         if (scene!==target || !dem) return;
         band.dem=dem; places.invalidate();
         uploadTerrain(index===0 ? 144 : 64);
+        if (layers.clouds.on && data?.cloudField) {
+          graphics.upload('clouds',cloudGeometry(data.cloudField,g,inner,cloudTypes,band.terrainHeight),'TRIANGLES',index);
+        }
         focusHeight();
         if (index===0) {uploadBuildings();readout();}
         else readCameraHeight();
@@ -936,7 +987,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       showStyle();
       windClock=0;
       lineClock=0;
-      void prepareGroundPhase();
+      void prepareGroundPhase(); void prepareClouds();
       cameraChanged(); rebuild(); message('');
       get('model').textContent=context.label+(fields.interpolated?' · 上層は時間補間':'');
     } catch (error) {
