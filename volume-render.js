@@ -1,4 +1,4 @@
-import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-banks-v5';
+import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-angle-v6';
 import { atHeight, clamp, cameraPosition, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -279,7 +279,13 @@ vec3 shapedCloud(vec2 xy,float z,vec2 uv,float cover,float footprint,float nearb
     // Taper a partially supported edge before a nearly overcast column's
     // high optical depth can expose the outline of a single profile cell.
     float support=smoothstep(0.,.64,bounds.a);
-    bankSample=vec3(layer.x*depth*support,light,0.);
+    // The atlas stores the fraction of the column in each height bin,
+    // including partial bins. At overview scale, multiplying by support
+    // and the individual billows again punches holes in a continuous deck.
+    float aggregate=max(distantColumn,1.-detail);
+    float bankDepth=mix(depth*support,1.,aggregate);
+    float bankLight=mix(light,.65+.15*clamp(h,0.,1.)+.16*envelope,aggregate);
+    bankSample=vec3(layer.x*bankDepth,bankLight,0.);
     if (grouped>=1.) return bankSample;
   }
   if (h<-.2 || h>1.16) return vec3(bankSample.x*grouped,bankSample.y,0.);
@@ -473,6 +479,9 @@ vec4 atmosphericRay(vec2 ndc) {
   // visible column, or a ring of undersampled rays surrounds the centre.
   float steep=max(smoothstep(.24,.58,abs(ray.z)/max(.0001,metric*camera.w)),
     smoothstep(.62,.90,-ray.z));
+  // From outside the atmosphere the entry is already far from the eye.
+  // Budget the full interval, including the lowest, thinnest layers.
+  steep=max(steep,smoothstep(1.,12.,start*metric));
   float overhead=max(smoothstep(.54,.84,-ray.z),smoothstep(.62,1.04,camera.y)*smoothstep(.06,.38,-ray.z));
   // Keep neighbouring heights of a bank lit by the same pattern even
   // with a stretched vertical axis. Never shift forecast sampling or depth.
@@ -512,7 +521,7 @@ vec4 atmosphericRay(vec2 ndc) {
     if (any(lessThan(uv,vec2(0.))) || any(greaterThanEqual(uv,vec2(1.)))) continue;
     vec4 cell=texture2D(cloudAmount,(floor(uv*amountSize)+.5)/amountSize);
     bool reported=cell.a>.5;
-    float column=reported ? columnWeight(uv)*distantColumn : 0.;
+    float column=reported && columnAngle.y>0. ? columnWeight(uv,styleUV)*distantColumn : 0.;
     if (column>=.999) continue;
     float amount=columnAmount(uv,styleUV,cell);
     if (amount<=0.) continue;
@@ -523,7 +532,9 @@ vec4 atmosphericRay(vec2 ndc) {
     float nearby=1.-smoothstep(.04,.72,km);
     float footprint=max(ds*.4,t*pixelAngle);
     float clearance=eyeAltitude-z;
-    float grouped=overhead*smoothstep(.06,.92,clearance);
+    // Keep some coherent bank shading on distant oblique rays without
+    // losing the relief of the volume as the view approaches the horizon.
+    float grouped=mix(overhead,1.,.5*distantColumn)*smoothstep(.06,.92,clearance);
     vec2 patternOffset=parallax*max(0.,z)*overhead*smoothstep(1.,max(3.,z+1.),clearance);
     vec3 layer=shapedCloud(xy,z,styleUV,amount,footprint,nearby,grouped,patternOffset);
     if (layer.x<.00001) continue;
@@ -533,9 +544,9 @@ vec4 atmosphericRay(vec2 ndc) {
     // occupied air in front of the terrain. A gap or a thin wisp stays clear.
     float extinction=(1.-column)*layer.x*opticalDepth*fade;
     float mist=nearby*smoothstep(.10,.82,extinction);
-    // The column depth describes a vertical path. Height exaggeration
-    // must not thicken its edges along oblique rays in an overhead view.
-    float path=mix(ds,stepSize*abs(vertical)/camera.w,grouped);
+    // Undo the height scale, but retain the inclined length through a
+    // bank. Projecting onto the vertical erased the extra path on tilt.
+    float path=mix(ds,stepSize/camera.w,grouped);
     float loss=1.-exp(-path*cloudDetail*(extinction+mist*15.));
     immersion+=transmission*loss*mist;
     // Estimate light through the actual neighbouring volume only on
@@ -839,13 +850,18 @@ export function volumeGraphics(canvas) {
     const ease=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
     const cloudRange=layers.clouds.range || 0;
     gl.uniform1f(uniforms.cloudRange,cloudRange);
-    const columnAngle=overview?.hasTotal && layers.clouds.on && !cloudRange ? ease((view.pitch-1.18)/.30) : 0;
     const distantColumn=ease((view.distance/view.lens-100)/190);
+    // A broad view needs a gradual handoff from the reported column to
+    // the altitude-resolved volume. Keep the near and range-limited views.
+    const transition=.30+.29*distantColumn;
+    const projectColumns=overview?.hasTotal && layers.clouds.on && !cloudRange;
+    const columnAngle=projectColumns ? ease(1+(view.pitch-1.48)/transition) : 0;
+    const residualAngle=projectColumns ? Math.max(columnAngle,distantColumn*ease((view.pitch-.5)/.55)) : 0;
     gl.uniform1f(uniforms.distantColumn,distantColumn);
     gl.uniform1f(uniforms.pixelAngle,2/(canvas.clientHeight*view.lens));
-    gl.uniform1f(uniforms.columnAngle,columnAngle);
+    gl.uniform2f(uniforms.columnAngle,columnAngle,residualAngle);
     gl.uniform1f(uniforms.eyeAltitude,eye.altitude/1000);
-    gl.uniform1f(uniforms.overviewAlpha,columnAngle>0 ? layers.clouds.opacity : 0);
+    gl.uniform1f(uniforms.overviewAlpha,residualAngle>0 ? layers.clouds.opacity : 0);
     gl.uniform1f(uniforms.hasAmount,overview ? 1 : 0);
     if (layers.clouds.on) {
       bindCloudTexture();

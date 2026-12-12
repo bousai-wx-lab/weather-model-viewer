@@ -990,16 +990,27 @@ varying vec4 cloudMotifs;
 uniform vec4 amountUV, formUV;
 uniform vec2 amountSize;
 uniform float solarLight;
-uniform float hasAmount, overviewAlpha, columnAngle, eyeAltitude, distantColumn;
+uniform float hasAmount, overviewAlpha, eyeAltitude, distantColumn;
+uniform vec2 columnAngle; // located cover, residual with no diagnosed height
 
 vec4 cloudMap(vec2 uv,float row) {
   vec2 edge=.5/profileSize;
   vec2 p=clamp(uv,edge,1.-edge);
   return texture2D(overviewMotifs,vec2(p.x,.5*(row+p.y)));
 }
-float columnWeight(vec2 uv) {
-  float top=texture2D(cloudAmount,uv).g*24.;
-  return columnAngle*smoothstep(top+.35,top+1.65,eyeAltitude);
+// Use the same share in the projection and its volume complement.
+// Where a profile cannot locate the reported cover there is no volume
+// to take over. Fade that fraction later without inventing an altitude.
+float columnWeight(vec2 uv,vec2 styleUV) {
+  vec4 mapped=texture2D(cloudAmount,uv);
+  float top=mapped.g*24.;
+  float weight=columnAngle.x;
+  if (columnAngle.y>weight) {
+    float located=texture2D(overviewAttenuation,styleUV).b;
+    float support=clamp(located*mapped.a/max(.001,mapped.r*2.55),0.,1.);
+    weight=mix(columnAngle.y,weight,support);
+  }
+  return weight*smoothstep(top+.35,top+1.65,eyeAltitude);
 }
 
 // A missing native total is distinct from a reported clear cell.
@@ -1127,7 +1138,7 @@ vec4 columnPixel() {
   vec4 cell=texture2D(cloudAmount,(floor(nativeUV*amountSize)+.5)/amountSize);
   if (cell.a<.5) return vec4(0.);
   vec2 uv=formUV.xy+localPoint*formUV.zw;
-  float column=columnWeight(nativeUV);
+  float column=columnWeight(nativeUV,uv);
   float amount=columnAmount(nativeUV,uv,cell);
   if (column<=0. || amount<=0.) return vec4(0.);
   vec4 attenuation=texture2D(overviewAttenuation,uv);
@@ -1182,7 +1193,8 @@ vec4 cloudPixel() {
   if (inside) path=min(path,distanceToEye);
   if (path<=0.) discard;
   float volumeWeight=1.;
-  if (hasAmount>.5 && columnAngle>0.) volumeWeight-=columnWeight(amountUV.xy+localPoint*amountUV.zw);
+  if (hasAmount>.5 && columnAngle.y>0.)
+    volumeWeight-=columnWeight(amountUV.xy+localPoint*amountUV.zw,formUV.xy+localPoint*formUV.zw);
   if (volumeWeight<=0.) discard;
   float through=1., light=0.;
 

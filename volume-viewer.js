@@ -1,11 +1,11 @@
 import { patternNames } from './volume-cloud-patterns.js?v=satellite-forms';
-import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-banks-v5';
+import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-angle-v6';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-banks-v5';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-angle-v6';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
