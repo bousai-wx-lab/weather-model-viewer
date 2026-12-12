@@ -2,7 +2,7 @@ import { columnPatterns, oceanGrid, organisedShields, patternNames, stormEnviron
 // Diagnostic envelopes in metres above sea level. A gap in the model profile
 // ends an envelope. Texture inside the envelope represents unresolved structure.
 import { gridSample } from './layers.js?v=gsm-native-times';
-import { atHeight, clamp, columnAt, KM_LAT } from './volume-data.js?v=camera-height';
+import { atHeight, clamp, columnAt, geometricWind, KM_LAT } from './volume-data.js?v=cloud-ascent-texture';
 
 import { condensationLevel, dewPoint, soundingHeight } from './profile-thermodynamics.js?v=cross-section-wind';
 
@@ -44,7 +44,26 @@ function saturationDeficit(temperature, wet) {
   return Math.max(0,logSaturation-logWater(td));
 }
 
-function layerEvidence(column, base, top) {
+// A concentrated core or band rises faster than both flanks on at least one axis.
+// Opposing samples avoid mistaking a one-sided gradient for a core.
+function surroundingAscent(fields, point) {
+  const [,,dx,dy]=fields.upperGrid;
+  const samples=[[2*dx,0],[-2*dx,0],[0,2*dy],[0,-2*dy]].map(([x,y])=>
+    gridSample(fields.upperGrid,[point[0]+x,point[1]+y]));
+  const cache=new Map();
+  return level=>{
+    if (!Number.isFinite(level.w)) return NaN;
+    if (cache.has(level.pressure)) return cache.get(level.pressure);
+    const omega=fields.air['vertical_velocity_'+level.pressure+'hPa'];
+    const [east,west,north,south]=samples.map(sample=>geometricWind(sample(omega),level.temperature,level.pressure));
+    const background=Math.max(0,Math.min(Math.max(east,west),Math.max(north,south)));
+    cache.set(level.pressure,background);
+    return background;
+  };
+}
+
+function layerEvidence(column, base, top, backgroundAt) {
+  let focusedLift=0, broadLift=0;
   let path=0, humidity=0, risingMoisture=0, corePath=0, risingCore=0;
   for (let i=1;i<column.profile.length;i++) {
     const a=column.profile[i-1], b=column.profile[i];
@@ -52,6 +71,8 @@ function layerEvidence(column, base, top) {
     if (b.gapBelow || roof<=floor) continue;
     // Integrate both the moist fringe and the near-saturated core. A narrow
     // moist level has weight in proportion to its depth between valid levels.
+    const above=backgroundAt(b);
+    const below=i===1 && !Number.isFinite(a.w) ? above : backgroundAt(a);
     for (const offset of [.211325,.788675]) {
       const f=(floor+(roof-floor)*offset-a.height)/(b.height-a.height);
       const mix=(x,y)=>x+(y-x)*f;
@@ -63,11 +84,21 @@ function layerEvidence(column, base, top) {
       const w=Number.isFinite(a.w+b.w) ? mix(a.w,b.w) : b.w;
       const lift=Number.isFinite(w) && w>0 ? w/(.045+w) : 0;
       const dz=(roof-floor)*.5;
+      const background=mix(below,above);
+      if (Number.isFinite(w+background) && w>0) {
+        // Trial scales in m/s of resolved ascent and excess over surroundings.
+        const localStrength=clamp((w-.008)/.092,0,1);
+        const localExcess=clamp((w-background-.004)/.056,0,1);
+        // Geometric mean of strength and excess, integrated as RMS over depth.
+        focusedLift+=dz*moist*localStrength*localExcess;
+        broadLift+=dz*moist*clamp(Math.min(w,background)/.08,0,1);
+      }
       path+=dz; humidity+=dz*moist; risingMoisture+=dz*moist*lift;
       corePath+=dz*core; risingCore+=dz*core*lift;
     }
   }
-  return {moist:path ? humidity/path : 0, lifted:path ? risingMoisture/path : 0,
+  return {convection:path ? Math.sqrt(focusedLift/path) : 0, broadLift:path ? broadLift/path : 0,
+    moist:path ? humidity/path : 0, lifted:path ? risingMoisture/path : 0,
     core:path ? corePath/path : 0, coreLift:path ? risingCore/path : 0, corePath, path};
 }
 
@@ -141,20 +172,17 @@ export function cloudEnvelopes(column, covers, model) {
   });
 }
 
-export function classifyDeck(deck, column, rainRate, neighbors, waveAxis=()=>null) {
+export function classifyDeck(deck, column, rainRate, waveAxis=()=>null) {
   const first=deck.parts[0], last=deck.parts.at(-1), depth=deck.top-deck.base;
-  const lowBase=first.band===0, lapse=(first.baseT-last.topT)*1000/depth;
+  const lowBase=first.band===0, focus=Math.max(...deck.parts.map(p=>p.convection ?? 0));
   const rising=deck.parts.filter(p=>p.lift>.10).length;
-  const tall=lowBase && depth>4500 && last.topT<-18 && rising>=2 && lapse>5 &&
+  const tall=lowBase && depth>4500 && last.topT<-18 && rising>=2 && focus>.45 &&
     (rainRate>=1 || Math.max(...deck.parts.map(p=>p.lift))>.65);
-  const widespreadRain=!tall && depth>2200 && first.band<2 && rainRate>=.25 &&
+  const widespreadRain=!tall && focus<.35 && depth>2200 && first.band<2 && rainRate>=.25 &&
     deck.parts.every(p=>p.cover>=.65) && first.lift<.45;
   return deck.parts.map(part=>{
-    const level=column.profile[part.level], around=neighbors(level);
-    const mean=around.length ? around.reduce((sum,w)=>sum+w,0)/around.length : NaN;
-    const variation=around.length ? Math.max(part.lift,...around)-Math.min(part.lift,...around) : NaN;
-    const peak=Number.isFinite(mean) && part.lift>mean+.045 && part.lift>.07;
-    const cellular=peak || (variation>.12 && part.lift>0);
+    const level=column.profile[part.level];
+    const cellular=part.convection>=.25, peak=part.convection>=.45;
     const u=level.u, v=level.v, speed=Math.hypot(u,v);
     const lower=column.profile[Math.max(0,part.level-1)];
     const shear=Math.hypot(u-lower.u,v-lower.v)/Math.max(.25,(level.height-lower.height)/1000);
@@ -164,12 +192,12 @@ export function classifyDeck(deck, column, rainRate, neighbors, waveAxis=()=>nul
     else if (widespreadRain) type=Ns;
     else if (part.band===2) {
       if (cellular && thickness<2800 && !(speed>32 && shear>5)) type=Cc;
-      else if (part.cover>=.65 && !cellular && (mean>=0 || thickness>850)) type=Cs;
+      else if (part.cover>=.65 && !cellular && (part.broadLift>0 || thickness>850)) type=Cs;
       else type=Ci;
     } else if (part.band===1) {
-      type=cellular || (part.cover<.65 && part.lift>.015) ? Ac : As;
-    } else if ((peak || part.lift>.18) && lapse>4 && (part.cover<.83 || thickness>1700)) type=Cu;
-    else type=cellular || (part.cover<.80 && lapse>3) ? Sc : St;
+      type=cellular ? Ac : As;
+    } else if (peak) type=Cu;
+    else type=part.convection>.10 ? Sc : St;
     // For a continuous precipitating deck use its whole vertical extent for
     // the vertical shape, retaining each band's reported contribution.
     const deep=type===Cb || type===Ns;
@@ -260,12 +288,13 @@ export function estimateClouds(fields, model, cover, coast) {
     const column=covers.some(v=>v>0 && v<=100) ? columnAt(fields,point) : null;
     let result=[];
     if (column) {
+      const backgroundAt=surroundingAscent(fields,point);
       const candidates=cloudEnvelopes(column,covers,model);
       const decks=[];
       for (const candidate of candidates) {
         let deck;
         for (const part of candidate.parts) {
-          const evidence=layerEvidence(column,part.base,part.top);
+          const evidence=layerEvidence(column,part.base,part.top,backgroundAt);
           Object.assign(part,evidence);
           // A marginal low-level interval is a poor base for small reported
           // fragments. Let the parcel-based placement below evaluate them.
@@ -279,13 +308,6 @@ export function estimateClouds(fields, model, cover, coast) {
           deck.top=part.top;
         }
       }
-      const neighbors=level=>{
-        const field=fields.air['vertical_velocity_'+level.pressure+'hPa'];
-        if (!field) return [];
-        const factor=-287.05*(level.temperature+273.15)/(9.80665*level.pressure*100);
-        return [[ux,0],[-ux,0],[0,uy],[0,-uy]].map(([x,y])=>
-          gridSample(fields.upperGrid,[point[0]+x,point[1]+y])(field)*factor).filter(Number.isFinite);
-      };
       function waveAxis(level) {
         const omega=fields.air['vertical_velocity_'+level.pressure+'hPa'];
         if (!omega) return null;
@@ -297,9 +319,11 @@ export function estimateClouds(fields, model, cover, coast) {
         }
         return null;
       }
-      result=decks.flatMap(deck=>classifyDeck(deck,column,column.rain/fields.rainHours,neighbors,waveAxis));
+      result=decks.flatMap(deck=>classifyDeck(deck,column,column.rain/fields.rainHours,waveAxis));
       for (const part of scatteredParts(column,covers,model,decks)) {
-        Object.assign(part,layerEvidence(column,part.base,part.top));
+        Object.assign(part,layerEvidence(column,part.base,part.top,backgroundAt));
+        if (part.band===0 && !part.uncertain) part.type=part.convection>=.45 ? Cu : part.convection>.10 ? Sc : St;
+        if (part.band===1) part.type=part.convection>=.25 ? Ac : As;
         result.push(part);
       }
       const ice=result.filter(p=>p.type===Ci || p.type===Cs);
@@ -354,16 +378,15 @@ export function cloudLabel(p) {
 }
 
 // Optical properties shared by the close volume and the overhead composite.
-// Filaments, rounded cells, towers, relative cell size, extinction and albedo.
+// Filaments, relative cell size, extinction and albedo.
 const cloudStyles=[
-  [1,0,0,.10,.42,.96], [0,.94,0,.06,.75,.98], [.32,0,0,.50,.53,.98],
-  [0,.92,0,.45,1.55,.91], [.07,.09,0,.65,1.6,.83], [0,.10,0,.92,3.5,.70],
-  [.06,.83,0,.76,2.2,.92], [0,.06,0,.32,1.7,.95],
-  [0,.10,.90,.56,2.65,.93], [.08,0,.92,1,3.9,.77],
+  [1,.10,.42,.96], [0,.06,.75,.98], [.32,.50,.53,.98],
+  [0,.45,1.55,.91], [.07,.65,1.6,.83], [0,.92,3.5,.70],
+  [.06,.76,2.2,.92], [0,.32,1.7,.95], [0,.56,2.65,.93], [.08,1,3.9,.77],
 ];
 export const cloudStride=26;
 function appearance(part) {
-  const [fibre,cell,tower,size,k,shade]=cloudStyles[part.type];
+  const [fibre,size,k,shade]=cloudStyles[part.type];
   // Effective extinction per km, parameterised because condensate and particle
   // radii are unavailable. Fractional sky cover is accounted for separately.
   const moist=part.moist ?? .35, lifted=part.lifted ?? 0;
@@ -378,7 +401,9 @@ function appearance(part) {
   // A streak has the same axis when the wind turns by 180 degrees.
   const depth=Number.isFinite(part.top-part.base) ? part.top-part.base : 600;
   const scale=clamp(size*.63+.25*depth/(depth+700)+.19*lifted+(part.developed ? .1 : 0),0,1);
-  return [fibre+(1-fibre)*Math.max(.46*(part.jet ?? 0),.65*(part.orographic ?? 0)),cell,tower,scale,
+  const convection=part.convection ?? 0;
+  const filament=fibre+(1-fibre)*Math.max(.46*(part.jet ?? 0),.65*(part.orographic ?? 0));
+  return [(1-convection)*filament,convection*(1-convection),convection*convection,scale,
     Number.isFinite(part.angle) ? Math.cos(2*part.angle) : 0,
     Number.isFinite(part.angle) ? Math.sin(2*part.angle) : 0,extinction,shade];
 }
@@ -477,7 +502,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
       const values=Array(8).fill(0);
       let bestPattern=0;
       let sum=0,transmission=1,largestBand=0;
-      let weightedTop=0,totalLift=0,jetWeight=0;
+      let weightedTop=0,broadLift=0,jetWeight=0;
       function add(style,weight) {
         for (let k=0;k<8;k++) values[k]+=style[k]*weight;
         sum+=weight;
@@ -521,7 +546,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
         if (part.motifs) part.motifs.forEach((v,n)=>{signature[n]+=weight*v;});
         jetWeight+=weight*(part.jet ?? 0);
         if (!part.columnOnly) weightedTop+=transmission*absorption*part.top;
-        totalLift+=weight*clamp((part.core ?? 0)*(.55+.7*(part.coreLift ?? 0))+.25*(part.lifted ?? 0),0,1);
+        broadLift+=weight*(part.broadLift ?? 0);
         add(style,transmission*absorption);
         transmission*=1-absorption;
       }
@@ -533,7 +558,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
       motifs.set(signature.map(v=>Math.round(255*clamp(v/sum,0,1))),offset);
       for (let k=0;k<8;k++) values[k]/=sum;
       for (let k=0;k<4;k++) form[offset+k]=Math.round(values[k]*255);
-      optics.set([.5+.5*values[4],.5+.5*values[5],Math.min(1,totalLift/sum),Math.min(1,jetWeight/sum)].map(v=>Math.round(v*255)),offset);
+      optics.set([.5+.5*values[4],.5+.5*values[5],broadLift/sum,Math.min(1,jetWeight/sum)].map(v=>Math.round(v*255)),offset);
       // Optical shading, fallback amount for missing totals, and top height.
       attenuation.set([1-transmission,largestBand,0,
         weightedTop/sum/16000
@@ -746,6 +771,22 @@ vec2 streaks(vec2 point,vec2 orient) {
   return vec2(alongWind(point*.0047+.41,d*.039),alongWind(point*.016+.13,d*.065));
 }
 
+// Two irregular scales produce connected crowns with sunward highlights.
+float crownHeight(vec2 p) {
+  vec4 broad=texture2D(cloudPattern,p*.0029+.17);
+  float small=texture2D(cloudPattern,p*.0073+vec2(broad.a,broad.r)*.085).r;
+  return broad.r*broad.r*(.38+.30*broad.a)+.32*small*small;
+}
+float crownLight(vec2 p,float convection) {
+  if (convection<.005) return 0.;
+  vec2 warp=vec2(noiseAt(p*.0021),noiseAt(p*.0021+.37))-.5;
+  vec2 centre=p+warp*22.;
+  vec2 light=mix(vec2(-.65,.45),sun.xy,solarLight);
+  float behind=crownHeight(centre-2.*light);
+  float ahead=crownHeight(centre+2.*light);
+  return convection*(.38*(.5*(behind+ahead)-.45)+1.05*(behind-ahead));
+}
+
 vec2 cloudStructure(vec2 point,float h,vec4 form,vec4 optics,float wave,float anvil) {
   vec2 warp=vec2(noiseAt(point*.0021),noiseAt(point*.0021+.37))-.5;
   vec2 p=point+warp*32.;
@@ -856,7 +897,8 @@ vec4 columnPixel() {
   slope*=smoothstep(0.,.04,min(attenuation.a,min(ahead.a,behind.a)));
   float direct=clamp(sun.z+slope*length(sun.xy),0.,1.);
   float skyLight=mix(.84,.45+.48*sqrt(direct),solarLight);
-  float contrast=(.09+.08*optics.z)*(detail-.5)+.05*relief;
+  float convection=clamp(form.y+form.z,0.,1.);
+  float contrast=(.09-.04*optics.z)*(detail-.5)+.05*relief+crownLight(point,convection);
   vec3 cloudColor=mix(vec3(.77,.84,.92),vec3(1.,.99,.97),.24+.65*attenuation.r);
   return vec4(cloudColor*cloudLight*(skyLight+contrast),overviewAlpha*opacity);
 }

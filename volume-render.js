@@ -1,4 +1,4 @@
-import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-column-opacity';
+import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-ascent-texture';
 import { atHeight, clamp, cameraPosition, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -179,10 +179,10 @@ vec4 atmosphericRay(vec2 ndc) {
     vec2 p=cloudOrigin+xy*vec2(cloudXScale,1.);
     vec4 optics=texture2D(overviewOptics,styleUV), motifs=texture2D(overviewMotifs,styleUV);
     vec2 orient=2.*optics.xy-1.;
-    float billow=noiseAt(p*.009+.08*z)-.5;
+    float crown=crownLight(p,clamp(layer.a/layer.r,0.,1.));
     float fibre=streaks(p,orient).x-.5;
     float relief=patternRelief(p,motifs,orient,.5);
-    float shade=clamp(layer.b/layer.r+.15*billow*layer.a/layer.r+.12*optics.w*fibre+.08*relief,.38,1.06);
+    float shade=clamp(layer.b/layer.r+crown+.12*optics.w*fibre+.08*relief,.38,1.06);
     light+=transmission*loss*daylight*shade*vec3(.94,.965,1.);
     transmission*=1.-loss;
     if (transmission<.012) break;

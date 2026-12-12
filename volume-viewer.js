@@ -1,11 +1,11 @@
 import { patternNames } from './volume-cloud-patterns.js?v=satellite-forms';
-import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-column-opacity';
+import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-ascent-texture';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-column-opacity';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-ascent-texture';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -349,6 +349,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         if (data.missingCover.length) entry('雲量欠測 · '+data.missingCover.join('・'));
         entry('雲量・湿数・鉛直流・風から推定。立体表示では雲量・湿度が欠ける層を省略します。');
         entry(data.overview?.hasTotal ? '真上から見た雲の濃さはSurfaceの全雲量に合わせます。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
+        entry('湿った層で広く上昇する雲は滑らかに、周囲より強い上昇が集中する雲は起伏を強く描きます。');
         entry('層別雲量と湿数から高度ごとの濃さを配分します。湿数0〜1℃の層が最も濃く、1〜3℃では次第に透けます。');
         entry('薄い上層雲では、雲層の風と200〜300 hPaの強風がそろうほど、風に沿った長い筋を描きます。');
         entry('地点の雲パターンは、風の鉛直シア・安定度・地形・Surface降水量などを使った推定です。');

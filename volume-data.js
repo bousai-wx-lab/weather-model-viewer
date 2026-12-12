@@ -6,7 +6,7 @@ export const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 export const KM_LAT = 111.2;
 export const kmLongitude = lat => KM_LAT * Math.cos(lat * Math.PI / 180);
 
-function geometricWind(omega,temperature,pressure) {
+export function geometricWind(omega,temperature,pressure) {
   return -omega*287.05*(temperature+273.15)/(9.80665*pressure*100);
 }
 
