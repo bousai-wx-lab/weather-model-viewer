@@ -444,25 +444,27 @@ export function dewpointDepression(temperature, humidity) {
   });
 }
 
-export function equivalentPotentialTemperature(pressure, temperature, humidity) {
+export function equivalentPotentialTemperatureAt(pressure, celsius, humidityPercent) {
   const kappa = 2 / 7;
-  return Float32Array.from(temperature, (_, index) => {
-    const celsius = fieldAt(temperature, index);
-    const relative = fieldAt(humidity, index) / 100;
-    if (!Number.isFinite(celsius) || !(relative >= 0 && relative <= 1)) return NaN;
-    const kelvin = celsius + 273.15;
-    if (relative === 0) return kelvin * (1000 / pressure) ** kappa;
+  const relative = humidityPercent / 100;
+  if (!Number.isFinite(celsius) || !(relative >= 0 && relative <= 1)) return NaN;
+  const kelvin = celsius + 273.15;
+  if (relative === 0) return kelvin * (1000 / pressure) ** kappa;
 
-    // Bolton (1980): liquid-water vapor pressure, LCL temperature and equivalent potential temperature.
-    const logVapor = Math.log(relative) + logSaturation(celsius);
-    const vapor = 6.112 * Math.exp(logVapor);
-    if (vapor >= pressure) return NaN;
-    const dewpoint = 273.15 + dewpointCelsius(logVapor);
-    const lcl = 56 + 1 / (1 / (dewpoint - 56) + Math.log(kelvin / dewpoint) / 800);
-    const mixingRatio = .622 * vapor / (pressure - vapor);
-    const lift = kelvin * (1000 / (pressure - vapor)) ** kappa * (kelvin / lcl) ** (.28 * mixingRatio);
-    return lift * Math.exp((3036 / lcl - 1.78) * mixingRatio * (1 + .448 * mixingRatio));
-  });
+  // Bolton (1980): liquid-water vapor pressure, LCL temperature and equivalent potential temperature.
+  const logVapor = Math.log(relative) + logSaturation(celsius);
+  const vapor = 6.112 * Math.exp(logVapor);
+  if (vapor >= pressure) return NaN;
+  const dewpoint = 273.15 + dewpointCelsius(logVapor);
+  const lcl = 56 + 1 / (1 / (dewpoint - 56) + Math.log(kelvin / dewpoint) / 800);
+  const mixingRatio = .622 * vapor / (pressure - vapor);
+  const lift = kelvin * (1000 / (pressure - vapor)) ** kappa * (kelvin / lcl) ** (.28 * mixingRatio);
+  return lift * Math.exp((3036 / lcl - 1.78) * mixingRatio * (1 + .448 * mixingRatio));
+}
+
+export function equivalentPotentialTemperature(pressure, temperature, humidity) {
+  return Float32Array.from(temperature, (_, index) =>
+    equivalentPotentialTemperatureAt(pressure, fieldAt(temperature, index), fieldAt(humidity, index)));
 }
 
 export function relativeVorticity(grid, u, v, component = 'vorticity') {

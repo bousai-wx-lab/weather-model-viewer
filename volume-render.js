@@ -1,4 +1,4 @@
-import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-optical-path';
+import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=satellite-forms';
 import { atHeight, clamp, cameraPosition, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -8,7 +8,8 @@ attribute vec3 position, color;
 attribute vec4 extra;
 attribute float symbol;
 attribute vec3 auxiliary;
-attribute vec4 material, optics;
+attribute vec4 material, optics, motifs;
+varying vec4 cloudMotifs;
 varying vec4 cloudMaterial, cloudOptics;
 varying vec4 cloudBox;
 varying vec3 cloudForm;
@@ -59,7 +60,7 @@ void main() {
   gl_PointSize = clamp(pixels*camera.z/max(gl_Position.w,camera.z*.25),1.,100.);
   distanceFade = clamp(2.15*camera.z/max(camera.z*.25,gl_Position.w),.12,1.);
   ink = color; elapsed = extra.x;
-  cloudBox = extra; cloudForm = auxiliary; cloudMaterial=material; cloudOptics=optics;
+  cloudBox = extra; cloudForm = auxiliary; cloudMaterial=material; cloudOptics=optics; cloudMotifs=motifs;
   if (kind == 10.) elapsed = p.z*.001;
   if (kind == 6.) {
     // Fixed screen-space diameter keeps close passes from covering the map.
@@ -166,8 +167,8 @@ export function volumeGraphics(canvas) {
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error('3D描画を初期化できません。');
   gl.useProgram(program);
-  const attrs = ['position','color','extra','symbol','auxiliary','material','optics'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','cloudOrigin','cloudXScale','cloudEye','cloudLight','cloudDetail','cloudPattern','cloudAmount','overviewForm','overviewOptics','overviewAttenuation','amountUV','amountSize','formUV','overviewAlpha','hasAmount','overviewPixel']
+  const attrs = ['position','color','extra','symbol','auxiliary','material','optics','motifs'].map(k => gl.getAttribLocation(program,k));
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','cloudOrigin','cloudXScale','cloudEye','cloudLight','cloudDetail','cloudPattern','cloudAmount','overviewForm','overviewOptics','overviewAttenuation','overviewMotifs','amountUV','amountSize','formUV','overviewAlpha','hasAmount','overviewPixel']
     .map(k => [k,gl.getUniformLocation(program,k)]));
   let cloudTexture;
   function bindCloudTexture() {
@@ -198,6 +199,7 @@ export function volumeGraphics(canvas) {
       [4,'overviewForm',gl.RGBA,styleGrid,overview.form],
       [5,'overviewOptics',gl.RGBA,styleGrid,overview.optics],
       [6,'overviewAttenuation',gl.RGBA,styleGrid,overview.attenuation],
+      [7,'overviewMotifs',gl.RGBA,styleGrid,overview.motifs],
     ]) {
       const texture=gl.createTexture(); columnTextures.push(texture);
       gl.activeTexture(gl.TEXTURE0+unit);
@@ -364,7 +366,7 @@ export function volumeGraphics(canvas) {
         gl.disableVertexAttribArray(attrs[4]);
         gl.vertexAttrib1f(attrs[4],0);
       }
-      for (const i of [5,6]) {
+      for (const i of [5,6,7]) {
         if (kind===10) {
           gl.enableVertexAttribArray(attrs[i]);
           gl.vertexAttribPointer(attrs[i],4,gl.FLOAT,false,cloudStride*4,(14+4*(i-5))*4);

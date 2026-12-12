@@ -46,6 +46,7 @@
     "terrain.json",
     "upper-snow.js",
     "volume-buildings.js",
+    "volume-cloud-patterns.js",
     "volume-clouds.js",
     "volume-data.js",
     "volume-ground.js",
