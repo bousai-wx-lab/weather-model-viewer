@@ -140,6 +140,57 @@ export function classifyDeck(deck, column, rainRate, neighbors, waveAxis=()=>nul
   });
 }
 
+// A small cloud fraction describes sub-grid patches. A layer-average humidity
+// profile can miss them. Use a shallow parcel-supported layer only when its
+// own band reports cloud and the vertical samples support a placement.
+export function scatteredParts(column, covers, model, decks) {
+  if (!column) return [];
+  const profile=column.profile, limits=bandLimits(model,profile[0].pressure);
+  const out=[];
+  for (const band of [0,1,2]) {
+    if (!(covers[band]>0 && covers[band]<=25) ||
+        decks.some(d=>d.parts.some(p=>p.band===band))) continue;
+    const lcl=band===0 ? surfaceLcl(column) : NaN;
+    let best, score=-Infinity;
+    for (let i=1;i<profile.length;i++) {
+      const a=profile[i-1],b=profile[i];
+      if (b.gapBelow || !Number.isFinite(b.w+b.wet+a.temperature+b.temperature)) continue;
+      const topP=band===0 ? limits[0] : band===1 ? limits[1] : 0;
+      const baseP=band===2 ? limits[1] : band===1 ? limits[0] : a.pressure;
+      const zAt=p=>a.height+(b.height-a.height)*Math.log(p/a.pressure)/Math.log(b.pressure/a.pressure);
+      if (b.pressure>=baseP || a.pressure<=topP) continue;
+      const floor=baseP<a.pressure ? zAt(baseP) : a.height;
+      const roof=topP>b.pressure ? zAt(topP) : b.height;
+      let base,top,type,uncertain=false;
+      if (band===0) {
+        if (!(lcl>=floor && lcl<roof)) continue;
+        base=lcl;
+        if (b.w>.003) {
+          type=Cu; top=Math.min(roof,lcl+160+Math.min(.7,b.w)*550);
+        } else {
+          // Weak subsidence can coexist with advected or decaying low cloud.
+          // The reported low cover supports fragments but not a cumulus diagnosis.
+          if (b.w<-.08 || !(b.humidity>=55)) continue;
+          type=Sc; uncertain=true; top=Math.min(roof,lcl+130);
+        }
+      } else {
+        if (floor<column.height+1000 || moistureMargin(b)<-7 ||
+            (band===2 ? b.temperature>-18 : b.w<=.015)) continue;
+        top=roof; base=Math.max(floor,top-(band===2 ? 180 : 240)); type=band===2 ? Ci : Ac;
+      }
+      if (top-base<25 || decks.some(d=>d.base<top && d.top>base) ||
+          (decks.some(d=>d.top<=base) && decks.some(d=>d.base>=top))) continue;
+      const support=moistureMargin(b)+Math.min(.6,b.w)*4;
+      if (support<=score) continue;
+      best={type,band,base,top,bottom:base,ceiling:top,terrain:column.height,
+        cover:covers[band]/100,angle:Math.atan2(b.v,b.u),scattered:true,uncertain};
+      score=support;
+    }
+    if (best) out.push(best);
+  }
+  return out;
+}
+
 export function estimateClouds(fields, model, cover) {
   const [west,south,dx,dy,nx,ny]=fields.surfaceGrid;
   const [,,ux,uy]=fields.upperGrid, cache=new Map();
@@ -171,15 +222,28 @@ export function estimateClouds(fields, model, cover) {
         return null;
       }
       result=decks.flatMap(deck=>classifyDeck(deck,column,column.rain/fields.rainHours,neighbors,waveAxis));
+      result.push(...scatteredParts(column,covers,model,decks));
+      result.sort((a,b)=>a.top-b.top);
     }
     if (cache.size>=24000) cache.clear();
     cache.set(key,result);
     return result;
   }
-  return {sample,west,south,dx,dy,nx,ny};
+  function windAngle(i,j,band) {
+    const sampleWind=gridSample(fields.upperGrid,[west+i*dx,south+j*dy]);
+    const level=[850,500,300][band]+'hPa';
+    const u=sampleWind(fields.air['wind_u_component_'+level]),v=sampleWind(fields.air['wind_v_component_'+level]);
+    return Math.hypot(u,v)>.1 ? Math.atan2(v,u) : NaN;
+  }
+  function lowAscent(i,j) {
+    const value=gridSample(fields.upperGrid,[west+i*dx,south+j*dy])(fields.air.vertical_velocity_925hPa);
+    return Number.isFinite(value) && value<-.02;
+  }
+  return {sample,windAngle,lowAscent,west,south,dx,dy,nx,ny};
 }
 
 export function cloudLabel(p) {
+  if (p.uncertain) return '下層の雲片（雲形不明）';
   if (p.wave) return cloudNames[p.type]+'（波状）';
   if (p.fog && p.type===St) return '霧（層雲）';
   if (p.anvil && p.type===Cb) return '積乱雲（かなとこ状）';
@@ -189,6 +253,80 @@ export function cloudLabel(p) {
   }
   if (p.developed && (p.type===Ac || p.type===Sc)) return cloudNames[p.type]+'（塔状）';
   return cloudNames[p.type];
+}
+
+// Optical properties shared by the close volume and the overhead composite.
+// Filaments, rounded cells, towers, relative cell size, extinction and albedo.
+const cloudStyles=[
+  [1,0,0,.10,.42,.96], [0,.94,0,.06,.75,.98], [.32,0,0,.50,.53,.98],
+  [0,.92,0,.45,1.55,.91], [.07,.09,0,.65,1.6,.83], [0,.10,0,.92,3.5,.70],
+  [.06,.83,0,.76,2.2,.92], [0,.06,0,.32,1.7,.95],
+  [0,.10,.90,.56,2.65,.93], [.08,0,.92,1,3.9,.77],
+];
+export const cloudStride=22;
+function appearance(part) {
+  const [fibre,cell,tower,size,thickness,shade]=cloudStyles[part.type];
+  // A streak has the same axis when the wind turns by 180 degrees.
+  return [fibre,cell,tower,clamp(size+(part.developed ? .12 : 0),0,1),
+    Number.isFinite(part.angle) ? Math.cos(2*part.angle) : 0,
+    Number.isFinite(part.angle) ? Math.sin(2*part.angle) : 0,thickness,shade];
+}
+
+// The cover mask uses every native Surface cell. The much slower diagnosis of
+// texture and lighting runs on a separate lattice and is linearly filtered.
+export function cloudOverview(field, total, grid, covers) {
+  if (!total || total.length!==grid[4]*grid[5]) return null;
+  const amount=new Uint8Array(total.length*2);
+  let valid=false;
+  for (let i=0;i<total.length;i++) {
+    if (!Number.isFinite(total[i]) || total[i]<0 || total[i]>100) continue;
+    amount[2*i]=Math.round(total[i]); amount[2*i+1]=255; valid=true;
+  }
+  if (!valid) return null;
+  const width=Math.min(81,field.nx),height=Math.min(81,field.ny);
+  const form=new Uint8Array(width*height*4), optics=new Uint8Array(form.length);
+  for (let y=0;y<height;y++) for (let x=0;x<width;x++) {
+    const i=Math.round(x*(field.nx-1)/(width-1)),j=Math.round(y*(field.ny-1)/(height-1));
+    const parts=field.sample(i,j);
+    const values=Array(8).fill(0);
+    let sum=0,transmission=1;
+    function add(style,weight) {
+      for (let k=0;k<8;k++) values[k]+=style[k]*weight;
+      sum+=weight;
+    }
+    // The highest deck contributes first; thin ice lets a lower deck show through.
+    for (let k=parts.length-1;k>=0;k--) {
+      const part=parts[k], style=appearance(part);
+      if (part.wave || part.anvil) {
+        // From above, aligned rolls and spreading anvil ice contribute a
+        // filamentary component even when the parent cloud is convective.
+        const drift=part.anvil ? .42 : .23;
+        style[0]=style[0]*(1-drift)+drift;
+        style[1]*=1-drift; style[2]*=1-drift;
+      }
+      const absorption=part.cover*(1-Math.exp(-style[6]*Math.min(2,(part.top-part.base)/800)));
+      add(style,transmission*absorption); transmission*=1-absorption;
+    }
+    // Total cloud can be known even if the pressure levels miss a thin deck.
+    // Its column projection needs no invented base or humidity.
+    if (sum===0) {
+      for (const [k,type] of [Sc,As,Ci].entries()) {
+        const value=covers[coverKeys[k]]?.[j*field.nx+i];
+        if (value>0) {
+          const genus=k===0 && value<=25 && field.lowAscent(i,j) ? Cu : type;
+          add(appearance({type:genus,angle:field.windAngle(i,j,k)}),value/100);
+        }
+      }
+      if (!sum) add(appearance({type:As,angle:NaN}),1);
+    }
+    const offset=4*(y*width+x);
+    for (let k=0;k<8;k++) values[k]/=sum;
+    for (let k=0;k<4;k++) form[offset+k]=Math.round(values[k]*255);
+    optics.set([.5+.5*values[4],.5+.5*values[5],values[6]/4,values[7]].map(v=>Math.round(v*255)),offset);
+  }
+  const styleGrid=[field.west,field.south,field.dx*(field.nx-1)/(width-1),
+    field.dy*(field.ny-1)/(height-1),width,height];
+  return {grid,amount,styleGrid,form,optics};
 }
 
 const cubeFaces=[[0,2,3,0,3,1],[4,5,7,4,7,6],[0,1,5,0,5,4],
@@ -214,11 +352,12 @@ export function cloudGeometry(field,g,inner,types,heightAt) {
       const visited=new Set();
       for (const seed of corners.flat()) {
         if (visited.has(seed)) continue;
-        const near=corners.map(parts=>parts.filter(q=>!visited.has(q) && q.band===seed.band && q.base<seed.top && q.top>seed.base)
+        const near=corners.map(parts=>parts.filter(q=>!visited.has(q) && q.band===seed.band &&
+          ((q.scattered && seed.scattered) || (q.base<seed.top && q.top>seed.base)))
           .sort((a,b)=>Math.abs(a.base-seed.base)-Math.abs(b.base-seed.base))[0]);
         near.filter(Boolean).forEach(q=>visited.add(q));
         const p=near.filter(Boolean).sort((a,b)=>b.cover-a.cover)[0];
-        const shape=p.type+(p.wave ? .75 : p.anvil ? .5 : p.developed ? .25 : 0);
+        const styles=near.map(q=>q && appearance(q));
         const left=Math.max(x0,-rx),right=Math.min(x1,rx);
         const front=Math.max(y0,-ry),back=Math.min(y1,ry);
         const verts=[];
@@ -226,20 +365,25 @@ export function cloudGeometry(field,g,inner,types,heightAt) {
           const fx=(x-x0)/(x1-x0), fy=(y-y0)/(y1-y0);
           const weights=[(1-fx)*(1-fy),fx*(1-fy),(1-fx)*fy,fx*fy];
           const avg=fn=>near.reduce((sum,q,k)=>sum+weights[k]*fn(q),0);
+          const occupied=avg(q=>q ? 1 : 0);
+          const trait=fn=>occupied>0 ? avg(q=>q ? fn(q) : 0)/occupied : fn(p);
+          // Premultiply with cover, so an absent corner contributes neither
+          // a default texture nor the style of a different cell.
+          const style=styles.find(Boolean).map((_,k)=>styles.reduce((sum,a,n)=>
+            sum+(a ? a[k]*weights[n]*near[n].cover : 0),0));
           const point=[g.lon+x/g.kx,g.lat+y/KM_LAT];
           const terrain=heightAt?.(point);
-          const dz=Number.isFinite(terrain) && p.base-p.terrain<=1000
-            ? terrain-avg(q=>(q??p).terrain) : 0;
-          const base=avg(q=>(q??p).base)+dz, top=avg(q=>(q??p).top)+dz;
+          const dz=Number.isFinite(terrain) ? avg(q=>q && q.base-q.terrain<=1000 ? terrain-q.terrain : 0) : 0;
+          const base=trait(q=>q.base)+dz, top=trait(q=>q.top)+dz;
           const cover=avg(q=>q?.cover??0);
-          const bottom=avg(q=>(q??p).bottom)+dz, ceiling=avg(q=>(q??p).ceiling)+dz;
+          const bottom=trait(q=>q.bottom)+dz, ceiling=trait(q=>q.ceiling)+dz;
           verts.push([x,y,base,Number(x===right),Number(y===back),0,
-            right-left,back-front,(top-base)/1000,cover,shape,p.angle,
-            (base-bottom)/(ceiling-bottom),(top-base)/(ceiling-bottom)]);
+            right-left,back-front,(top-base)/1000,cover,avg(q=>q?.wave ? q.cover : 0),avg(q=>q?.anvil ? q.cover : 0),
+            (base-bottom)/(ceiling-bottom),(top-base)/(ceiling-bottom),...style]);
         }
         verts.push(...verts.map(v=>v.map((value,k)=>k===2 ? value+v[8]*1000 : k===5 ? 1 : value)));
         for (const k of cubeFaces) out.push(...verts[k]);
-        types.add(cloudLabel(p));
+        near.forEach(q=>{if(q) types.add(cloudLabel(q));});
       }
     }
   }
@@ -249,11 +393,25 @@ export function cloudGeometry(field,g,inner,types,heightAt) {
 // Model cloud amount controls horizontal breaks. The normalised depth sets
 // the profile of a veil, roll or tower. Noise is anchored in geographic space.
 export function cloudLobeTexture() {
-  const cells=16, size=128, centres=[];
+  const cells=16, size=256, centres=[];
   let seed=856203;
   const jitter=()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0; return .18+.64*seed/4294967296;};
   for (let i=0;i<cells*cells;i++) centres.push([jitter(),jitter()]);
-  const pixels=new Uint8Array(size*size);
+  // Periodic octaves also provide a mipmapped, geographically anchored noise
+  // field. Distant filaments lose fine detail without turning into white grit.
+  const octaves=[4,8,16,32,64].map(n=>({n,values:Float32Array.from({length:n*n},()=> (jitter()-.18)/.64)}));
+  function noise(x,y) {
+    let sum=0,weight=.52;
+    for (const {n,values} of octaves) {
+      const px=x*n,py=y*n,i=Math.floor(px),j=Math.floor(py);
+      let u=px-i,v=py-j; u*=u*(3-2*u); v*=v*(3-2*v);
+      const k=(a,b)=>values[((j+b)%n)*n+((i+a)%n)];
+      sum+=weight*((1-v)*((1-u)*k(0,0)+u*k(1,0))+v*((1-u)*k(0,1)+u*k(1,1)));
+      weight*=.5;
+    }
+    return Math.min(1,sum);
+  }
+  const pixels=new Uint8Array(size*size*2);
   for (let j=0;j<size;j++) for (let i=0;i<size;i++) {
     const x=(i+.5)*cells/size,y=(j+.5)*cells/size;
     let d=2;
@@ -261,7 +419,8 @@ export function cloudLobeTexture() {
       const centre=centres[((cy+cells)%cells)*cells+(cx+cells)%cells];
       d=Math.min(d,(x-cx-centre[0])**2+(y-cy-centre[1])**2);
     }
-    pixels[j*size+i]=Math.round(255*Math.sqrt(Math.max(0,1-1.7*d)));
+    pixels[2*(j*size+i)+1]=Math.round(255*noise((i+.5)/size,(j+.5)/size));
+    pixels[2*(j*size+i)]=Math.round(255*Math.sqrt(Math.max(0,1-1.7*d)));
   }
   return {pixels,size};
 }
@@ -274,66 +433,147 @@ uniform float cloudXScale, cloudLight, cloudDetail;
 uniform vec3 sun;
 varying vec4 cloudBox;
 varying vec3 cloudForm;
-float hashCloud(vec2 p) {
-  vec3 v=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
+varying vec4 cloudMaterial, cloudOptics;
+uniform sampler2D cloudAmount, overviewForm, overviewOptics;
+uniform vec4 amountUV, formUV;
+uniform vec2 amountSize;
+uniform float hasAmount, overviewAlpha, overviewPixel;
+
+vec2 nativeCover(vec2 uv) {
+  if (any(lessThan(uv,vec2(0.))) || any(greaterThanEqual(uv,vec2(1.)))) return vec2(0.);
+  // The 2D map paints each native cell out to its half-cell boundary.
+  vec2 centre=(floor(uv*amountSize)+.5)/amountSize;
+  vec4 exact=texture2D(cloudAmount,centre);
+  if (exact.a<.5 || exact.r<.001) return vec2(0.);
+  vec4 smoothCover=texture2D(cloudAmount,uv);
+  return vec2(exact.r*2.55,clamp(smoothCover.r*2.55/max(.001,smoothCover.a),.001,1.));
+}
+
+float noiseAt(vec2 uv) { return texture2D(cloudPattern,uv).a; }
+vec2 inAxis(vec2 p,float n) {
+  float a=mod(n,4.)*.78539816;
+  vec2 v=vec2(cos(a),sin(a));
+  return vec2(dot(p,v),dot(p,vec2(-v.y,v.x)));
+}
+// Cross-fade stationary fields with fixed axes and wavelengths. Rotating or
+// scaling absolute coordinates by a changing wind creates false stripes.
+vec2 streaks(vec2 point,vec2 orient) {
+  float axis=dot(orient,orient)>.0001 ? atan(orient.y,orient.x)*(.63661977) : 0.;
+  float i=floor(axis),t=smoothstep(0.,1.,fract(axis));
+  vec2 a=inAxis(point,i),b=inAxis(point,i+1.);
+  vec2 x=vec2(noiseAt(a*vec2(.0009,.012)),noiseAt(a*vec2(.003,.047)+.31));
+  vec2 y=vec2(noiseAt(b*vec2(.0009,.012)),noiseAt(b*vec2(.003,.047)+.31));
+  return mix(vec2(noiseAt(point*.0045),noiseAt(point*.018+.31)),mix(x,y,t),clamp(length(orient),0.,1.));
+}
+
+vec2 cloudStructure(vec2 point,float h,vec4 form,vec4 optics,float wave,float anvil) {
+  vec2 warp=vec2(noiseAt(point*.0021),noiseAt(point*.0021+.37))-.5;
+  vec2 p=point+warp*32.;
+  float broad=noiseAt(p*.006+.17),grain=noiseAt(p*.027+.41);
+  vec2 ribbons=streaks(p,optics.xy);
+  vec2 d=p+vec2(grain,broad)*4.+vec2(h*.8,-h*.4);
+  float small=texture2D(cloudPattern,d*.031).r;
+  float mid=texture2D(cloudPattern,d*.0093+.11).r;
+  float big=texture2D(cloudPattern,d*.0034+.23).r;
+  float lobe=mix(mix(small,mid,smoothstep(.0,.5,form.w)),big,smoothstep(.50,1.,form.w));
+  float clump=pow(max(lobe,0.),3.);
+  float tuft=big*big*(.52+.48*mid)*(.75+.25*grain);
+  tuft=mix(tuft,max(tuft,ribbons.x),anvil*smoothstep(.7,.94,h));
+  float sheet=max(0.,1.-form.x-form.y-form.z);
+  float silk=smoothstep(.23,.79,.66*ribbons.x+.34*ribbons.y);
+  float structure=dot(vec4(sheet,form.xyz),vec4(.66*broad+.34*grain,silk,
+    .24*broad+.76*clump,.20*broad+.80*tuft));
+  structure=mix(structure,.77*structure+.23*ribbons.y,wave);
+  float ceiling=sheet*(.89+.10*grain)+form.x*(.70+.27*silk)
+    +form.y*(.32+.65*lobe)+form.z*(.16+.84*tuft);
+  return vec2(structure,clamp(ceiling,.06,1.));
+}
+
+// Allocate a fraction of a native cell to opaque puffs or narrow wisps.
+// Their centres stay fixed during pans. Coarse pixels integrate the fraction.
+float seedAt(vec2 p) {
+  vec3 v=fract(p.xyx*vec3(.1031,.1030,.0973));
   v+=dot(v,v.yzx+33.33);
   return fract((v.x+v.y)*v.z);
 }
-float cloudNoise(vec2 p) {
-  vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
-  return mix(mix(hashCloud(i),hashCloud(i+vec2(1.,0.)),f.x),
-             mix(hashCloud(i+vec2(0.,1.)),hashCloud(i+1.),f.x),f.y);
-}
-// Smooth, rounded elements with jittered centres, rather than a square lattice.
-float cloudLobes(vec2 p) {
-  return texture2D(cloudPattern,p/16.).r;
-}
-vec2 cloudSample(vec2 point,float h,float genus,float cover) {
-  float ca=cos(cloudForm.x), sa=sin(cloudForm.x);
-  vec2 wind=vec2(dot(point,vec2(ca,sa)),dot(point,vec2(-sa,ca)));
-  float field=cloudNoise(point*.065)+.20*(cloudNoise(point*.21)-.5);
-  float top=.95, thick=1., shade=.88;
-  float fine=cloudNoise(point*.78+vec2(.4*h,h));
-  if (genus==0.) { // Ci: elongated, feathered ice filaments
-    field=.22*field+.78*cloudNoise(vec2(wind.x*.13,wind.y*1.8+1.2*field));
-    top=.76+.22*fine; thick=.38;
-  } else if (genus==1. || genus==3. || genus==6.) { // Cc, Ac, Sc
-    vec2 scale=genus==1. ? vec2(1.6,2.2) : genus==3. ? vec2(.52,.70) : vec2(.16,.48);
-    float lobes=cloudLobes(wind*scale+vec2(field,.24*fine));
-    field=.36*field+.64*lobes*lobes*lobes;
-    top=.30+.68*lobes; thick=genus==1. ? .65 : 1.8;
-    if (fract(glyph)>.1) top+=.20*fine;
-  } else if (genus==2. || genus==4. || genus==5. || genus==7.) { // Cs, As, Ns, St
-    float veil=cloudNoise(wind*vec2(.08,.42));
-    field=.77*field+.23*veil;
-    top=.79+.20*(genus==2. ? veil : fine);
-    thick=genus==2. ? .42 : genus==4. ? 1.55 : genus==5. ? 3.3 : 2.1;
-    shade=genus==5. ? .62 : genus==4. ? .78 : .94;
-  } else { // Cu and Cb: flatter condensation bases, lobed upper turrets
-    vec2 domain=point*(genus==9. ? .081 : .32);
-    float cell=cloudLobes(domain+vec2(.27*fine,.45*field));
-    cell*=cell;
-    if (genus==9. && fract(glyph)>.4 && h>.70) {
-      vec2 drift=vec2(ca,sa)*(h-.70)*19.;
-      cell=max(cell,cloudNoise((point-drift)*.081)*smoothstep(.70,.88,h));
-    }
-    field=.40*field+.60*cell*cell;
-    top=clamp(.18+.90*cell+.20*fine,0.,1.);
-    if (genus==8. && fract(glyph)>.1) top+=.12*fine;
-    thick=genus==9. ? 3.8 : 2.5;
-    shade=genus==9. ? .67 : .90;
+vec2 scatteredCloud(vec2 cell,float cover,vec4 form,vec2 orient,float pixelWidth) {
+  float groups=seedAt(floor(cell)+13.)>.64 ? 2. : 1.;
+  vec2 lattice=cell*groups, id=floor(lattice);
+  float phase=seedAt(id+.41)*6.283185;
+  // Split the same total area unevenly between neighbouring fragments.
+  float fraction=1.;
+  if (groups>1.) {
+    vec2 quadrant=mod(id,2.), parent=floor(cell);
+    float xShare=.27+.46*seedAt(parent+31.8);
+    float yShare=.26+.48*seedAt(parent+quadrant.x*2.+54.);
+    fraction=4.*mix(xShare,1.-xShare,quadrant.x)*mix(yShare,1.-yShare,quadrant.y);
   }
-  // Approximate area fractions using a smooth threshold on coherent noise.
-  if (fract(glyph)>.65) {
-    float waves=.5+.5*cos(wind.y*(genus==1. ? 2.2 : .68)+1.8*field);
-    field=.55*field+.45*waves; top*=.78+.22*waves;
-  }
+  float radius=sqrt(cover*fraction*.31831);
+  float stretch=min(1.+2.25*form.x+.32*form.y,.46/max(.001,radius));
+  vec2 axes=radius*vec2(stretch,1./stretch);
+  float direction=dot(orient,orient)>.004 ? .5*atan(orient.y,orient.x) : phase;
+  vec2 d=vec2(cos(direction),sin(direction));
+  vec2 margin=min(vec2(.49),1.11*vec2(length(axes*vec2(d.x,d.y)),length(axes*d.yx)));
+  vec2 centre=mix(margin,1.-margin,vec2(seedAt(id+1.3),seedAt(id+7.7)));
+  vec2 r=fract(lattice)-centre;
+  vec2 q=vec2(dot(r,d),dot(r,vec2(-d.y,d.x)))/max(axes,vec2(.0001));
+  q.y+=form.x*.22*sin(2.8*q.x+phase);
+  float theta=atan(q.y,q.x+.000001);
+  float rim=1.+.12*cos(3.*theta+phase)+.07*cos(5.*theta-phase)+.035*sin(8.*theta+phase);
+  float shape=1.-smoothstep(rim-.22,rim+.17,length(q));
+  float dome=sqrt(max(0.,1.-dot(q,q)/(rim*rim)));
+  float cap=mix(.17+.79*dome,.56+.27*dome,form.x);
+  return vec2(mix(shape,cover,smoothstep(.7,2.4,pixelWidth*groups/max(axes.y,.0001))),cap);
+}
+
+vec2 cloudSample(vec2 point,vec2 cell,float h,float cover) {
+  float weight=max(.00001,cloudBox.w);
+  vec4 optics=cloudOptics/weight;
+  vec2 shape=cloudStructure(point,h,cloudMaterial/weight,optics,glyph/weight,cloudForm.x/weight);
   float edge=mix(.88,.12,cover);
-  float mask=smoothstep(edge-.075,edge+.075,field)*smoothstep(0.,.06,cover);
-  float vertical=smoothstep(0.,.055,h)*(1.-smoothstep(top-.15,top+.04,h));
-  float density=mask*vertical*thick*(.70+.30*fine);
-  float relief=fine-cloudNoise(point*.78+vec2(.4*h,h)+sun.xy*.42);
-  return vec2(density,shade*(.56+.44*h)+.12*fine+.21*relief);
+  float mask=smoothstep(edge-.085,edge+.085,shape.x);
+  if (cover<.30) {
+    vec2 sparse=scatteredCloud(cell,cover,cloudMaterial/weight,optics.xy,0.);
+    float blend=smoothstep(.17,.30,cover);
+    mask=mix(sparse.x,mask,blend);
+    shape.y=mix(sparse.y,shape.y,blend);
+  }
+  float vertical=smoothstep(0.,.045,h)*(1.-smoothstep(shape.y-.13,shape.y+.03,h));
+  float light=optics.w*(.55+.43*h)+.23*(shape.x-.45);
+  return vec2(mask*vertical*optics.z,light);
+}
+
+// At overview scale each pixel looks through the whole atmospheric column.
+// Register it on the same geographic footprint as Surface, even for a column
+// whose vertical samples cannot resolve a cloud base.
+vec4 columnPixel() {
+  vec2 cover=nativeCover(amountUV.xy+localPoint*amountUV.zw);
+  if (cover.x<=0.) return vec4(0.);
+  vec2 uv=formUV.xy+localPoint*formUV.zw;
+  vec4 form=texture2D(overviewForm,uv),optics=texture2D(overviewOptics,uv);
+  optics.xy=2.*optics.xy-1.;
+  vec2 point=cloudOrigin+localPoint*vec2(cloudXScale,1.);
+  vec2 shape=cloudStructure(point,.82,form,optics,0.,0.);
+  // The native cell determines support; relief varies within that support.
+  float amount=clamp(cover.y,max(.001,cover.x-.045),min(1.,cover.x+.045));
+  if (cover.x>.999) amount=1.;
+  float contrast=.75*(1.-amount)*min(1.5,cloudDetail);
+  float opacity=clamp(amount*(1.+(shape.x-.50)*contrast*2.),0.,1.);
+  if (cover.x<.30) {
+    vec2 cell=(amountUV.xy+localPoint*amountUV.zw)*amountSize;
+    vec2 sparse=scatteredCloud(cell,cover.x,form,optics.xy,overviewPixel);
+    float blend=smoothstep(.17,.30,cover.x);
+    opacity=mix(sparse.x,opacity,blend);
+    shape.x=mix(sparse.y,shape.x,blend);
+  }
+  float shadow=cloudStructure(point+sun.xy*3.5,.82,form,optics,0.,0.).x;
+  float relief=shape.x-shadow;
+  float sunlight=.72+.25*optics.w+(.12+.18*(form.y+form.z))*(shape.x-.46)
+    +(.25+.55*(form.y+form.z))*relief;
+  // A veil can transmit sunlight across a completely cloud-covered cell.
+  opacity*=mix(.65,1.,smoothstep(.07,.35,optics.z));
+  return vec4(mix(vec3(.78,.84,.90),vec3(1.,.995,.98),clamp(sunlight,0.,1.))
+    *cloudLight*sunlight,overviewAlpha*opacity);
 }
 vec4 cloudPixel() {
   vec3 delta=vec3(localPoint,elapsed)-cloudEye;
@@ -351,7 +591,7 @@ vec4 cloudPixel() {
   if (inside) path=min(path,distanceToEye);
   if (path<=0.) discard;
   float through=1., light=0.;
-  float genus=floor(glyph+.01);
+
   vec2 origin=cloudOrigin+localPoint*vec2(cloudXScale,1.);
   vec2 ray=direction.xy*vec2(cloudXScale,1.)*(inside ? -1. : 1.);
   for (int i=0;i<8;i++) {
@@ -359,7 +599,15 @@ vec4 cloudPixel() {
     vec2 xy=localPoint+t*direction.xy*(inside ? -1. : 1.);
     if (all(lessThan(abs(xy-innerCenter),innerExtent))) continue;
     float h=clamp(cloudForm.y+(ink.z+t*travel.z)*cloudForm.z,0.,1.);
-    vec2 cloud=cloudSample(origin+t*ray,h,genus,cloudBox.w);
+    float cover=cloudBox.w;
+    if (hasAmount>.5) {
+      vec2 amount=nativeCover(amountUV.xy+xy*amountUV.zw);
+      if (amount.x<=0.) continue;
+      cover=min(cover,amount.y);
+    }
+    if (cover<=0.) continue;
+    vec2 cell=hasAmount>.5 ? (amountUV.xy+xy*amountUV.zw)*amountSize : (origin+t*ray)/6.;
+    vec2 cloud=cloudSample(origin+t*ray,cell,h,cover);
     float absorb=1.-exp(-cloud.x*min(path/8.,3.)*cloudDetail*alpha/max(.18,min(cloudBox.z,2.)));
     light+=through*absorb*cloud.y;
     through*=1.-absorb;

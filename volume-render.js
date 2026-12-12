@@ -1,4 +1,4 @@
-import { cloudLobeTexture, cloudShader } from './volume-clouds.js?v=lcl-clouds';
+import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-footprint';
 import { atHeight, clamp, cameraPosition, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -8,6 +8,8 @@ attribute vec3 position, color;
 attribute vec4 extra;
 attribute float symbol;
 attribute vec3 auxiliary;
+attribute vec4 material, optics;
+varying vec4 cloudMaterial, cloudOptics;
 varying vec4 cloudBox;
 varying vec3 cloudForm;
 uniform vec4 camera; // yaw, pitch, view radius in km, vertical exaggeration
@@ -57,7 +59,7 @@ void main() {
   gl_PointSize = clamp(pixels*camera.z/max(gl_Position.w,camera.z*.25),1.,100.);
   distanceFade = clamp(2.15*camera.z/max(camera.z*.25,gl_Position.w),.12,1.);
   ink = color; elapsed = extra.x;
-  cloudBox = extra; cloudForm = auxiliary;
+  cloudBox = extra; cloudForm = auxiliary; cloudMaterial=material; cloudOptics=optics;
   if (kind == 10.) elapsed = p.z*.001;
   if (kind == 6.) {
     // Fixed screen-space diameter keeps close passes from covering the map.
@@ -130,6 +132,10 @@ void main() {
       base=mix(base,texture2D(outerBasemap,parent).rgb,smoothstep(.29,.5,edge));
     }
     pigment*=base;
+    if (overviewAlpha>0.) {
+      vec4 cloud=columnPixel();
+      pigment=mix(pigment,cloud.rgb,cloud.a);
+    }
   }
   gl_FragColor = vec4(pigment, a);
 }`;
@@ -160,8 +166,8 @@ export function volumeGraphics(canvas) {
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error('3D描画を初期化できません。');
   gl.useProgram(program);
-  const attrs = ['position','color','extra','symbol','auxiliary'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','cloudOrigin','cloudXScale','cloudEye','cloudLight','cloudDetail','cloudPattern']
+  const attrs = ['position','color','extra','symbol','auxiliary','material','optics'].map(k => gl.getAttribLocation(program,k));
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','cloudOrigin','cloudXScale','cloudEye','cloudLight','cloudDetail','cloudPattern','cloudAmount','overviewForm','overviewOptics','amountUV','amountSize','formUV','overviewAlpha','hasAmount','overviewPixel']
     .map(k => [k,gl.getUniformLocation(program,k)]));
   let cloudTexture;
   function bindCloudTexture() {
@@ -170,13 +176,45 @@ export function volumeGraphics(canvas) {
       const {pixels,size}=cloudLobeTexture();
       cloudTexture=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D,cloudTexture);
-      gl.texImage2D(gl.TEXTURE_2D,0,gl.LUMINANCE,size,size,0,gl.LUMINANCE,gl.UNSIGNED_BYTE,pixels);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.LUMINANCE_ALPHA,size,size,0,gl.LUMINANCE_ALPHA,gl.UNSIGNED_BYTE,pixels);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
       gl.generateMipmap(gl.TEXTURE_2D);
     } else gl.bindTexture(gl.TEXTURE_2D,cloudTexture);
     gl.uniform1i(uniforms.cloudPattern,2);
     gl.activeTexture(gl.TEXTURE0);
+  }
+  let currentOverview;
+  const columnTextures=[];
+  function bindOverview(overview) {
+    if (overview===currentOverview) return;
+    currentOverview=overview;
+    while (columnTextures.length) gl.deleteTexture(columnTextures.pop());
+    if (!overview) return;
+    const {grid,styleGrid}=overview;
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+    for (const [unit,name,format,dims,pixels] of [
+      [3,'cloudAmount',gl.LUMINANCE_ALPHA,grid,overview.amount],
+      [4,'overviewForm',gl.RGBA,styleGrid,overview.form],
+      [5,'overviewOptics',gl.RGBA,styleGrid,overview.optics],
+    ]) {
+      const texture=gl.createTexture(); columnTextures.push(texture);
+      gl.activeTexture(gl.TEXTURE0+unit);
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texImage2D(gl.TEXTURE_2D,0,format,dims[4],dims[5],0,format,gl.UNSIGNED_BYTE,pixels);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.uniform1i(uniforms[name],unit);
+    }
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform2f(uniforms.amountSize,grid[4],grid[5]);
+  }
+  function geographicUV(uniform,g,[west,south,dx,dy,nx,ny]) {
+    gl.uniform4f(uniform,((g.lon-west)/dx+.5)/nx,((g.lat-south)/dy+.5)/ny,
+      1/(g.kx*dx*nx),1/(KM_LAT*dy*ny));
   }
   const textures = new Map();
   const anisotropy=gl.getExtension('EXT_texture_filter_anisotropic');
@@ -222,7 +260,8 @@ export function volumeGraphics(canvas) {
     }
     gl.drawElements(gl.TRIANGLES,batch.count,batch.order.BYTES_PER_ELEMENT===2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT,0);
   }
-  function clear() {
+  function clear(close=false) {
+    if (close) bindOverview(null);
     for (const batch of buffers.values()) disposeBatch(batch);
     buffers.clear();
     for (const texture of textures.values()) gl.deleteTexture(texture);
@@ -230,7 +269,7 @@ export function volumeGraphics(canvas) {
   }
   function upload(layer, vertices, mode, band=0) {
     const name=band+'/'+layer;
-    const stride=layer==='clouds' ? 14 : layer==='windMotion' ? 12 : 11;
+    const stride=layer==='clouds' ? cloudStride : layer==='windMotion' ? 12 : 11;
     if (buffers.has(name)) disposeBatch(buffers.get(name));
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
@@ -248,7 +287,7 @@ export function volumeGraphics(canvas) {
     }
     buffers.set(name,batch);
   }
-  function render(view, grid, layers, clock, bands, windClock, lineClock) {
+  function render(view, grid, layers, clock, bands, windClock, lineClock, overview) {
     const ratio = Math.min(devicePixelRatio || 1, 2);
     const width = Math.max(1,Math.round(canvas.clientWidth * ratio));
     const height = Math.max(1,Math.round(canvas.clientHeight * ratio));
@@ -258,7 +297,21 @@ export function volumeGraphics(canvas) {
     gl.clearColor(.044+.19*daylight,.074+.30*daylight,.108+.38*daylight,1);
     gl.depthMask(true);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    bindOverview(overview);
     if (!grid) return;
+    const eye=cameraPosition(view);
+    const ease=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+    const columnBlend=overview && layers.clouds.on
+      ? ease((eye.altitude-15000)/6500)*ease((view.pitch-.52)/.66) : 0;
+    gl.uniform1f(uniforms.overviewAlpha,columnBlend*layers.clouds.opacity);
+    gl.uniform1f(uniforms.hasAmount,overview ? 1 : 0);
+    if (columnBlend>0) gl.uniform1f(uniforms.overviewPixel,2*view.distance/
+      (view.lens*height*overview.grid[3]*KM_LAT));
+    if (layers.clouds.on) {
+      bindCloudTexture();
+      gl.uniform1f(uniforms.cloudLight,view.sun ? .48+.52*daylight : 1);
+      gl.uniform1f(uniforms.cloudDetail,layers.clouds.density);
+    }
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
@@ -272,6 +325,14 @@ export function volumeGraphics(canvas) {
     function selectBand(band, terrain = false) {
       activeBand=band.index;
       const g=band.grid;
+      if (layers.clouds.on) {
+        gl.uniform2f(uniforms.cloudOrigin,(g.lon-135)*91,(g.lat-36)*KM_LAT);
+        gl.uniform1f(uniforms.cloudXScale,91/g.kx);
+        if (overview) {
+          geographicUV(uniforms.amountUV,g,overview.grid);
+          geographicUV(uniforms.formUV,g,overview.styleGrid);
+        }
+      }
       gl.uniform2f(uniforms.originDelta,(g.lon-view.lon)*rad,(g.lat-view.lat)*rad);
       gl.uniform2f(uniforms.radiansPerKm,rad/g.kx,rad/KM_LAT);
       gl.uniform2f(uniforms.extent,g.step*(g.nx-1),g.step*(g.ny-1));
@@ -297,10 +358,16 @@ export function volumeGraphics(canvas) {
       });
       if (batch.stride>11) {
         gl.enableVertexAttribArray(attrs[4]);
-        gl.vertexAttribPointer(attrs[4],batch.stride-11,gl.FLOAT,false,batch.stride*4,44);
+        gl.vertexAttribPointer(attrs[4],Math.min(3,batch.stride-11),gl.FLOAT,false,batch.stride*4,44);
       } else {
         gl.disableVertexAttribArray(attrs[4]);
         gl.vertexAttrib1f(attrs[4],0);
+      }
+      for (const i of [5,6]) {
+        if (kind===10) {
+          gl.enableVertexAttribArray(attrs[i]);
+          gl.vertexAttribPointer(attrs[i],4,gl.FLOAT,false,cloudStride*4,(14+4*(i-5))*4);
+        } else gl.disableVertexAttribArray(attrs[i]);
       }
       gl.uniform1f(uniforms.kind,kind);
       gl.uniform1f(uniforms.alpha,alpha);
@@ -340,19 +407,15 @@ export function volumeGraphics(canvas) {
     for (const layer of ['freezing','wet','clouds','wind','windMotion','rain']) {
       const style=layers[layer==='windMotion' ? 'wind' : layer];
       if (!style?.on || (layer==='windMotion' && !style.markers)) continue;
-      if (layer==='clouds') bindCloudTexture();
+      if (layer==='clouds' && columnBlend>=1) continue;
       gl.uniform1f(uniforms.clock,layer==='windMotion' ? windClock : clock);
       for (let i=bands.length-1;i>=0;i--) {
         if (!bands[i].weather) continue;
         selectBand(bands[i]);
         if (layer==='clouds') {
-          const g=bands[i].grid, eye=cameraPosition(view);
+          const g=bands[i].grid;
           gl.uniform3f(uniforms.cloudEye,(eye.point[0]-g.lon)*g.kx,(eye.point[1]-g.lat)*KM_LAT,eye.altitude/1000);
-          gl.uniform2f(uniforms.cloudOrigin,(g.lon-135)*91,(g.lat-36)*KM_LAT);
-          gl.uniform1f(uniforms.cloudXScale,91/g.kx);
-          gl.uniform1f(uniforms.cloudLight,view.sun ? .48+.52*daylight : 1);
-          gl.uniform1f(uniforms.cloudDetail,style.density);
-          draw(layer,10,style.opacity);
+          draw(layer,10,style.opacity*(1-columnBlend));
         } else if (layer==='wind') draw(layer,1,style.opacity);
         else if (layer==='windMotion') draw(layer,6,style.opacity,3);
         else if (layer==='rain') draw(layer,4,style.opacity,14);

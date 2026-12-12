@@ -1,10 +1,10 @@
-import { cloudGeometry, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=lcl-clouds';
+import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-footprint';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
-import { elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
+import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=lcl-clouds';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-footprint';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -251,7 +251,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   function render() {
     if (dialog.open && graphics) {
       graphics.render(view,grid,layers,elapsed,scene?.bands,windClock,
-        layers.wind.lineSpeed && !reduceMotion.matches ? lineClock : null);
+        layers.wind.lineSpeed && !reduceMotion.matches ? lineClock : null,data?.overview);
       if (scene) places.draw(view);
     }
   }
@@ -346,7 +346,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       else if (status==='ready') {
         entry('描画範囲の推定雲形 · '+([...cloudTypes].join('・') || '描画条件を満たす雲層なし'));
         if (data.missingCover.length) entry('雲量欠測 · '+data.missingCover.join('・'));
-        entry('雲量・湿数・鉛直流・風から推定。雲片や晴れ間の位置は模式表示。雲量・湿度が欠ける層は省略。');
+        entry('雲量・湿数・鉛直流・風から推定。立体表示では雲量・湿度が欠ける層を省略します。');
+        entry(data.overview ? '広域を上から見ると、Surfaceの全雲量に合わせて雲域を表示します。雲形と陰影は推定です。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
+        entry('少量の雲は、層別雲量と上昇流などに応じて雲片として配置します。個々の位置は推定です。');
         entry('地表から1 km以内の雲底は地上パーセルのLCL。飽和時は霧を含みます。');
       }
     }
@@ -372,7 +374,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     if (!layers.clouds.on || !fields || fields.cloudStatus) return;
     fields.cloudStatus='loading'; legend();
     try {
-      const raw=await context.loadClouds(time.value,fields.surfaceGrid);
+      const {layers:raw,total,totalGrid}=await context.loadClouds(time.value,fields.surfaceGrid);
       if (data!==fields || !dialog.open) return;
       const cover={};
       fields.missingCover=[];
@@ -382,8 +384,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
           cover[key]=Float32Array.from(values,v=>v>=0 && v<=100 ? v : NaN);
         } else fields.missingCover.push(['下層','中層','上層'][i]);
       }
-      if (!Object.keys(cover).length) throw new Error('missing cover');
       fields.cloudField=estimateClouds(fields,context.key,cover);
+      fields.overview=cloudOverview(fields.cloudField,total,totalGrid,cover);
+      if (!fields.overview && !Object.keys(cover).length) throw new Error('missing cover');
       fields.cloudStatus='ready';
       buildLayer('clouds'); readout();
     } catch {
@@ -401,7 +404,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       if (!band.weather) continue;
       const vertices=id==='clouds' ? cloudGeometry(data.cloudField,band.grid,band.inner,cloudTypes,band.terrainHeight) : weatherGeometry(id,band.grid,layers[id],data.levels,get('threshold').valueAsNumber,band.inner,view.mode==='eye' ? view.focusHeight : NaN);
       const primary=id==='wind' ? vertices.lines : vertices;
-      counts[id]+=primary.length/(id==='clouds' ? 14 : 11);
+      counts[id]+=primary.length/(id==='clouds' ? cloudStride : 11);
       graphics.upload(id,primary,modes[id],band.index);
       if (id==='wind') {
         for (const layer of vertices.seeded.keys()) windStrata.add(layer);
@@ -532,6 +535,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         if (Number.isFinite(wet)) readings.push('湿数 '+wet.toFixed(1)+' ℃');
       }
       if (layers.clouds.on && data.cloudField) {
+        const map=data.overview;
+        const cell=map && cellIndex(map.grid,point);
+        if (cell && map.amount[2*cell.index+1]) readings.push('全雲量 '+map.amount[2*cell.index]+' %');
         const level=surfaceLcl(c);
         if (Number.isFinite(level)) readings.push('地上パーセルLCL 地上 '+format(level-c.height)+' m');
       }
@@ -1002,7 +1008,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     cancelAnimationFrame(animation); animation=0; pointers.clear(); grab=null;
     last=0; cameraReadoutPending=false;
     clearTimeout(recenterTimer); recenterTimer=0;
-    data=grid=null; graphics?.clear(); context=null;
+    data=grid=null; graphics?.clear(true); context=null;
   });
   return { open(next) {
     context=next; city=cityPoint=null;

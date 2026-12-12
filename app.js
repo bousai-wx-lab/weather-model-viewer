@@ -2070,7 +2070,7 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=lcl-clouds');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=cloud-footprint');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'),
     async (key, run, end, signal) => (await archiveModule()).crossSectionFields(key, run, end, signal, { fullColumn:true }),
     async (key, run, end) => (await archiveModule()).upperSnowFrame(key, run, end),
@@ -2079,9 +2079,19 @@ byId('volume-mode')?.addEventListener('click', async () => {
   volumeViewer.open({ key: pane.modelKey, run: pane.model.run, index: pane.index,
     frames: pane.timeFrames, label: MODEL[pane.modelKey].label, formatTime: jst,
     point: pane.map.pin, geometry: mapGeometry,
-    loadClouds: (end,grid) => model.grid?.every((v,i)=>Math.abs(v-grid[i])<1e-8)
-      ? cloudsAtTime(model,key,end)
-      : archiveModule().then(m=>m.weatherCloudFrame(key,model.run,end)) });
+    loadClouds: async (end,grid) => {
+      const same=model.grid?.every((v,i)=>Math.abs(v-grid[i])<1e-8);
+      const frame=model.frames.findIndex(f=>f.end===end);
+      // Resolve the total by the same entry points as the Surface overlay.
+      // Its grid can differ from that of the vertical profiles.
+      const mapTotal=!model.archive && frame>=0
+        ? loadElement(model,key,undefined,'cloud_total').then(series=>elementFrame(model,frame,'cloud_total',series))
+        : loadMapFields({model,element:'cloud_total',end,domain:'surface'},key);
+      const bands=same ? cloudsAtTime(model,key,end)
+        : archiveModule().then(m=>m.weatherCloudFrame(key,model.run,end));
+      const [layers,map]=await Promise.all([bands.catch(()=>({})),mapTotal.catch(()=>({}))]);
+      return {layers,total:map.cloud_total,totalGrid:map.grid ?? model.grid ?? grid};
+    } });
 });
 
 curveButton.addEventListener('click', () => {
