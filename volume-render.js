@@ -1,4 +1,4 @@
-import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-moist-continuity';
+import { cloudLobeTexture, cloudShader, cloudStride } from './volume-clouds.js?v=cloud-column-opacity';
 import { atHeight, clamp, cameraPosition, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -103,7 +103,10 @@ ${cloudShader}
 vec4 altitudeSlice(vec2 mapUV,float bin) {
   vec2 tile=vec2(mod(bin,8.),floor(bin/8.));
   vec4 sampleValue=texture2D(basemap,(tile+mapUV)/8.);
-  return vec4(24.*sampleValue.r*sampleValue.r,sampleValue.g,24.*sampleValue.r*sampleValue.ba);
+  // Convert the encoded share of column depth into depth per km.
+  float thickness=24.5*(.28/64.+.72*(2.*bin+1.)/(64.*64.));
+  float sigma=dot(sampleValue.rg,vec2(256.,1.))/(257.*thickness);
+  return vec4(sigma,0.,sigma*sampleValue.ba);
 }
 vec4 airColumn(vec2 uv,float z) {
   vec2 halfTexel=.5/profileSize;
@@ -160,45 +163,26 @@ vec4 atmosphericRay(vec2 ndc) {
     vec2 uv=amountUV.xy+xy*amountUV.zw;
     if (any(lessThan(uv,vec2(0.))) || any(greaterThanEqual(uv,vec2(1.)))) continue;
     vec4 layer=airColumn(styleUV,z);
-    if (layer.r<.0004 || layer.g<.0001) continue;
-    vec4 native=texture2D(cloudAmount,uv);
+    if (layer.r<.00001) continue;
     vec4 cell=texture2D(cloudAmount,(floor(uv*amountSize)+.5)/amountSize);
     bool reported=cell.a>.5;
     float column=reported ? columnWeight(uv) : 0.;
     if (column>=.999) continue;
-    vec4 optics=texture2D(overviewOptics,styleUV);
-    vec4 motif=texture2D(overviewMotifs,styleUV);
-    vec2 orient=optics.xy*2.-1.;
-    vec2 p=cloudOrigin+xy*vec2(cloudXScale,1.);
-    // Sample a continuous 3D texture through the layer. Its horizontal
-    // footprint follows the model; its small vertical variations have no
-    // preferred map bearing.
-    vec2 bend=vec2(noiseAt(p*.004+.21*z),noiseAt(p*.003-.14*z+.67))-.5;
-    vec2 q=p+2.6*bend;
-    float cellular=layer.a/layer.r;
-    float level=z*1.3, lo=floor(level);
-    vec2 n=p*.024+.17*bend;
-    float billow=mix(noiseAt(n+lo*vec2(.317,.613)),noiseAt(n+(lo+1.)*vec2(.317,.613)),
-      smoothstep(0.,1.,fract(level)));
-    float rank=geographicRank(q)+cellular*.52*(billow-.5);
-    float align=min(1.,length(orient))*max(optics.w,max(motif.z,.7*motif.w));
-    if (align>.02) rank=mix(rank,fibreRank(q,normalize(windAxis(orient))),align);
-    float total=reported && cell.r>.0 ? clamp(native.r*2.55/max(.001,native.a),0.,1.) : 0.;
-    vec4 attenuation=attenuationAt(styleUV);
-    float cover=reported ? min(layer.g,max(total,attenuation.g)) : layer.g;
-    if (cover<=0.) continue;
-    float cut=total>.001 ? native.b+max(0.,total-cover) : 1.-cover;
-    float mask=smoothstep(cut-.12,cut+.12,rank);
-    mask=mix(mask,1.,smoothstep(.87,1.,cover));
-    // Distant, unresolved gaps contribute their mean area along the ray.
-    float footprint=mix(mask,cover,.08+.62*smoothstep(.9,10.,stepSize));
-    float relief=patternRelief(q,motif,orient,.5);
-
-    float textureDepth=exp((rank-.5)*1.8+cellular*(billow-.5)*1.8+relief*.75);
+    float amount=columnAmount(uv,styleUV,cell);
+    if (amount<=0.) continue;
+    // A vertical path integrates to the total cloud opacity at unit density.
+    // The same continuous extinction field is visible from within the layer.
+    float opticalDepth=-log(max(.001,1.-amount));
     float vertical=dot(ray,normalize(vec3(v.xy,u)));
     float ds=stepSize*sqrt(max(.00001,1.-vertical*vertical*(1.-1./(camera.w*camera.w))));
-    float loss=1.-exp(-ds*cloudDetail*(1.-column)*layer.r*footprint*textureDepth/max(.001,layer.g));
-    float shade=clamp(layer.b/layer.r+.24*(billow-.5)*cellular+.15*(rank-.5),.38,1.06);
+    float loss=1.-exp(-ds*cloudDetail*(1.-column)*layer.r*opticalDepth);
+    vec2 p=cloudOrigin+xy*vec2(cloudXScale,1.);
+    vec4 optics=texture2D(overviewOptics,styleUV), motifs=texture2D(overviewMotifs,styleUV);
+    vec2 orient=2.*optics.xy-1.;
+    float billow=noiseAt(p*.009+.08*z)-.5;
+    float fibre=streaks(p,orient).x-.5;
+    float relief=patternRelief(p,motifs,orient,.5);
+    float shade=clamp(layer.b/layer.r+.15*billow*layer.a/layer.r+.12*optics.w*fibre+.08*relief,.38,1.06);
     light+=transmission*loss*daylight*shade*vec3(.94,.965,1.);
     transmission*=1.-loss;
     if (transmission<.012) break;
@@ -290,7 +274,7 @@ export function volumeGraphics(canvas) {
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error('3D描画を初期化できません。');
   gl.useProgram(program);
   const attrs = ['position','color','extra','symbol','auxiliary','material','optics','motifs'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','cloudOrigin','cloudXScale','cloudEye','cloudLight','cloudDetail','cloudPattern','cloudAmount','overviewForm','overviewOptics','overviewAttenuation','overviewMotifs','amountUV','amountSize','formUV','overviewAlpha','hasAmount','overviewPixel','columnAngle','eyeAltitude','profileSize','kmPerRadian','focusLatitude','atmosphereTop']
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','cloudOrigin','cloudXScale','cloudEye','cloudLight','cloudDetail','cloudPattern','cloudAmount','overviewForm','overviewOptics','overviewAttenuation','overviewMotifs','amountUV','amountSize','formUV','overviewAlpha','hasAmount','columnAngle','eyeAltitude','profileSize','kmPerRadian','focusLatitude','atmosphereTop']
     .map(k => [k,gl.getUniformLocation(program,k)]));
   let cloudTexture;
   function bindCloudTexture() {
@@ -322,7 +306,7 @@ export function volumeGraphics(canvas) {
       [3,'cloudAmount',gl.RGBA,grid,overview.amount],
       [4,'overviewForm',gl.RGBA,styleGrid,overview.form],
       [5,'overviewOptics',gl.RGBA,styleGrid,overview.optics],
-      [6,'overviewAttenuation',gl.RGBA,[0,0,0,0,styleGrid[4],styleGrid[5]*2],overview.attenuation],
+      [6,'overviewAttenuation',gl.RGBA,styleGrid,overview.attenuation],
       [7,'overviewMotifs',gl.RGBA,styleGrid,overview.motifs],
     ]) {
       const texture=gl.createTexture(); columnTextures.push(texture);
@@ -477,8 +461,6 @@ export function volumeGraphics(canvas) {
     gl.uniform1f(uniforms.eyeAltitude,eye.altitude/1000);
     gl.uniform1f(uniforms.overviewAlpha,columnAngle>0 ? layers.clouds.opacity : 0);
     gl.uniform1f(uniforms.hasAmount,overview ? 1 : 0);
-    if (columnAngle>0) gl.uniform1f(uniforms.overviewPixel,2*view.distance/
-      (view.lens*height*overview.grid[3]*KM_LAT));
     if (layers.clouds.on) {
       bindCloudTexture();
       gl.uniform1f(uniforms.cloudLight,view.sun ? .48+.52*daylight : 1);

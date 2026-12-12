@@ -1,11 +1,11 @@
 import { patternNames } from './volume-cloud-patterns.js?v=satellite-forms';
-import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-moist-continuity';
+import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-column-opacity';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-moist-continuity';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-column-opacity';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -348,8 +348,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         entry('描画範囲の推定雲形 · '+([...cloudTypes].join('・') || '描画条件を満たす雲層なし'));
         if (data.missingCover.length) entry('雲量欠測 · '+data.missingCover.join('・'));
         entry('雲量・湿数・鉛直流・風から推定。立体表示では雲量・湿度が欠ける層を省略します。');
-        entry(data.overview?.hasTotal ? '広域の雲の広がりはSurfaceの全雲量が基準です。雲量0%でも、湿潤な上昇層や地上飽和があれば薄い雲片を推定します。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
-        entry('「濃さ」100%でも、薄い層や湿潤・上昇の弱い部分は透けます。雲粒密度と個々の雲の位置は推定です。');
+        entry(data.overview?.hasTotal ? '真上から見た雲の濃さはSurfaceの全雲量に合わせます。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
+        entry('層別雲量と湿数から高度ごとの濃さを配分します。湿数0〜1℃の層が最も濃く、1〜3℃では次第に透けます。');
         entry('薄い上層雲では、雲層の風と200〜300 hPaの強風がそろうほど、風に沿った長い筋を描きます。');
         entry('地点の雲パターンは、風の鉛直シア・安定度・地形・Surface降水量などを使った推定です。');
         entry('地表から1 km以内の雲底は地上パーセルのLCL。飽和時は霧を含みます。');
@@ -556,7 +556,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         }
         const tile=map && cellIndex(map.styleGrid,point);
         if (tile && cell && map.amount[4*cell.index+3] && map.patterns[tile.index] &&
-            (map.amount[4*cell.index]>0 || map.attenuation[4*tile.index+1]>0))
+            map.amount[4*cell.index]>0)
           readings.push('雲パターン候補 '+patternNames[map.patterns[tile.index]]);
         if (tile && cell && map.amount[4*cell.index+3] && map.amount[4*cell.index]>0 && map.systems[tile.index])
           readings.push('雲域の形状候補 '+patternNames[map.systems[tile.index]]);
