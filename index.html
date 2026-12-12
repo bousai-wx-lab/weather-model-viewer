@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=contour-settings">
-  <script src="app.js?v=cloud-ascent-texture" type="module"></script>
+  <script src="app.js?v=cloud-turrets-v3" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -419,6 +419,7 @@
           <label id="volume-line-speed-control">流線の速さ <input type="range" id="volume-line-speed" min="0" max="300" step="5" value="100" aria-label="流線の速さ" aria-valuetext="100%"><output id="volume-line-speed-out" for="volume-line-speed" aria-hidden="true">100%</output></label>
           <label id="volume-marker-control"><input type="checkbox" id="volume-markers" checked> 移動する粒を表示</label>
           <label id="volume-pace-control">粒の速さ <select id="volume-pace"><option value="auto">自動</option><option value="1">実時間</option><option value="10">10倍</option><option value="100">100倍</option></select></label>
+          <label id="volume-cloud-range-control" hidden>雲の表示距離 <select id="volume-cloud-range" title="視点からの実距離。近くの雲の輪郭を調べるときは雲と同じ高さに移動してください。"><option value="0">制限なし</option><option value="2">2 km</option><option value="5">5 km</option><option value="10">10 km</option><option value="20">20 km</option></select></label>
           <label id="volume-wet-control" hidden>湿数の上限 <input type="number" id="volume-threshold" value="3" min="0" max="30" step="0.5"> ℃</label>
         </div>
         <h3>地表・視点</h3>
@@ -780,7 +781,7 @@
     <p>「降水・降雪」のアニメーションは、湿数3℃以下の最も厚い層の中央付近から降らせる模式表示です。雫や雪の結晶は、その高度より上の気温分布に「降水相」と同じ判定を適用して描きます。レイヤーを選ぶとマークの大きさ・密度・落下速度を調整できます。「フリージングレベル」は気温0℃の太い赤点線です。</p>
     <h3>3D Viewer（立体表示）</h3>
     <p>「Tools」の「3D Viewer」は、操作中の地図のモデル・初期値・予報時刻を引き継ぎます。地点ピンがあればその地点を対地1,500 mから、ピンがなければ東京湾から東京を対地500 mで見渡します。高さの倍率は既定で10倍です。ドラッグで地表をつかんで移動し、Shift＋ドラッグか右ドラッグで見回せます。空中ではホイールで視線の方向へ進退します。</p>
-    <p>「推定雲」は真上から見た雲の濃さを全雲量に合わせ、上・中・下層の雲量と高度ごとの湿数で立体的な濃淡を推定します。周辺格子との上昇流の差、風の鉛直変化、降水量を合わせて十種雲形を描き分けます。地表から1 km以内の雲底には地上パーセルの持ち上げ凝結高度（LCL）を使い、地上が飽和した低い雲層は霧として表現します。格子内の雲片の形と位置は模式的です。「湿数」は従来どおり、指定した露点差以下の空間を表示します。</p>
+    <p>「推定雲」は広域では全雲量を基準に、上・中・下層の雲量と高度ごとの湿数で立体的な濃淡を推定します。周辺格子との上昇流の差、風の鉛直変化、降水量を合わせて十種雲形を描き分けます。地表から1 km以内の雲底には地上パーセルの持ち上げ凝結高度（LCL）を使い、地上が飽和した低い雲層は霧として表現します。局地的な上昇域では雲頂や側面に膨らみを作り、高度別の風の差で形を傾けます。格子内の雲片の形と位置は模式的です。近くの形を見るには、視点を雲の高さに合わせて「雲の表示距離」を短くします。指定距離より遠い雲は視界から外れます。「湿数」は従来どおり、指定した露点差以下の空間を表示します。</p>
     <p>流線の色と、流線上を風下へ進む明るい部分の速さは、その区間の風速に応じます。「移動する粒を表示」をオフにしても流線の明部は動き、「流線の速さ」を0%にすると止まります。地上10 mや気圧面を選ぶと、選んだ面の水平風を2Dの地図と比較できます。降水の粒は落下中の高度に応じた相を色で示し、着地直前は2Dの地図と同じ地上の降水相を使います。</p>
     <h3>モデルの配信と出典</h3>
     <p>ECMWF IFSは地上約9 km（Open-Meteo）、上層0.1°（ECMWF Open Data）です。降水量は90時間先まで1時間ごと、144時間先まで3時間ごと、以降の配信がある初期値では6時間ごとです。上層は144時間先まで3時間値、以降は6時間値を1時間刻みに内挿します。</p>

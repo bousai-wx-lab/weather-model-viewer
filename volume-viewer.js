@@ -1,11 +1,11 @@
 import { patternNames } from './volume-cloud-patterns.js?v=satellite-forms';
-import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-ascent-texture';
+import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-turrets-v3';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-ascent-texture';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-turrets-v3';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -348,8 +348,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         entry('描画範囲の推定雲形 · '+([...cloudTypes].join('・') || '描画条件を満たす雲層なし'));
         if (data.missingCover.length) entry('雲量欠測 · '+data.missingCover.join('・'));
         entry('雲量・湿数・鉛直流・風から推定。立体表示では雲量・湿度が欠ける層を省略します。');
-        entry(data.overview?.hasTotal ? '真上から見た雲の濃さはSurfaceの全雲量に合わせます。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
-        entry('湿った層で広く上昇する雲は滑らかに、周囲より強い上昇が集中する雲は起伏を強く描きます。');
+        if (layers.clouds.range) entry('視点から約'+layers.clouds.range+' km以内の雲だけを表示中。');
+        else entry(data.overview?.hasTotal ? '広域の俯瞰はSurface全雲量を基準にします。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
+        entry('局地的な上昇で雲頂と側面に膨らみを作り、高度ごとの風で傾けます。格子内の形と位置は推定です。');
         entry('層別雲量と湿数から高度ごとの濃さを配分します。湿数0〜1℃の層が最も濃く、1〜3℃では次第に透けます。');
         entry('薄い上層雲では、雲層の風と200〜300 hPaの強風がそろうほど、風に沿った長い筋を描きます。');
         entry('地点の雲パターンは、風の鉛直シア・安定度・地形・Surface降水量などを使った推定です。');
@@ -434,6 +435,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     get('opacity').value=Math.round(style.opacity*100);
     get('density').value=Math.round(style.density*100);
     for (const key of ['opacity','density']) get(key+'-out').value=get(key).value+'%';
+    get('cloud-range-control').hidden=id!=='clouds';
     get('wet-control').hidden=id!=='wet';
     get('marker-control').hidden=id!=='wind';
     get('scope-control').hidden=id!=='wind';
@@ -502,6 +504,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     buildLayer('wind'); legend(); refresh();
   };
   editor.onchange=showStyle;
+  get('cloud-range').onchange=()=>{
+    layers.clouds.range=Number(get('cloud-range').value);
+    legend(); refresh();
+  };
   for (const key of ['opacity','density']) get(key).oninput=()=>{
     layers[editor.value][key]=get(key).valueAsNumber/100;
     get(key+'-out').value=get(key).value+'%';
