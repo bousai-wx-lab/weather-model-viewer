@@ -575,6 +575,13 @@ vec4 columnPixel() {
   return vec4(mix(vec3(.78,.84,.90),vec3(1.,.995,.98),clamp(sunlight,0.,1.))
     *cloudLight*sunlight,overviewAlpha*opacity);
 }
+// Distance to the exit on one axis, in physical kilometres. Branch before
+// division so near-parallel rays do not lose thin cloud paths to cancellation.
+float cloudExit(float position,float travel) {
+  if (abs(travel)<.000001) return 1.e7;
+  float edge=travel>0. ? 1. : 0.;
+  return (edge-clamp(position,0.,1.))/travel;
+}
 vec4 cloudPixel() {
   vec3 delta=vec3(localPoint,elapsed)-cloudEye;
   float distanceToEye=max(length(delta),.00001);
@@ -584,10 +591,7 @@ vec4 cloudPixel() {
   bool inside=all(greaterThanEqual(eyeUnit,vec3(0.))) && all(lessThanEqual(eyeUnit,vec3(1.)));
   if (inside==gl_FrontFacing) discard;
   vec3 travel=inside ? -rate : rate;
-  vec3 ends=mix(vec3(0.),vec3(1.),step(vec3(0.),travel));
-  vec3 lengths=(ends-clamp(ink,0.,1.))/mix(vec3(.000001),travel,step(vec3(.000001),abs(travel)));
-  lengths=mix(vec3(1.e7),lengths,step(vec3(.000001),abs(travel)));
-  float path=min(lengths.x,min(lengths.y,lengths.z));
+  float path=min(cloudExit(ink.x,travel.x),min(cloudExit(ink.y,travel.y),cloudExit(ink.z,travel.z)));
   if (inside) path=min(path,distanceToEye);
   if (path<=0.) discard;
   float through=1., light=0.;

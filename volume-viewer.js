@@ -1,10 +1,10 @@
-import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-footprint';
+import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=scattered-cloud-depth';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-footprint';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=scattered-cloud-depth';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
