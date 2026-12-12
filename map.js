@@ -3,10 +3,10 @@ import { combinedSnowField, elementScale, fieldAt, gridSample, ISOTACH_LEVELS, i
 import {
   EDITABLE_LAYER_COLORS, fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
   isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
-  paintIsobars, paintJetAxes, paintPressureStamps, paintUpperContours, paintWindBarbs,
-  pressureFeatures, smoothThermalGrid, visiblePressureCenters, WindAnimation, windSampler, windSpeedContourFeatures,
+  paintIsobars, paintJetAxes, paintPressureStamps, paintUpperContours,
+  pressureFeatures, smoothThermalGrid, visiblePressureCenters, WindAnimation, WindBarbTiles, windSampler, windSpeedContourFeatures,
   withContourColor,
-} from './overlays.js?v=upper-moisture';
+} from './overlays.js?v=wind-barb-tiles';
 
 const LON_SCALE = Math.cos(36 * Math.PI / 180);
 const MAX_MAP_SCALE = 18_000;
@@ -194,6 +194,7 @@ export class WeatherMap {
     this.rasterLayers = [];
     this.amedasStations = [];
     this.overlayAnimations = new Map();
+    this.windBarbs = new WindBarbTiles(this);
     this.stackCanvases = [];
     this.weatherOverlays = [DEFAULT_PREFECTURES, DEFAULT_COASTLINE];
     this.frameRequest = 0;
@@ -494,6 +495,7 @@ export class WeatherMap {
   }
 
   paintWeatherStack(tiles) {
+    this.windBarbs.beginFrame();
     const background = this.context;
     const stack = weatherDrawOrder(this.weatherOverlays);
     const placed = [];
@@ -567,6 +569,7 @@ export class WeatherMap {
     } finally {
       this.context = background;
     }
+    this.windBarbs.endFrame();
 
     for (const [id, animation] of this.overlayAnimations) {
       if (activeAnimations.has(id)) continue;
@@ -653,11 +656,11 @@ export class WeatherMap {
 
   paintWindOverlay(layer, placedLabels) {
     const c = this.context;
-    const { grid, fields: { u, v } } = layer;
+    if (layer.opacity <= 0) return;
     c.save();
     c.globalAlpha = layer.opacity;
     if (layer.kind === 'jet-axis') paintJetAxes(c, this.jetFeatures(layer), this, placedLabels);
-    else paintWindBarbs(c, this, grid, u, v, layer.barbDensity, layer.color);
+    else this.windBarbs.paint(c, layer);
     c.restore();
   }
 

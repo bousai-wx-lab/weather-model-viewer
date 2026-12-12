@@ -773,26 +773,62 @@ for (let row = 0; row < BARB_TILE_SIZE; row += 1) {
   }
 }
 
-export function paintWindBarbs(context, map, grid, u, v, density = 100, color = EDITABLE_LAYER_COLORS.barbs) {
-  const [west, south, dx, dy, width, height] = grid;
-  const [originX, originY] = map.pixel([west, south]);
-  const [nextX, nextY] = map.pixel([west + dx, south + dy]);
+const BARB_ZOOM_SETTLE_MS = 150;
+const BARB_TILE_BUILD_BUDGET_MS = 5;
+
+function maxBarbReach({ u, v }) {
+  let maxSquared = 0;
+  for (let index = 0; index < u.length; index += 1) {
+    const east = fieldAt(u, index);
+    const north = fieldAt(v, index);
+    const squared = east * east + north * north;
+    if (squared > maxSquared && Number.isFinite(squared)) maxSquared = squared;
+  }
+  const maxUnits = Math.round(Math.sqrt(maxSquared) * KNOTS_PER_MPS / 5) * 5;
+  // Bound the shaft, feather tips and flags, including winds with several 50 kt pennants.
+  return Math.hypot(29 + 7 * Math.floor(maxUnits / 50), 9);
+}
+
+function barbTileSet(map, layer, reach) {
+  const [west, south, dx, dy, width, height] = layer.grid;
+  const north = south + dy * (height - 1);
+  const [originX, originY] = map.pixel([west, north]);
+  const [nextX, nextY] = map.pixel([west + dx, north - dy]);
   const stepX = nextX - originX;
   const stepY = nextY - originY;
+  const { ratio, view: { scale } } = map;
+  const density = layer.barbDensity ?? 100;
   const population = Math.max(1, Math.min(BARB_RANK.length, Math.round(density * BARB_RANK.length / 100)));
-  const spacing = Math.min(Math.abs(stepX), Math.abs(stepY)) / Math.sqrt(population / BARB_RANK.length);
-  const size = Math.min(1, spacing / 26);
-  const margin = Math.max(2, 32 * size);
-  const [left, top] = map.coordinates([-margin, -margin]);
-  const [right, bottom] = map.coordinates([map.width + margin, map.height + margin]);
-  const firstX = Math.max(0, Math.ceil((left - west) / dx));
-  const firstY = Math.max(0, Math.ceil((bottom - south) / dy));
-  const lastX = Math.min(width - 1, Math.floor((right - west) / dx));
-  const lastY = Math.min(height - 1, Math.floor((top - south) / dy));
+  const fraction = Math.sqrt(population / BARB_RANK.length);
+  const size = Math.min(1, Math.min(stepX, stepY) / (26 * fraction));
+  const cellsPerTile = 20 / fraction;
+  return {
+    west, north, width, height, stepX, stepY, ratio, scale, size, population, margin: reach * size + 2,
+    tileWidth: Math.min(256, Math.ceil(stepX * ratio * cellsPerTile)),
+    tileHeight: Math.min(256, Math.ceil(stepY * ratio * cellsPerTile)),
+    tiles: new Map(),
+  };
+}
+
+function drawBarbTile(set, tile, layer) {
+  const { width, height, stepX, stepY, ratio, size, population, margin, tileWidth, tileHeight } = set;
+  const { fields: { u, v }, color = EDITABLE_LAYER_COLORS.barbs } = layer;
+  const left = tile.col * tileWidth / ratio;
+  const top = tile.row * tileHeight / ratio;
+  // Include nearby anchors so a shaft or feather crossing an edge continues in the next tile.
+  const firstX = Math.max(0, Math.ceil((left - margin) / stepX));
+  const lastX = Math.min(width - 1, Math.floor((left + tileWidth / ratio + margin) / stepX));
+  const firstY = Math.max(0, Math.ceil((top - margin) / stepY));
+  const lastY = Math.min(height - 1, Math.floor((top + tileHeight / ratio + margin) / stepY));
+  const canvas = document.createElement('canvas');
+  canvas.width = tileWidth;
+  canvas.height = tileHeight;
+  const context = canvas.getContext('2d');
+  context.setTransform(ratio, 0, 0, ratio, -tile.col * tileWidth, -tile.row * tileHeight);
   const stems = new Path2D();
   const flags = new Path2D();
-  for (let row = firstY; row <= lastY; row += 1) {
-    const y = originY + row * stepY;
+  for (let y = firstY; y <= lastY; y += 1) {
+    const row = height - 1 - y;
     const rankRow = (row % BARB_TILE_SIZE) * BARB_TILE_SIZE;
     for (let col = firstX; col <= lastX; col += 1) {
       if (BARB_RANK[rankRow + col % BARB_TILE_SIZE] >= population) continue;
@@ -800,10 +836,9 @@ export function paintWindBarbs(context, map, grid, u, v, density = 100, color = 
       const east = fieldAt(u, index);
       const north = fieldAt(v, index);
       if (!Number.isFinite(east) || !Number.isFinite(north)) continue;
-      addWindBarb(stems, flags, originX + col * stepX, y, east, north, KNOTS_PER_MPS, size);
+      addWindBarb(stems, flags, col * stepX, y * stepY, east, north, KNOTS_PER_MPS, size);
     }
   }
-  context.save();
   context.lineJoin = 'round';
   context.lineCap = 'round';
   context.lineWidth = Math.max(.55, 3.2 * size);
@@ -814,7 +849,115 @@ export function paintWindBarbs(context, map, grid, u, v, density = 100, color = 
   context.strokeStyle = context.fillStyle = color;
   context.stroke(stems);
   context.fill(flags);
-  context.restore();
+  tile.canvas = canvas;
+}
+
+export class WindBarbTiles {
+  constructor(map) {
+    this.map = map;
+    this.layers = new Map();
+  }
+
+  beginFrame() {
+    this.visibleLayers = new Set();
+    this.jobs = [];
+    this.resumeAt = Infinity;
+  }
+
+  visibleTiles(set, layer) {
+    const map = this.map;
+    const [x, y] = map.pixel([set.west, set.north]);
+    const factor = map.view.scale / set.scale / set.ratio;
+    const width = set.tileWidth * factor;
+    const height = set.tileHeight * factor;
+    const minCol = Math.max(Math.floor(-set.margin * set.ratio / set.tileWidth), Math.floor(-x / width));
+    const minRow = Math.max(Math.floor(-set.margin * set.ratio / set.tileHeight), Math.floor(-y / height));
+    const maxCol = Math.min(Math.floor(((set.width - 1) * set.stepX + set.margin) * set.ratio / set.tileWidth), Math.ceil((map.width - x) / width) - 1);
+    const maxRow = Math.min(Math.floor(((set.height - 1) * set.stepY + set.margin) * set.ratio / set.tileHeight), Math.ceil((map.height - y) / height) - 1);
+    const tiles = [];
+    const missing = [];
+    for (let row = minRow; row <= maxRow; row += 1) {
+      for (let col = minCol; col <= maxCol; col += 1) {
+        const key = `${col}/${row}`;
+        let tile = set.tiles.get(key);
+        if (!tile) {
+          tile = { col, row };
+          set.tiles.set(key, tile);
+        }
+        tiles.push(tile);
+        if (!tile.canvas) missing.push(tile);
+      }
+    }
+    // Retain the immediate surroundings for panning back, without keeping tiles for the entire map.
+    for (const [key, { col, row }] of set.tiles) {
+      if (col < minCol - 1 || col > maxCol + 1 || row < minRow - 1 || row > maxRow + 1) set.tiles.delete(key);
+    }
+    const centerCol = (minCol + maxCol) / 2;
+    const centerRow = (minRow + maxRow) / 2;
+    const distance = ({ col, row }) => Math.abs(col - centerCol) + Math.abs(row - centerRow);
+    missing.sort((a, b) => distance(a) - distance(b));
+    for (const tile of missing) this.jobs.push(() => drawBarbTile(set, tile, layer));
+    return { x, y, width, height, tiles, ready: !missing.length };
+  }
+
+  paint(context, layer) {
+    const map = this.map;
+    const { id, frame, grid, barbDensity, color } = layer;
+    const { scale } = map.view;
+    const key = [frame, ...grid, barbDensity, color, map.ratio].join('/');
+    this.visibleLayers.add(id);
+    let state = this.layers.get(id);
+    if (!state || state.key !== key || scale < state.current.scale / 2 || scale > state.current.scale * 2) {
+      const reach = state && state.frame === frame ? state.reach : maxBarbReach(layer.fields);
+      state = { key, frame, reach, scale, current: barbTileSet(map, layer, reach), next: null, settleAt: 0 };
+      this.layers.set(id, state);
+    }
+    if (state.scale !== scale) {
+      state.scale = scale;
+      state.settleAt = performance.now() + BARB_ZOOM_SETTLE_MS;
+      state.next = null;
+    }
+    let visible = this.visibleTiles(state.current, layer);
+    if (scale !== state.current.scale) {
+      if (performance.now() >= state.settleAt) {
+        state.next ??= barbTileSet(map, layer, state.reach);
+        const next = this.visibleTiles(state.next, layer);
+        if (next.ready) {
+          state.current = state.next;
+          state.next = null;
+          visible = next;
+        }
+      } else {
+        this.resumeAt = Math.min(this.resumeAt, state.settleAt);
+      }
+    }
+    const { x, y, width, height, tiles } = visible;
+    // Use the same device-pixel boundary on both sides of each tile, even at fractional zooms.
+    const snap = value => Math.round(value * map.ratio) / map.ratio;
+    for (const { col, row, canvas } of tiles) {
+      if (!canvas) continue;
+      const left = snap(x + col * width);
+      const top = snap(y + row * height);
+      context.drawImage(canvas, left, top, snap(x + (col + 1) * width) - left, snap(y + (row + 1) * height) - top);
+    }
+  }
+
+  endFrame() {
+    for (const id of this.layers.keys()) {
+      if (!this.visibleLayers.has(id)) this.layers.delete(id);
+    }
+    clearTimeout(this.redrawTimer);
+    if (this.jobs.length) {
+      const deadline = performance.now() + BARB_TILE_BUILD_BUDGET_MS;
+      for (const draw of this.jobs) {
+        draw();
+        if (performance.now() >= deadline) break;
+      }
+      this.map.draw();
+    } else if (Number.isFinite(this.resumeAt)) {
+      this.redrawTimer = setTimeout(() => this.map.draw(), Math.max(0, this.resumeAt - performance.now()));
+    }
+  }
 }
 
 export function windSampler(grid, u, v) {

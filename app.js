@@ -1,4 +1,4 @@
-import { WeatherMap } from './map.js?v=rain-snow-bands';
+import { WeatherMap } from './map.js?v=wind-barb-tiles';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=upper-barb-density-10';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-700-colors';
