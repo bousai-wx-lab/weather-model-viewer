@@ -2,7 +2,7 @@ import { columnPatterns, oceanGrid, organisedShields, patternNames, stormEnviron
 // Diagnostic envelopes in metres above sea level. A gap in the model profile
 // ends an envelope. Texture inside the envelope represents unresolved structure.
 import { gridSample } from './layers.js?v=gsm-native-times';
-import { atHeight, clamp, columnAt, geometricWind, KM_LAT } from './volume-data.js?v=cloud-ascent-texture';
+import { atHeight, clamp, columnAt, earthRadius, geometricWind, KM_LAT } from './volume-data.js?v=cloud-ascent-texture';
 
 import { condensationLevel, dewPoint, soundingHeight } from './profile-thermodynamics.js?v=cross-section-wind';
 
@@ -902,6 +902,134 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
   }
   return {grid,amount,styleGrid,weather,motifs,patterns,systems,volume,shape,bounds,volumeTop,volumeTypes,
     hasTotal:validCells>0};
+}
+
+// Trilinear samples of the same 8 x 8 altitude atlas as the GPU renderer.
+// The adjacent height can wrap to a different row of tiles.
+function atlasValue(bytes,lower,upper,stride,x,y,z) {
+  const south=bytes[lower]*(1-x)+bytes[lower+4]*x;
+  const north=bytes[lower+stride]*(1-x)+bytes[lower+stride+4]*x;
+  const aboveSouth=bytes[upper]*(1-x)+bytes[upper+4]*x;
+  const aboveNorth=bytes[upper+stride]*(1-x)+bytes[upper+stride+4]*x;
+  return (south*(1-y)+north*y)*(1-z)+(aboveSouth*(1-y)+aboveNorth*y)*z;
+}
+
+// A continuous, geographically anchored texture for sub-grid cloud edges.
+function cloudCorner(key) {
+  const hash=Math.imul(key^(key>>>16),0x45d9f3b);
+  return Math.imul(hash^(hash>>>16),0x45d9f3b)/2147483648;
+}
+function cloudNoise(x,y,z) {
+  const i=Math.floor(x), j=Math.floor(y), k=Math.floor(z);
+  const key=i+701*j+19997*k;
+  x-=i; y-=j; z-=k;
+  x*=x*(3-2*x); y*=y*(3-2*y); z*=z*(3-2*z);
+  const low=(cloudCorner(key)*(1-x)+cloudCorner(key+1)*x)*(1-y)
+    +(cloudCorner(key+701)*(1-x)+cloudCorner(key+702)*x)*y;
+  const high=(cloudCorner(key+19997)*(1-x)+cloudCorner(key+19998)*x)*(1-y)
+    +(cloudCorner(key+20698)*(1-x)+cloudCorner(key+20699)*x)*y;
+  return low*(1-z)+high*z;
+}
+
+// Canvas fallback. The caller schedules bounded strips and only presents a
+// completed image. Distances along the ray use forward camera km, like depth.
+export function cloudImageRows(image,firstRow,endRow,view,style,overview,depth,depthWidth,depthHeight) {
+  if (!overview?.volumeTop || !style.opacity || !style.density) return;
+  const {width,height,data}=image;
+  const {amount,volume,bounds,shape}=overview;
+  const [west,south,dx,dy,nx,ny]=overview.grid;
+  const [originLon,originLat,stepLon,stepLat,cols,rows]=overview.styleGrid;
+  const stride=4*cols*atlasSide;
+  const rad=Math.PI/180, lat=view.lat*rad;
+  const sl=Math.sin(lat), cl=Math.cos(lat);
+  const sy=Math.sin(view.yaw), cy=Math.cos(view.yaw);
+  const sp=Math.sin(view.pitch), cp=Math.cos(view.pitch);
+  const scale=view.exaggeration;
+  const eyeE=view.distance*cp*sy, eyeN=-view.distance*cp*cy;
+  const eyeU=earthRadius+view.distance*sp+view.focusHeight*scale/1000;
+  const eyeSquared=eyeE*eyeE+eyeN*eyeN+eyeU*eyeU;
+  const top=earthRadius+scale*Math.min(24,overview.volumeTop/1000+.65);
+  const bottom=earthRadius-.5*scale;
+  const light=view.sun ? (.48+.52*clamp((view.sun[2]+.12)*3,0,1))*(.71+.29*Math.sqrt(Math.max(0,view.sun[2]))) : 1;
+  const steps=width*height<=18000 ? 20 : 64;
+  const aspect=depthWidth/depthHeight;
+  for (let y=firstRow;y<endRow;y++) {
+    const v=(1-(2*y+1)/height)/view.lens;
+    const forward=cp+v*sp, up=v*cp-sp;
+    const depthRow=Math.floor((y+.5)*depthHeight/height)*depthWidth;
+    for (let x=0;x<width;x++) {
+      const h=((2*x+1)/width-1)*aspect/view.lens;
+      const east=h*cy-forward*sy, north=h*sy+forward*cy;
+      const a=1+h*h+v*v, b=eyeE*east+eyeN*north+eyeU*up;
+      const disc=b*b-a*(eyeSquared-top*top);
+      if (disc<=0) continue;
+      const root=Math.sqrt(disc);
+      const start=Math.max(0,(-b-root)/a);
+      let stop=Math.min((-b+root)/a,depth[depthRow+Math.floor((x+.5)*depthWidth/width)]);
+      const floorDisc=b*b-a*(eyeSquared-bottom*bottom);
+      if (b<0 && floorDisc>=0 && eyeSquared>bottom*bottom) stop=Math.min(stop,(-b-Math.sqrt(floorDisc))/a);
+      if (style.range>0) stop=Math.min(stop,style.range/Math.sqrt(east*east+north*north+(up/scale)**2));
+      if (stop<=start) continue;
+
+      // Concentrate samples near the eye on long grazing paths, and near
+      // the lower shell in overhead views to resolve shallow decks.
+      const grazing=Math.abs(up)<.25*Math.sqrt(a);
+      const phase=.5+.36*(((x*.754877666+y*.569840296)%1)-.5);
+      let transmission=1, radiance=0, previous=start;
+      for (let s=1;s<=steps && transmission>.01;s++) {
+        const f=s/steps;
+        const fraction=grazing ? f*(.06+.94*f) : f*(.32+.68*f*(3-2*f));
+        const next=start+(stop-start)*fraction;
+        const interval=next-previous, t=previous+interval*phase;
+        previous=next;
+        const e=eyeE+t*east, n=eyeN+t*north, u=eyeU+t*up;
+        const radius=Math.sqrt(e*e+n*n+u*u);
+        const z=(radius-earthRadius)/scale;
+        const equator=cl*u-sl*n;
+        const lon=view.lon+Math.atan2(e,equator)/rad;
+        const latitude=Math.atan2(sl*u+cl*n,Math.sqrt(e*e+equator*equator))/rad;
+        const i=Math.round((lon-west)/dx), j=Math.round((latitude-south)/dy);
+        if (i<0 || i>=nx || j<0 || j>=ny) continue;
+        const cell=4*(j*nx+i);
+        const cover=(amount[cell+3] ? amount[cell] : amount[cell+1])*.01;
+        if (!cover || z>amount[cell+2]*.1) continue;
+
+        const gx=clamp((lon-originLon)/stepLon,0,cols-1);
+        const gy=clamp((latitude-originLat)/stepLat,0,rows-1);
+        const gz=clamp(altitudeBins*(Math.sqrt(.0784+2.88*Math.max(0,z+.5)/24.5)-.28)/1.44-.5,0,altitudeBins-1);
+        const ix=Math.min(cols-2,Math.floor(gx)), iy=Math.min(rows-2,Math.floor(gy));
+        const k=Math.min(altitudeBins-2,Math.floor(gz));
+        const fx=gx-ix, fy=gy-iy, fz=gz-k;
+        const lo=4*(ix+(k%atlasSide)*cols)+stride*(iy+(k>>3)*rows);
+        const hi=lo+((k+1)%atlasSide ? 4*cols : rows*stride-4*cols*(atlasSide-1));
+        const mass=atlasValue(volume,lo,hi,stride,fx,fy,fz);
+        if (mass<.1) continue;
+        const support=atlasValue(bounds,lo+3,hi+3,stride,fx,fy,fz);
+        if (support<.1) continue;
+        const sky=atlasValue(volume,lo+1,hi+1,stride,fx,fy,fz)/support;
+        const layer=atlasValue(bounds,lo,hi,stride,fx,fy,fz)/support;
+        const px=(lon-135)*91-.02*(atlasValue(shape,lo,hi,stride,fx,fy,fz)-128);
+        const py=(latitude-36)*KM_LAT-.02*(atlasValue(shape,lo+1,hi+1,stride,fx,fy,fz)-128);
+        const bank=cloudNoise(.043*px+.027*py,.043*py-.027*px,.44*z);
+        const edge=cloudNoise(.27*px+bank,.27*py-bank,1.7*z);
+        const texture=.62*bank+.38*edge;
+        const occupied=clamp(2.3*(Math.min(layer,cover)+.55*texture-.24),0,1);
+        const sigma=3*mass*mass/(255*support)*occupied*(1+.65*texture)/Math.max(.18,layer);
+        const vertical=(b+a*t)/radius;
+        const path=interval*Math.sqrt(Math.max(0,a-vertical*vertical*(1-1/(scale*scale))));
+        const loss=transmission*(1-Math.exp(-path*sigma*style.density*style.opacity));
+        radiance+=loss*clamp(.49+.49*sky+.15*texture,.4,1.04);
+        transmission-=loss;
+      }
+      const alpha=1-transmission;
+      if (alpha<=0) continue;
+      const pixel=4*(y*width+x), value=255*light*radiance/alpha;
+      data[pixel]=.94*value;
+      data[pixel+1]=.965*value;
+      data[pixel+2]=value;
+      data[pixel+3]=255*alpha;
+    }
+  }
 }
 
 // A dictionary of directions on the sphere, not a cloud image. A spatial

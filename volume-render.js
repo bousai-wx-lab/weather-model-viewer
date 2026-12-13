@@ -1,4 +1,4 @@
-import { gradientDirections } from './volume-clouds.js?v=cloud-motion-v11';
+import { gradientDirections } from './volume-clouds.js?v=volume-start-v12';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -516,19 +516,28 @@ function randomSource() {
 }
 
 export function volumeGraphics(canvas) {
-  const gl = canvas.getContext('webgl', { alpha: false, antialias: true });
-  if (!gl) throw new Error('この端末ではWebGLによる3D描画を開始できません。');
+  const gl = canvas.getContext('webgl', { alpha: false, antialias: true })
+    ?? canvas.getContext('webgl', { alpha: false, antialias: false })
+    ?? canvas.getContext('webgl2', { alpha: false, antialias: false });
+  if (!gl || gl.isContextLost()) return null;
   const program = gl.createProgram();
   for (const [type, source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
     const shader = gl.createShader(type);
     gl.shaderSource(shader,source);
     gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw new Error('3D描画を初期化できません。');
+    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) {
+      gl.deleteShader(shader);
+      gl.deleteProgram(program);
+      return null;
+    }
     gl.attachShader(program,shader);
     gl.deleteShader(shader);
   }
   gl.linkProgram(program);
-  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error('3D描画を初期化できません。');
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return null;
+  }
   gl.useProgram(program);
   const attrs = ['position','color','extra','symbol','auxiliary'].map(k => gl.getAttribLocation(program,k));
   const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','cloudLight','cloudDetail','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','amountUV','amountSize','cloudTexel','formUV','profileSize','kmPerRadian','focusLatitude','atmosphereTop','cloudRange','cloudPreview']
@@ -681,6 +690,7 @@ export function volumeGraphics(canvas) {
   function clear(close=false) {
     cloudView=null;
     if (close) {
+      canvas.width=canvas.height=1;
       disposeTarget(previewTarget);
       disposeTarget(intermediateTarget);
       disposeTarget(detailTarget);
@@ -1152,4 +1162,122 @@ export function weatherGeometry(id, grid, style, levels, threshold, inner, eyeHe
       }
   }
   return out;
+}
+
+// Keep whole trajectories (including their markers) when limiting CPU work.
+// Adjacent segments of the same trajectory share their endpoint time.
+const canvasTracks = new WeakMap();
+function windTracks(lines, density) {
+  if (canvasTracks.has(lines)) return canvasTracks.get(lines);
+  const ranges = [];
+  const stride = Math.max(1, Math.ceil(lines.length / (22 * 5000 * density)));
+  let track = 0;
+  for (let start = 0; start < lines.length;) {
+    let end = start + 22;
+    while (end < lines.length && lines[end + 6] === lines[end - 5]) end += 22;
+    if (track++ % stride === 0) ranges.push([start, end]);
+    start = end;
+  }
+  canvasTracks.set(lines, ranges);
+  return ranges;
+}
+
+export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock, windClock, lineClock) {
+  const {wind, rain} = layers;
+  const fract = value => value - Math.floor(value);
+  const channel = value => Math.round(value * 15) * 17;
+  const dot = (p, radius) => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, radius, 0, 2 * Math.PI);
+    ctx.fill();
+  };
+  ctx.save();
+  ctx.lineWidth = 1.25;
+  ctx.lineCap = 'round';
+  for (const band of bands) {
+    if (!band.weather) continue;
+    const prefix = band.index + '/';
+    const lines = buffers.get(prefix + 'wind');
+    if (wind.on && wind.opacity && lines?.length) {
+      const motion = wind.markers && buffers.get(prefix + 'windMotion');
+      const phase = lineClock / windPulseSeconds;
+      const paths = new Map();
+      ctx.globalAlpha = wind.opacity;
+      for (const [start, end] of windTracks(lines, wind.density)) {
+        let a = project(band, lines[start], lines[start + 1], lines[start + 2]);
+        for (let i = start; i < end; i += 22) {
+          const b = project(band, lines[i + 11], lines[i + 12], lines[i + 13]);
+          if (a && b) {
+            const t = fract((lines[i + 6] + lines[i + 17]) * .5 - phase);
+            const highlight = Math.max(0, Math.min((t - .04) / .36, (.55 - t) / .15));
+            const pulse = lineClock === null ? 1 : Math.round(3 * highlight) / 3;
+            // Batch similar colours so a single stroke covers many segments.
+            const color = `rgba(${channel(lines[i + 3])},${channel(lines[i + 4])},${channel(lines[i + 5])},${.35 + .65 * pulse})`;
+            if (!paths.has(color)) paths.set(color, new Path2D());
+            const path = paths.get(color);
+            path.moveTo(a.x, a.y);
+            path.lineTo(b.x, b.y);
+          }
+          a = b;
+          if (!motion?.length) continue;
+          const j = i / 22 * 12;
+          const f = fract(windClock * motion[j + 11] - motion[j + 9]) / motion[j + 10];
+          if (f >= 1) continue;
+          const p = project(band, motion[j] + f * motion[j + 6],
+            motion[j + 1] + f * motion[j + 7], motion[j + 2] + f * motion[j + 8]);
+          if (!p) continue;
+          const vertical = motion[j + 3] * (1 - f) + motion[j + 4] * f;
+          ctx.fillStyle = motion[j + 5] ? '#e6f0ff' : vertical > .01 ? '#ff6352' : vertical < -.01 ? '#4899ff' : '#54df86';
+          dot(p, 2);
+        }
+      }
+      for (const [color, path] of paths) {
+        ctx.strokeStyle = color;
+        ctx.stroke(path);
+      }
+    }
+    const drops = buffers.get(prefix + 'rain');
+    if (rain.on && rain.opacity && drops?.length) {
+      ctx.globalAlpha = rain.opacity;
+      const sample = 2500 * rain.density * 11 / drops.length;
+      for (let i = 0; i < drops.length; i += 11) {
+        const seed = drops[i + 2];
+        // Sample independently of drop height; all phases share this seed.
+        if (fract(seed * 997) > sample) continue;
+        const height = drops[i + 7] - drops[i + 6];
+        const f = fract(seed - clock * 160 / Math.max(100, height));
+        if (f < drops[i + 8] || f >= drops[i + 9]) continue;
+        const p = project(band, drops[i], drops[i + 1], drops[i + 6] + height * f);
+        if (!p) continue;
+        const phase = drops[i + 10];
+        ctx.fillStyle = rain.colors[phase - 1];
+        if (phase === 1 || phase === 4 || phase === 5) ctx.fillRect(p.x - 1, p.y - 4, 2, 8);
+        else dot(p, 2.5);
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#ffdc78';
+  ctx.strokeStyle = '#0f1721';
+  for (const band of bands) {
+    const sites = buffers.get(band.index + '/amedas');
+    for (let i = 0; i < sites?.length; i += 11) {
+      const p = project(band, sites[i], sites[i + 1], sites[i + 2]);
+      if (!p) continue;
+      dot(p, 3);
+      ctx.stroke();
+    }
+  }
+  const probe = buffers.get('0/probe');
+  ctx.strokeStyle = '#ffd68a';
+  ctx.beginPath();
+  for (let i = 0; i < probe?.length; i += 22) {
+    const a = project(bands[0], probe[i], probe[i + 1], probe[i + 2]);
+    const b = project(bands[0], probe[i + 11], probe[i + 12], probe[i + 13]);
+    if (!a || !b) continue;
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+  }
+  ctx.stroke();
+  ctx.restore();
 }

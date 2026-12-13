@@ -1,11 +1,12 @@
 import { patternNames } from './volume-cloud-patterns.js?v=satellite-forms';
-import { cloudOverview, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-motion-v11';
+import { cloudOverview, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=volume-start-v12';
+import { canvasGraphics } from './volume-canvas.js?v=volume-start-v12';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-motion-v11';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=volume-start-v12';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -166,6 +167,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   function mapStatus() {
     if (!scene) return;
     const status=[];
+    if (graphics?.software) status.push('軽量3D · WebGLを利用できないため地形・雲・風を簡略表示');
     if (scene.bands[0].imageryMissing) status.push('地図タイル未取得 · 簡易地図を表示');
     if (get('buildings').checked) {
       if (view.radius>sceneBuildingLimit) status.push('拡大すると建物を表示');
@@ -622,18 +624,18 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         graphics.upload('terrain',vertices,'TRIANGLES',index);
         if (get('amedas').checked && stations) uploadAmedas(band);
       }
-      uploadTerrain(world ? 128 : 64);
+      uploadTerrain(graphics.software ? (world ? 80 : 32) : (world ? 128 : 64));
       if (!world) loadElevation(map,target.controller.signal).then(dem=>{
         if (scene!==target || !dem) return;
         band.dem=dem; places.invalidate();
-        uploadTerrain(index===0 ? 144 : 64);
+        uploadTerrain(graphics.software ? (index===0 ? 72 : 32) : (index===0 ? 144 : 64));
         focusHeight();
         if (index===0) {uploadBuildings();readout();}
         else readCameraHeight();
         refresh();
       });
     }
-    addBand(grid,canvas.clientWidth*(devicePixelRatio||1)>700 ? 2048 : 1024,true);
+    addBand(grid,!graphics.software && canvas.clientWidth*(devicePixelRatio||1)>700 ? 2048 : 1024,true);
     // Concentric maps cover the near field at street resolution and the
     // distance at regional resolution. A full sphere fills the far horizon.
     let previous=grid;
@@ -993,6 +995,21 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     cameraChanged();
   };
   get('close').onclick=()=>dialog.close();
+  function modelLabel() {
+    get('model').textContent=context.label+(data?.interpolated?' · 上層は時間補間':'')+
+      (graphics?.software?' · 軽量3D':'');
+  }
+  // A context can be lost with the dialog open or while it is hidden.
+  // Keep the camera and the loaded forecast, and rebuild only the graphics.
+  canvas.addEventListener('webglcontextlost',event=>{
+    event.preventDefault();
+    if (graphics?.software) return;
+    graphics=null;
+    if (!dialog.open) return;
+    graphics=canvasGraphics(canvas);
+    modelLabel();
+    if (data) rebuild();
+  });
   async function frame() {
     controller?.abort(); stopGround(); clockStart=Date.now(); updateSun();
     const start=time.value, hour=3600000;
@@ -1004,7 +1021,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     readout(); legend(); refresh();
     message('風・気温・湿度の鉛直分布を読み込み中…');
     try {
-      graphics??=volumeGraphics(canvas);
+      graphics??=volumeGraphics(canvas) ?? canvasGraphics(canvas);
       const interval=context.key==='msm' ? 3 : 6;
       const next=context.frames.find(({end})=>end>start && Date.parse(end)-Date.parse(start)<=interval*hour);
       const fields=await load(context.key,context.run,start,request.signal);
@@ -1021,7 +1038,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       lineClock=0;
       void prepareGroundPhase(); void prepareClouds();
       cameraChanged(); rebuild(); message('');
-      get('model').textContent=context.label+(fields.interpolated?' · 上層は時間補間':'');
+      modelLabel();
     } catch (error) {
       if (!request.signal.aborted) message(error.message || 'この時刻の3Dデータを取得できません。');
     }
@@ -1035,6 +1052,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     last=0; cameraReadoutPending=false;
     clearTimeout(recenterTimer); recenterTimer=0;
     data=grid=null; graphics?.clear(true); context=null;
+    if (graphics?.software) graphics=null;
   });
   return { open(next) {
     context=next; city=cityPoint=null;
