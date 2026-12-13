@@ -47,6 +47,7 @@
     "upper-snow.js",
     "volume-buildings.js",
     "volume-canvas.js",
+    "volume-cloud-cpu.js",
     "volume-cloud-patterns.js",
     "volume-cloud-space.js",
     "volume-cloud-worker.js",

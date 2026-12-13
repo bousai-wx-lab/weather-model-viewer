@@ -1,80 +1,348 @@
-import { earthRadius } from './volume-data.js?v=ground-precipitation';
+// Project each current ray into the same geographic volume at every pose.
+// No screen history: newly revealed and overlapping directions use the same
+// samples, including the ray shown immediately after the gesture ends.
+import { earthRadius, KM_LAT } from './volume-data.js?v=ground-precipitation';
 
-// Keep the numerically sensitive subtraction of the two earth-centred eye
-// positions in double precision. Shader inputs are in the old camera frame.
-export function cloudCamera(v,width,height) {
-  const lon=v.lon*Math.PI/180, lat=v.lat*Math.PI/180;
-  const east=[-Math.sin(lon),Math.cos(lon),0];
-  const north=[-Math.sin(lat)*Math.cos(lon),-Math.sin(lat)*Math.sin(lon),Math.cos(lat)];
-  const radial=[Math.cos(lat)*Math.cos(lon),Math.cos(lat)*Math.sin(lon),Math.sin(lat)];
-  const add=(a,x,b,y)=>a.map((n,i)=>n*x+b[i]*y);
-  const right=add(east,Math.cos(v.yaw),north,Math.sin(v.yaw));
-  const ahead=add(north,Math.cos(v.yaw),east,-Math.sin(v.yaw));
-  const up=add(ahead,Math.sin(v.pitch),radial,Math.cos(v.pitch));
-  const forward=add(ahead,Math.cos(v.pitch),radial,-Math.sin(v.pitch));
-  const eye=add(radial,earthRadius+v.focusHeight*v.exaggeration*.001,forward,-v.distance);
-  return {eye,axes:[right,up,forward],lens:[v.lens*height/width,v.lens],distance:v.distance};
+const rad=Math.PI/180;
+const vertex=`
+attribute vec2 position;
+varying vec2 screen;
+void main() {
+  screen=position;
+  gl_Position=vec4(position,0.,1.);
+}`;
+
+const fragment=`
+precision highp float;
+precision highp sampler2D;
+varying vec2 screen;
+uniform sampler2D ground, amount;
+uniform vec2 amountSize, origin;
+uniform float pixelAngle;
+uniform vec2 meridian, lens;
+uniform vec3 eye, rightAxis, upAxis, forwardAxis;
+uniform vec4 area, region, localArea;
+uniform float relief, top, rangeKm, strength, light;
+const float radius=${earthRadius.toFixed(7)};
+#ifdef VOLUME_3D
+precision highp sampler3D;
+uniform sampler3D worldMap, regionMap, localMap, kernel;
+#define SAMPLE(tex,p,dim) texture(tex,p)
+#else
+uniform sampler2D worldMap, regionMap, localMap, kernel;
+uniform float worldSize, regionSize, localSize;
+vec4 atlas(sampler2D tex,vec3 p,float size) {
+  float z=clamp(p.z*64.-.5,0.,63.);
+  float a=floor(z), b=min(63.,a+1.);
+  vec2 e=vec2(.5/size);
+  vec2 xy=clamp(p.xy,e,1.-e);
+  vec2 q=(vec2(mod(a,8.),floor(a/8.))+xy)*.125;
+  vec2 r=(vec2(mod(b,8.),floor(b/8.))+xy)*.125;
+  return mix(texture2D(tex,q),texture2D(tex,r),fract(z));
+}
+#define SAMPLE(tex,p,dim) atlas(tex,p,dim)
+#endif
+
+// The same cubic neighbourhoods at every angle. Rotate and displace the
+// higher frequencies by lower ones to avoid visible repetitions.
+vec4 field3(vec3 p) {
+  vec3 q=(p+dot(p,vec3(1./3.)))/20.;
+#ifdef VOLUME_3D
+  return 2.*texture(kernel,q)-1.;
+#else
+  // Atlas slices have a one-pixel periodic gutter for bilinear filtering.
+  float z=fract(q.z)*64.-.5;
+  float a=mod(floor(z),64.), b=mod(a+1.,64.);
+  vec2 xy=(fract(q.xy)*64.+1.)/66.;
+  vec2 u=(vec2(mod(a,8.),floor(a/8.))+xy)*.125;
+  vec2 v=(vec2(mod(b,8.),floor(b/8.))+xy)*.125;
+  return 2.*mix(texture2D(kernel,u),texture2D(kernel,v),fract(z))-1.;
+#endif
 }
 
-export function transport(from,to) {
-  const rotate=vec=>from.axes.map(axis=>axis.reduce((s,v,i)=>s+v*vec[i],0));
-  const translation=rotate(to.eye.map((v,i)=>v-from.eye[i]));
-  const rotation=to.axes.flatMap(rotate);
-  const travel=Math.hypot(...translation);
-  if (rotation[8]<.45 || travel>Math.max(45,from.distance*.72)) return null;
-  return {translation,rotation,travel};
+vec4 lookup(vec2 d,float height) {
+  vec2 world=area.xy+d*area.zw;
+  if (any(lessThan(world,vec2(0.))) || any(greaterThanEqual(world,vec2(1.)))) return vec4(0.);
+  float z=(sqrt(.0784+2.88*max(0.,(height+.5)/(top+.5)))-.28)/1.44;
+  vec2 a=localArea.xy+d*localArea.zw;
+  vec2 b=region.xy+d*region.zw;
+  // Crossfade before the edge of a resident region. Snapping its centre
+  // forward does not change the blend for points in the common interior.
+  vec2 nearDelta=abs(d*localArea.zw), farDelta=abs(d*region.zw);
+  float nearEdge=max(max(abs(a.x-.5),abs(a.y-.5)),1.85*max(nearDelta.x,nearDelta.y));
+  float farEdge=max(max(abs(b.x-.5),abs(b.y-.5)),1.85*max(farDelta.x,farDelta.y));
+  vec4 result;
+  if (nearEdge<.49) {
+    result=SAMPLE(localMap,vec3(a,z),localSize);
+    if (nearEdge<=.36) return result;
+  }
+  if (farEdge<.49) {
+    vec4 medium=SAMPLE(regionMap,vec3(b,z),regionSize);
+    if (nearEdge<.49) return mix(result,medium,smoothstep(.36,.49,nearEdge));
+    result=medium;
+    if (farEdge<=.36) return result;
+  }
+  vec4 distant=SAMPLE(worldMap,vec3(world,z),worldSize);
+  if (farEdge>=.49) return distant;
+  return mix(result,distant,smoothstep(.36,.49,farEdge));
 }
 
-// Disocclusions always come from the current view. Never feed a resampled
-// result back into the cache. A look around a fixed eye is a pure rotation.
-// For translation start with the new cloud depth and refine the inverse
-// projection with optical depths from the unmodified source rays.
-export const reprojectionGLSL=`
-uniform bool reuseCloud;
-uniform mat3 oldAxes;
-uniform vec3 oldEye;
-uniform vec2 oldLens, oldTexel;
-uniform float travel, orbit;
+vec4 integrate() {
+  vec2 slope=screen/lens;
+  vec3 ray=forwardAxis+rightAxis*slope.x+upAxis*slope.y;
+  float scale=length(ray);
+  ray/=scale;
+  float b=dot(eye,ray)+radius*ray.z;
+  float altitude=top*relief;
+  float c=dot(eye,eye)+(eye.z-altitude)*2.*radius-altitude*altitude;
+  float disc=b*b-c;
+  if (disc<=0. || (c>0. && b>=0.)) return vec4(0.);
+  float root=sqrt(disc), start=c>0. ? c/(-b+root) : 0., stop=-b+root;
+  vec4 hit=texture2D(ground,.5+.5*screen);
+  if (hit.a>.5) stop=min(stop,scale*(exp2(16.*dot(hit.rg,vec2(1.,1./255.)))-1.));
+  float floorDepth=.5*relief;
+  float bottom=dot(eye,eye)+(eye.z+floorDepth)*2.*radius-floorDepth*floorDepth;
+  if (b<0. && bottom>0. && b*b>=bottom)
+    stop=min(stop,bottom/(-b+sqrt(max(0.,b*b-bottom))));
+  float metric=length(vec3(ray.xy,ray.z/relief));
+  if (rangeKm>0.) stop=min(stop,rangeKm/metric);
+  if (stop<=start) return vec4(0.);
 
-float readCloudDepth(sampler2D depths,vec2 p) {
-  vec3 v=texture2D(depths,p).rgb;
-  return v.b<.12 ? 0. : exp2(16.*dot(v.rg,vec2(1.,1./255.))/v.b)-1.;
-}
-vec4 transportCloud(vec2 p,vec4 fresh,out float trust) {
-  trust=-1.;
-  vec3 ray=oldAxes*vec3((2.*p-1.)/lens,1.);
-  if (ray.z<.05) return fresh;
-  vec2 q=.5+.5*oldLens*ray.xy/ray.z;
-  float confidence=1.;
-  float z=0.;
-  if (travel>.0001) {
-    float distanceNow=readCloudDepth(cloudAmount,p);
-    z=distanceNow>0. ? distanceNow : orbit;
-    if (z<=.001) return fresh;
-    float depth=oldEye.z+ray.z*z;
-    if (depth<=.001) return fresh;
-    vec2 shift=.5*oldLens*(oldEye.xy-oldEye.z*ray.xy/ray.z);
-    vec2 base=q;
-    q+=shift/depth;
-    for (int i=0;i<2;i++) {
-      float d=readCloudDepth(overviewOptics,q);
-      if (d<=.001 || d<=oldEye.z) break;
-      vec2 adjusted=base+shift/d;
-      if (i==1) confidence*=1.-smoothstep(1.5,8.,length((adjusted-q)*(.43/oldTexel)));
-      q=adjusted;
-      z=(d-oldEye.z)/ray.z;
+  float span=stop-start;
+  float bias=.87*smoothstep(2.,100.,span*metric)*(1.-smoothstep(2.,160.,start*metric));
+  float jitter=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+  vec3 colour=vec3(0.);
+  float trans=1., last=start;
+  // Accumulate actual path length, using denser samples in front of the eye.
+  // At high altitude use the same march from the atmosphere entrance.
+  for (int i=1;i<=STEPS;i++) {
+    float f=float(i)/float(STEPS);
+    float next=start+span*f*(1.-bias*(1.-f));
+    float interval=next-last;
+    float t=last+interval*(.33+.34*jitter);
+    last=next;
+    vec3 v=eye+ray*t;
+    float u=radius+v.z;
+    float norm=length(vec3(v.xy,u));
+    float z=(dot(v,v)+2.*radius*v.z)/((radius+norm)*relief);
+    if (z<-.5) break;
+    float eq=meridian.y*u-meridian.x*v.y;
+    // Use the difference of latitudes directly to preserve local precision.
+    float horizontal=length(vec2(v.x,eq));
+    float delta=horizontal-eq;
+    vec2 d=vec2(atan(v.x,eq),atan(v.y-meridian.x*delta,u+meridian.y*delta));
+    vec4 voxel=lookup(d,z);
+    if (voxel.a<=.0001) continue;
+    // Interpolating a neighbouring voxel must never seed a clear cell.
+    vec2 cell=floor((area.xy+d*area.zw)*amountSize);
+    vec4 cover=texture2D(amount,(cell+.5)/amountSize);
+    if (cover.r+cover.g<.001 || z>25.5*cover.b) continue;
+    float vertical=(b+t)/norm;
+    float path=interval*sqrt(max(.000001,1.-vertical*vertical*(1.-1./(relief*relief))));
+    float s=voxel.a*voxel.a;
+    float sigma=4.*s/max(.0001,1.-s);
+    float tau=path*sigma*strength;
+    vec3 radiance=voxel.rgb/voxel.a;
+    // Evaluate sub-voxel relief along the ray itself. The geographic origin,
+    // height and gradient kernels are shared with the baked density field.
+    // Fade frequencies smaller than one pixel, irrespective of camera motion.
+    float footprint=pixelAngle*t;
+    if (tau>.0008 && footprint<5.) {
+      vec2 p=origin+d*vec2(${(91/rad).toFixed(6)},${(KM_LAT/rad).toFixed(6)});
+      mat2 m0=mat2(.78,.626,-.626,.78), m1=mat2(.52,-.854,.854,.52);
+      mat2 m3=mat2(.363,.932,-.932,.363);
+      vec4 plume=field3(vec3(m3*p*.107,z*.267));
+      vec2 q=p+plume.yw*1.26;
+      float zeta=z+.254*plume.w+.082*plume.y;
+      vec4 lobe=field3(vec3(m1*q*.205,zeta*1.66));
+      float coarse=1.-smoothstep(1.1,5.,footprint);
+      float middle=1.-smoothstep(.55,2.8,footprint);
+      float detail=.48*coarse*plume.w+.46*middle*lobe.w;
+      float edge=middle*lobe.z;
+      if (footprint<1.35) {
+        q+=lobe.xz*.62+lobe.wy*.22;
+        vec4 eddy=field3(vec3(m3*q*.484,zeta*3.32+lobe.w*.36));
+        float fine=1.-smoothstep(.22,1.35,footprint);
+        detail+=fine*.33*eddy.w;
+        edge+=fine*.59*eddy.z;
+        if (footprint<.64) {
+          vec4 curl=field3(vec3(m0*(q+.26*eddy.xy)*.97,zeta*5.29+eddy.w*.26));
+          float fringe=1.-smoothstep(.11,.64,footprint);
+          detail+=fringe*.22*curl.w;
+          edge+=fringe*.31*curl.z;
+        }
+      }
+      float textureWeight=smoothstep(.0008,.019,tau);
+      tau*=max(.05,1.+1.6*textureWeight*detail);
+      radiance*=max(.45,1.+textureWeight*(.50*detail+.13*edge));
     }
-    confidence*=1.-smoothstep(.28,.66,travel/max(.001,z));
+    float loss=1.-exp(-tau);
+    colour+=trans*loss*radiance;
+    trans*=1.-loss;
+    if (trans<.006) break;
   }
-  if (any(lessThan(q,vec2(0.))) || any(greaterThan(q,vec2(1.)))) return fresh;
-  vec4 old=kind==14. ? texture2D(overviewForm,q) : resolveCloud(overviewForm,q,oldTexel);
-  if (travel>.0001) {
-    vec4 ground=texture2D(outerBasemap,p);
-    if (old.a>.01 && ground.a>.5 && z>exp2(16.*dot(ground.rg,vec2(1.,1./255.)))-.999)
-      confidence=0.;
-    confidence*=1.-smoothstep(.26,.69,abs(fresh.a-old.a));
-  }
-  trust=confidence;
-  return mix(fresh,old,confidence);
+  return vec4(1.25*light*colour,1.-trans);
 }
+void main() { gl_FragColor=integrate(); }
 `;
+
+export function cloudProjection(gl,triangle) {
+  const modern=typeof gl.framebufferTextureLayer==='function';
+  const target=modern ? gl.TEXTURE_3D : gl.TEXTURE_2D;
+  const maximum=gl.getParameter(modern ? gl.MAX_3D_TEXTURE_SIZE : gl.MAX_TEXTURE_SIZE)/ (modern ? 1 : 8);
+  const size=modern ? Math.min(maximum,512) : Math.min(maximum,384);
+  const program=gl.createProgram();
+  for (const [type,src] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
+    const shader=gl.createShader(type);
+    const header=type===gl.VERTEX_SHADER ? '#define attribute in\n#define varying out\n' :
+      '#define varying in\n#define texture2D texture\n#define VOLUME_3D\nout highp vec4 result;\n';
+    const text=(modern ? '#version 300 es\n'+header : '')+
+      '#define STEPS '+(modern ? 80 : 48)+'\n'+(modern ? src.replaceAll('gl_FragColor','result') : src);
+    gl.shaderSource(shader,text);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) {
+      gl.deleteShader(shader); gl.deleteProgram(program); return null;
+    }
+    gl.attachShader(program,shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) {
+    gl.deleteProgram(program); return null;
+  }
+  const position=gl.getAttribLocation(program,'position');
+  const names=['kernel','amount','amountSize','origin','pixelAngle','ground','meridian','lens','eye','rightAxis','upAxis','forwardAxis','area','region','localArea',
+    'relief','top','rangeKm','strength','light','worldMap','regionMap','localMap','worldSize','regionSize','localSize'];
+  const u=Object.fromEntries(names.map(n=>[n,gl.getUniformLocation(program,n)]));
+  let layers=[], next, frame, reference, kernel;
+  function allocate(n,box,repeat=false) {
+    const slices=modern && repeat ? n : 64;
+    const wrap=modern && repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+    const texture=gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(target,texture);
+    if (modern) gl.texStorage3D(target,1,gl.RGBA8,n,n,slices);
+    else gl.texImage2D(target,0,gl.RGBA,n*8,n*8,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+    gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(target,gl.TEXTURE_WRAP_S,wrap);
+    gl.texParameteri(target,gl.TEXTURE_WRAP_T,wrap);
+    if (modern) gl.texParameteri(target,gl.TEXTURE_WRAP_R,wrap);
+    gl.bindTexture(target,null);
+    return {texture,n,box,slices,slice:0};
+  }
+  // Near fields are snapped to a geographic lattice. Replacing a field
+  // leaves all common voxels at the same longitudes and latitudes.
+  function extent(level,view,grid,n) {
+    const [west,south,dx,dy,nx,ny]=grid;
+    if (!level) return [west-dx*.5,south-dy*.5,nx*dx,ny*dy];
+    const width=level===1 ? 4.5 : .48;
+    const height=width*91/KM_LAT;
+    const edge=(centre,length)=>Math.round(centre*n/length)*length/n-length*.5;
+    return [edge(view.lon,width),edge(view.lat,height),width,height];
+  }
+  function inside(layer,view,limit) {
+    const [x,y,w,h]=layer.box;
+    return Math.max(Math.abs((view.lon-x)/w-.5),Math.abs((view.lat-y)/h-.5))<limit;
+  }
+  function clear() {
+    for (const layer of layers) if (layer) gl.deleteTexture(layer.texture);
+    if (next) gl.deleteTexture(next.texture);
+    if (kernel) gl.deleteTexture(kernel.texture);
+    kernel=null;
+    if (frame) gl.deleteFramebuffer(frame);
+    layers=[]; next=frame=reference=null;
+  }
+  function prepare(view,field,scheduler,start,paint) {
+    const lighting=Boolean(view.sun);
+    if (reference?.field!==field || lighting!==reference.lighting) {
+      clear();
+      reference={field,lighting,sun:view.sun?.slice() || [0,0,1],lon:view.lon,lat:view.lat};
+      frame=gl.createFramebuffer();
+      const bounds=modern ? [0,0,1,1] : [-1/64,-1/64,66/64,66/64];
+      next={...allocate(modern ? 96 : 66,bounds,true),index:-1};
+    }
+    if (!next) {
+      let index=layers.length;
+      if (index===3) {
+        index=[1,2].find(i=>!inside(layers[i],view,.21));
+        if (!index) return false;
+      }
+      const n=index===0 ? size : Math.min(size,index===1 ? 224 : 192);
+      next={...allocate(n,extent(index,view,field.grid,n)),index};
+    }
+    const {n,box,index,texture,slices}=next;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,frame);
+    start(reference,box);
+    const begin=next.slice;
+    const end=Math.min(slices,begin+Math.max(1,Math.floor(scheduler.build.pixels/(n*n))));
+    scheduler.begin(scheduler.build,n*n*(end-begin));
+    for (;next.slice<end;next.slice++) {
+      const k=next.slice;
+      if (modern) {
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,texture,0,k);
+        gl.viewport(0,0,n,n);
+      } else {
+        if (k===begin) gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,target,texture,0);
+        gl.viewport((k%8)*n,(k>>3)*n,n,n);
+      }
+      paint((k+.5)/slices,index===-1);
+    }
+    scheduler.end();
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    if (end===slices) {
+      if (index===-1) kernel=next;
+      else {
+        if (layers[index]) gl.deleteTexture(layers[index].texture);
+        layers[index]=next;
+      }
+      next=null;
+    }
+    return Boolean(next || layers.length<3 || !inside(layers[1],view,.21) || !inside(layers[2],view,.21));
+  }
+  function draw(view,image,style,top,light,main,amount) {
+    gl.useProgram(program);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D,image.range);
+    gl.uniform1i(u.ground,0);
+    for (let i=0;i<3;i++) {
+      const {box,n,texture}=layers[i];
+      const [x,y,w,h]=box;
+      gl.activeTexture(gl.TEXTURE1+i);
+      gl.bindTexture(target,texture);
+      gl.uniform1i([u.worldMap,u.regionMap,u.localMap][i],1+i);
+      if (!modern) gl.uniform1f([u.worldSize,u.regionSize,u.localSize][i],n);
+      gl.uniform4f([u.area,u.region,u.localArea][i],(view.lon-x)/w,(view.lat-y)/h,1/(w*rad),1/(h*rad));
+    }
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(target,kernel.texture);
+    gl.uniform1i(u.kernel,4);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D,amount);
+    gl.uniform1i(u.amount,5);
+    gl.uniform2f(u.amountSize,reference.field.grid[4],reference.field.grid[5]);
+    gl.uniform2f(u.origin,(view.lon-135)*91,(view.lat-36)*KM_LAT);
+    gl.uniform1f(u.pixelAngle,2/(image.height*view.lens));
+    const sy=Math.sin(view.yaw),cy=Math.cos(view.yaw),sp=Math.sin(view.pitch),cp=Math.cos(view.pitch);
+    gl.uniform3f(u.rightAxis,cy,sy,0);
+    gl.uniform3f(u.upAxis,-sy*sp,cy*sp,cp);
+    gl.uniform3f(u.forwardAxis,-sy*cp,cy*cp,-sp);
+    gl.uniform3f(u.eye,view.distance*cp*sy,-view.distance*cp*cy,
+      view.distance*sp+view.focusHeight*view.exaggeration*.001);
+    gl.uniform2f(u.meridian,Math.sin(view.lat*rad),Math.cos(view.lat*rad));
+    gl.uniform2f(u.lens,view.lens*image.aspect,view.lens);
+    gl.uniform1f(u.relief,view.exaggeration);
+    gl.uniform1f(u.top,top);
+    gl.uniform1f(u.rangeKm,style.range || 0);
+    gl.uniform1f(u.strength,style.opacity*style.density);
+    gl.uniform1f(u.light,light);
+    gl.bindBuffer(gl.ARRAY_BUFFER,triangle);
+    gl.enableVertexAttribArray(position);
+    gl.vertexAttribPointer(position,2,gl.FLOAT,false,0,0);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.disableVertexAttribArray(position);
+    gl.useProgram(main);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  return {prepare,draw,clear,ready:()=>layers.length===3};
+}

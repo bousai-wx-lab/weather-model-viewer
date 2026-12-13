@@ -94,7 +94,7 @@ export function camera(view,width,height) {
     }
     return mesh.corners;
   }
-  return {transform,screen,terrain,prepare};
+  return {transform,screen,terrain,prepare,scratch:null};
 }
 
 // Clip before perspective division, including the ground directly under a
@@ -106,9 +106,10 @@ export function paintMesh(frame,band,vertices,texture,overlayOpacity) {
   const extentX=g.step*(g.nx-1), extentY=g.step*(g.ny-1);
   const inner=band.inner, sun=view.sun;
   const holeX=inner ? inner[0]*.98 : 0, holeY=inner ? inner[1]*.98 : 0;
-  const texels=texture?.data, size=texture?.width;
+  const texels=texture?.data, size=texture?.width ?? 0;
   const daylight=sun ? clamp((sun[2]+.12)/.27,0,1) : 0;
   const corners=texture ? projection.terrain(g,vertices) : null;
+  const scaleX=size/extentX, scaleY=size/extentY, centre=size*.5;
   function triangle(a,b,c,red,green,blue) {
     const left=Math.max(0,Math.ceil(Math.min(a.sx,b.sx,c.sx)-.5));
     const right=Math.min(width-1,Math.floor(Math.max(a.sx,b.sx,c.sx)-.5));
@@ -120,53 +121,69 @@ export function paintMesh(frame,band,vertices,texture,overlayOpacity) {
     const ux=(c.sy-a.sy)/area,uy=(a.sx-c.sx)/area;
     const vx=(a.sy-b.sy)/area,vy=(b.sx-a.sx)/area;
     const az=1/a.depth,bz=1/b.depth,cz=1/c.depth;
-    // Near-plane clipping can produce very long, thin triangles. Limit
-    // each scanline to the three barycentric half-planes in that case.
-    const wide=right-left>16, wx=-ux-vx;
+    // Clip each row to its covered span. Reciprocals of depth and local
+    // coordinates divided by depth are affine in screen space. Step these
+    // values along the row and undo the perspective division only once.
+    const wx=-ux-vx;
+    const deltaA=wx*az,deltaB=ux*bz,deltaC=vx*cz;
+    const dz=deltaA+deltaB+deltaC;
+    const de=deltaA*a.x+deltaB*b.x+deltaC*c.x;
+    const dn=deltaA*a.y+deltaB*b.y+deltaC*c.y;
+    const rLight=red/255,gLight=green/255,bLight=blue/255;
     for (let y=top;y<=bottom;y++) {
       let u=(left+.5-a.sx)*ux+(y+.5-a.sy)*uy;
       let v=(left+.5-a.sx)*vx+(y+.5-a.sy)*vy;
-      let start=left, end=right;
-      if (wide) {
-        if (ux>0) start=Math.max(start,left+Math.floor((-1e-7-u)/ux));
-        if (ux<0) end=Math.min(end,left+Math.ceil((-1e-7-u)/ux));
-        if (vx>0) start=Math.max(start,left+Math.floor((-1e-7-v)/vx));
-        if (vx<0) end=Math.min(end,left+Math.ceil((-1e-7-v)/vx));
-        if (wx>0) start=Math.max(start,left+Math.floor((u+v-1.0000001)/wx));
-        if (wx<0) end=Math.min(end,left+Math.ceil((u+v-1.0000001)/wx));
-        if (start>end) continue;
-        u+=(start-left)*ux; v+=(start-left)*vx;
-      }
-      for (let x=start;x<=end;x++,u+=ux,v+=vx) {
-        if (u< -1e-7 || v< -1e-7 || u+v>1.0000001) continue;
-        const index=y*width+x;
-        const wa=(1-u-v)*az,wb=u*bz,wc=v*cz;
-        const distance=1/(wa+wb+wc);
+      let start=0, end=right-left;
+      if (ux>0) start=Math.max(start,Math.ceil((-1e-7-u)/ux));
+      else if (ux<0) end=Math.min(end,Math.floor((-1e-7-u)/ux));
+      else if (u< -1e-7) continue;
+      if (vx>0) start=Math.max(start,Math.ceil((-1e-7-v)/vx));
+      else if (vx<0) end=Math.min(end,Math.floor((-1e-7-v)/vx));
+      else if (v< -1e-7) continue;
+      if (wx>0) start=Math.max(start,Math.ceil((u+v-1.0000001)/wx));
+      else if (wx<0) end=Math.min(end,Math.floor((u+v-1.0000001)/wx));
+      else if (u+v>1.0000001) continue;
+      if (start>end) continue;
+      u+=start*ux; v+=start*vx;
+      const wa=(1-u-v)*az,wb=u*bz,wc=v*cz;
+      let inv=wa+wb+wc,e=wa*a.x+wb*b.x+wc*c.x,n=wa*a.y+wb*b.y+wc*c.y;
+      const row=y*width+left, stop=row+end;
+      for (let index=row+start;index<=stop;index++,inv+=dz,e+=de,n+=dn) {
+        const distance=1/inv;
         if (distance>=depth[index]) continue;
-        let cr=red,cg=green,cb=blue;
-        if (texels || inner) {
-          const east=(wa*a.x+wb*b.x+wc*c.x)*distance;
-          const north=(wa*a.y+wb*b.y+wc*c.y)*distance;
-          if (inner && Math.abs(east)<holeX && Math.abs(north)<holeY) continue;
-          if (texels) {
-            const tx=clamp(Math.floor(size*(.5+east/extentX)),0,size-1);
-            const ty=clamp(Math.floor(size*(.5-north/extentY)),0,size-1);
-            const t=4*(ty*size+tx);
-            cr*=texels[t]/255; cg*=texels[t+1]/255; cb*=texels[t+2]/255;
-          }
-        }
+        const east=e*distance,north=n*distance;
+        if (inner && Math.abs(east)<holeX && Math.abs(north)<holeY) continue;
         const i=index*4;
-        pixels[i]+=opacity*(cr-pixels[i]);
-        pixels[i+1]+=opacity*(cg-pixels[i+1]);
-        pixels[i+2]+=opacity*(cb-pixels[i+2]);
+        if (texels) {
+          const tx=clamp((centre+east*scaleX)|0,0,size-1);
+          const ty=clamp((centre-north*scaleY)|0,0,size-1);
+          const t=4*(ty*size+tx);
+          // Opaque terrain replaces pixels without reading the previous RGB.
+          if (solid) {
+            pixels[i]=rLight*texels[t];
+            pixels[i+1]=gLight*texels[t+1];
+            pixels[i+2]=bLight*texels[t+2];
+          } else {
+            pixels[i]+=opacity*(rLight*texels[t]-pixels[i]);
+            pixels[i+1]+=opacity*(gLight*texels[t+1]-pixels[i+1]);
+            pixels[i+2]+=opacity*(bLight*texels[t+2]-pixels[i+2]);
+          }
+        } else if (solid) {
+          pixels[i]=red; pixels[i+1]=green; pixels[i+2]=blue;
+        } else {
+          pixels[i]+=opacity*(red-pixels[i]);
+          pixels[i+1]+=opacity*(green-pixels[i+1]);
+          pixels[i+2]+=opacity*(blue-pixels[i+2]);
+        }
         if (solid) depth[index]=distance;
       }
     }
   }
 
-  // Unstructured meshes (buildings and weather) need only three temporaries.
-  let a=point(),b=point(),c=point();
-  const clips=[point(),point()],polygon=[];
+  // All bands use one scratch area for unstructured vertices and clipping.
+  const scratch=projection.scratch ??= {a:point(),b:point(),c:point(),clips:[point(),point()],polygon:[]};
+  let {a,b,c}=scratch;
+  const {clips,polygon}=scratch;
   function vertex(p,i) {
     projection.transform(g,vertices[i],vertices[i+1],vertices[i+2],p);
     projection.prepare(p);
@@ -191,8 +208,7 @@ export function paintMesh(frame,band,vertices,texture,overlayOpacity) {
       triangle(a,b,c,red,green,blue);
       continue;
     }
-    let previous=c, crossings=0;
-    polygon.length=0;
+    let previous=c, crossings=0, count=0;
     for (let k=0;k<3;k++) {
       const next=k===0 ? a : k===1 ? b : c;
       if ((next.depth>=near)!==(previous.depth>=near)) {
@@ -204,11 +220,11 @@ export function paintMesh(frame,band,vertices,texture,overlayOpacity) {
         p.y=previous.y+t*(next.y-previous.y);
         p.depth=near;
         projection.prepare(p);
-        polygon.push(p);
+        polygon[count++]=p;
       }
-      if (next.depth>=near) polygon.push(next);
+      if (next.depth>=near) polygon[count++]=next;
       previous=next;
     }
-    for (let k=2;k<polygon.length;k++) triangle(polygon[0],polygon[k-1],polygon[k],red,green,blue);
+    for (let k=2;k<count;k++) triangle(polygon[0],polygon[k-1],polygon[k],red,green,blue);
   }
 }

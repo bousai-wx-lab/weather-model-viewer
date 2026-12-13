@@ -1,5 +1,5 @@
-// Limit the work submitted for a cloud pass, never the resolution or
-// number of ray samples in the final image. Keep the two costs separate.
+// Vary only how many geographic slices to prepare per frame. Neither the
+// output size nor the number of samples per ray depends on timing.
 function elapsedQueries(gl) {
   const modern=typeof gl.createQuery==='function';
   const ext=gl.getExtension(modern ? 'EXT_disjoint_timer_query_webgl2' : 'EXT_disjoint_timer_query');
@@ -31,30 +31,16 @@ function elapsedQueries(gl) {
 }
 
 export function cloudScheduler(gl) {
-  const previewBudget={pixels:64000,fast:0};
-  const detailBudget={pixels:49152,fast:0};
+  const build={pixels:786432};
   const queries=elapsedQueries(gl);
   const pending=[];
   let active, timer, previous;
 
   function measure({budget,pixels},ms) {
     if (!(ms>0) || !Number.isFinite(ms) || !(pixels>0)) return;
-    const preview=budget===previewBudget;
-    const target=preview ? 10 : 14;
-    // A partial final strip may be tiny. Don't tune from fixed overhead.
-    if (pixels<budget.pixels*.30 && ms<target) return;
-    const desired=pixels*target/ms;
-    const ratio=desired/budget.pixels;
-    budget.fast=ratio>1.35 ? budget.fast+1 : 0;
-    // Keep a stable preview texture while turning the camera. Detail
-    // strips can grow immediately because they share a fixed-size target.
-    if (ratio>=.85 && budget.fast<(preview ? 3 : 1)) return;
-    budget.fast=0;
-    const step=preview ? 8000 : 1024;
-    const factor=Math.max(.32,Math.min(1.6,ratio));
-    const next=step*Math.round(budget.pixels*factor/step);
-    const minimum=preview ? 16000 : budget===detailBudget ? 4096 : 32768;
-    budget.pixels=Math.max(minimum,Math.min(preview ? 128000 : 196608,next));
+    if (!budget || pixels<budget.pixels*.30) return;
+    const factor=Math.max(.4,Math.min(1.6,12/ms));
+    budget.pixels=Math.max(131072,Math.min(1572864,Math.round(pixels*factor)));
   }
 
   function dispose(job) {
@@ -129,11 +115,11 @@ export function cloudScheduler(gl) {
     }
     // WebGL 1 without timers or fences: back off only on repeated stalls.
     // Ordinary 30 Hz animation and pauses between gestures aren't stalls.
-    if (previous?.budget===job.budget) {
+    if (job.budget && previous?.budget===job.budget) {
       const dt=job.start-previous.start;
       job.stalls=dt>45 && dt<250 ? (previous.stalls||0)+1 : 0;
       if (job.stalls>=3) {
-        job.budget.pixels=Math.max(12000,Math.round(job.budget.pixels*.65));
+        job.budget.pixels=Math.max(131072,Math.round(job.budget.pixels*.65));
         job.stalls=0;
       }
     }
@@ -148,8 +134,7 @@ export function cloudScheduler(gl) {
     }
     active=previous=null;
     while (pending.length) dispose(pending.pop());
-    Object.assign(previewBudget,{pixels:64000,fast:0});
-    Object.assign(detailBudget,{pixels:49152,fast:0});
+    build.pixels=786432;
   }
-  return {previewBudget,detailBudget,busy,begin,end,reset};
+  return {build,busy,begin,end,reset};
 }
