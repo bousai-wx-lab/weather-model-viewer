@@ -1,12 +1,12 @@
 import { patternNames } from './volume-cloud-patterns.js?v=satellite-forms';
 import { cloudOverview, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-quality-v13';
-import { canvasGraphics } from './volume-canvas.js?v=cloud-steady-v15';
+import { canvasGraphics } from './volume-canvas.js?v=webgl-retry-v16';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-steady-v15';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=webgl-retry-v16';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -167,7 +167,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   function mapStatus() {
     if (!scene) return;
     const status=[];
-    if (graphics?.software) status.push('WebGLを利用できないためCPUで描画。地形と風の本数を簡略化しています。');
+    if (graphics?.software) status.push('CPU描画では地形を簡略化し、風の本数を減らしています。');
     if (scene.bands[0].imageryMissing) status.push('地図タイル未取得 · 簡易地図を表示');
     if (get('buildings').checked) {
       if (view.radius>sceneBuildingLimit) status.push('拡大すると建物を表示');
@@ -1003,22 +1003,66 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     cloudProgress=value;
     if (dialog.open && context && view) scaleLabel();
   }
+  const retry=get('retry'), graphicsInfo=get('graphics-info');
   function modelLabel() {
     get('model').textContent=context.label+(data?.interpolated?' · 上層は時間補間':'')+
       (graphics?.software?' · CPU':' · WebGL');
+    retry.hidden=graphicsInfo.hidden=!graphics?.software;
+    retry.disabled=!data;
   }
-  // A context can be lost with the dialog open or while it is hidden.
-  // Keep the camera and the loaded forecast, and rebuild only the graphics.
-  canvas.addEventListener('webglcontextlost',event=>{
-    event.preventDefault();
-    if (graphics?.software) return;
+  function explainFailure(reason,retried=false) {
+    const details={
+      disabled:'現在、ブラウザーがWebGLを無効と報告しています。設定がオンでも続く場合は、作業を保存してブラウザーを再起動してください。',
+      context:'ブラウザーがWebGLを開始できませんでした。',
+      shader:'WebGLの描画プログラムを準備できませんでした。',
+      draw:'WebGLで地図を描画できませんでした。',
+      lost:'WebGLの描画が中断しました。'
+    };
+    graphicsInfo.textContent=(retried ? '再試行に失敗しました。CPU表示を続けます。' : '')+details[reason];
+  }
+  function startWebGL(retried=false) {
+    return volumeGraphics(canvas,showCloudProgress,contextLost,reason=>explainFailure(reason,retried));
+  }
+  function contextLost(surface) {
+    if (graphics?.canvas!==surface) return;
     graphics=null;
     showCloudProgress('');
     if (!dialog.open) return;
     graphics=canvasGraphics(canvas);
+    explainFailure('lost');
     modelLabel();
     if (data) rebuild();
-  });
+  }
+  // Check once on startup or manual retry, never in the animation loop.
+  // The previous CPU image stays on top until the first WebGL frame succeeds.
+  function drawFirstFrame(candidate,previous) {
+    graphics=candidate;
+    try {
+      rebuild();
+      render();
+      if (!candidate.ready()) throw new Error('WebGL frame failed');
+    } catch {
+      candidate.clear(true);
+      candidate.dispose();
+      graphics=previous ?? canvasGraphics(canvas);
+      explainFailure('draw',Boolean(previous));
+      rebuild();
+      return;
+    }
+    if (previous) {
+      previous.clear(true);
+      canvas.focus({preventScroll:true});
+    }
+  }
+  retry.onclick=()=>{
+    if (!dialog.open || !data || !graphics?.software || retry.disabled) return;
+    retry.disabled=true;
+    const candidate=startWebGL(true);
+    if (candidate) drawFirstFrame(candidate,graphics);
+    modelLabel();
+    mapStatus();
+    if (graphics.software) graphicsInfo.scrollIntoView({block:'nearest'});
+  };
   async function frame() {
     controller?.abort(); stopGround(); clockStart=Date.now(); updateSun();
     const start=time.value, hour=3600000;
@@ -1030,7 +1074,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     readout(); legend(); refresh();
     message('風・気温・湿度の鉛直分布を読み込み中…');
     try {
-      graphics??=volumeGraphics(canvas,showCloudProgress) ?? canvasGraphics(canvas);
+      graphics??=startWebGL() ?? canvasGraphics(canvas);
+      modelLabel();
       const interval=context.key==='msm' ? 3 : 6;
       const next=context.frames.find(({end})=>end>start && Date.parse(end)-Date.parse(start)<=interval*hour);
       const fields=await load(context.key,context.run,start,request.signal);
@@ -1046,7 +1091,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       windClock=0;
       lineClock=0;
       void prepareGroundPhase(); void prepareClouds();
-      cameraChanged(); rebuild(); message('');
+      cameraChanged();
+      if (graphics.software) rebuild();
+      else drawFirstFrame(graphics);
+      message('');
       modelLabel();
     } catch (error) {
       if (!request.signal.aborted) message(error.message || 'この時刻の3Dデータを取得できません。');

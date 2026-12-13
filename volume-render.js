@@ -416,13 +416,50 @@ function randomSource() {
   return () => ((n = (Math.imul(1664525, n) + 1013904223) >>> 0) / 4294967296);
 }
 
-export function volumeGraphics(canvas,notify=()=>{}) {
-  // At high pixel density the canvas already supersamples the CSS viewport.
-  const options = {alpha:false, antialias:(devicePixelRatio || 1) < 2};
-  const gl = canvas.getContext('webgl2',options)
-    ?? canvas.getContext('webgl',options)
-    ?? (options.antialias && canvas.getContext('webgl',{alpha:false,antialias:false}));
-  if (!gl || gl.isContextLost()) return null;
+// A canvas stays bound to the first context type it acquired. Keep the input
+// surface stable, and never reuse a failed or lost context for another attempt.
+export function volumeGraphics(input,notify,onLost,onFailure) {
+  let disabled=false, initialized=false;
+  for (const type of ['webgl2','webgl']) {
+    const canvas=document.createElement('canvas');
+    canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+    canvas.setAttribute('aria-hidden','true');
+    canvas.addEventListener('webglcontextcreationerror',event=>{
+      disabled ||= /GL_(?:VENDOR|RENDERER)\s*=\s*Disabled\b/i.test(event.statusMessage);
+    });
+    let gl;
+    function dispose() {
+      canvas.removeEventListener('webglcontextlost',lost);
+      canvas.remove();
+      if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+    function lost() {
+      canvas.remove();
+      onLost(canvas);
+    }
+    try {
+      const antialias=(devicePixelRatio || 1)<2;
+      gl=canvas.getContext(type,{alpha:false,antialias});
+      if (!gl && antialias && !disabled) gl=canvas.getContext(type,{alpha:false,antialias:false});
+      if (!gl || gl.isContextLost()) continue;
+      initialized=true;
+      const renderer=createRenderer(gl,notify);
+      if (renderer && !gl.isContextLost()) {
+        canvas.addEventListener('webglcontextlost',lost,{once:true});
+        input.after(canvas);
+        return {...renderer,canvas,dispose,ready:()=>!gl.isContextLost() && gl.getError()===gl.NO_ERROR};
+      }
+    } catch (error) {
+      console.warn('3D Viewer: WebGL initialization failed',type,error.name);
+    }
+    dispose();
+  }
+  onFailure(initialized ? 'shader' : disabled ? 'disabled' : 'context');
+  return null;
+}
+
+function createRenderer(gl,notify) {
+  const canvas=gl.canvas;
   function link() {
     const program = gl.createProgram();
     for (const [type, source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
@@ -430,6 +467,7 @@ export function volumeGraphics(canvas,notify=()=>{}) {
       gl.shaderSource(shader,source);
       gl.compileShader(shader);
       if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) {
+        console.warn('3D Viewer: shader compilation failed',gl.getShaderInfoLog(shader));
         gl.deleteShader(shader);
         gl.deleteProgram(program);
         return null;
@@ -439,6 +477,7 @@ export function volumeGraphics(canvas,notify=()=>{}) {
     }
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program,gl.LINK_STATUS)) {
+      console.warn('3D Viewer: program link failed',gl.getProgramInfoLog(program));
       gl.deleteProgram(program);
       return null;
     }
@@ -541,7 +580,11 @@ export function volumeGraphics(canvas,notify=()=>{}) {
   let imageTarget, cloudKey, terrainRevision=0;
   const scheduler=cloudScheduler(gl);
   const field=cloudProjection(gl,screenTriangle);
-  if (!field) { gl.deleteProgram(program); return null; }
+  if (!field) {
+    console.warn('3D Viewer: cloud program initialization failed');
+    gl.deleteProgram(program);
+    return null;
+  }
   function disposeTarget(target) {
     if (!target) return;
     gl.deleteTexture(target.range); gl.deleteTexture(target.cloud);

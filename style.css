@@ -941,6 +941,9 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
   padding: 8px 48px 8px 12px; border-bottom: 1px solid #354654; }
 .volume-head h2 { margin: 0; font-size: 18px; }
 #volume-model, #volume-ft { color: var(--accent); font-size: 13px; }
+#volume-retry { padding: 4px 9px; font-size: 13px; color: var(--accent); border-color: currentColor; }
+#volume-graphics-info { margin-bottom: 10px; padding: 6px 8px; font-size: 12px; line-height: 1.55;
+  color: #e6eef4; background: #21313d; border-left: 3px solid var(--accent); }
 #volume-close { position: absolute; inset: 8px 12px auto auto; width: 26px; height: 26px; }
 .volume-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) 234px; }
 .volume-stage { position: relative; min-width: 0; min-height: 0; background: #0b131c; overflow: hidden; }
