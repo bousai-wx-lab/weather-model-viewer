@@ -1,12 +1,12 @@
 import { patternNames } from './volume-cloud-patterns.js?v=satellite-forms';
-import { cloudOverview, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-quality-v13';
-import { canvasGraphics } from './volume-canvas.js?v=webgl-retry-v16';
+import { cloudOverview, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-flight-v17';
+import { canvasGraphics } from './volume-canvas.js?v=cloud-flight-v17';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=webgl-retry-v16';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-flight-v17';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -77,13 +77,23 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     }
     return surfaceHeight(point);
   }
+  // Keep fractional metres across trackpad events. The height slider is
+  // for low-level flight only, so its maximum must not cap wheel travel.
+  function eyeHeight() {
+    return view.wheelHeight ?? get('height').valueAsNumber;
+  }
+  function setEyeHeight(agl) {
+    const height=get('height');
+    view.wheelHeight=clamp(agl,Number(height.min),maxRadius()*2.15*1000/view.exaggeration);
+    height.valueAsNumber=Math.min(Number(height.max),Math.round(view.wheelHeight));
+  }
   function eyeScale() {
-    return (.23+get('height').valueAsNumber*.004)*initialView.lens;
+    return (.23+eyeHeight()*.004)*initialView.lens;
   }
   function focusHeight() {
     const point=[view.lon,view.lat];
     const h=surfaceHeight(point);
-    const agl=get('height').valueAsNumber;
+    const agl=eyeHeight();
     const eye=view.mode==='eye', transition=view.pullback;
     const orbit=eye ? 0 : (transition?.blend ?? 1);
     const base=agl+(Math.min(2200,view.radius*30)-agl)*orbit;
@@ -525,12 +535,12 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const height=altitude-surfaceHeight(point);
     get('agl').textContent=Number.isFinite(height) ? format(height)+' m' : '—';
     get('eye-altitude').textContent='海抜 '+format(altitude)+' m';
-    get('height-setting').hidden=view.mode==='eye';
+    get('height-setting').hidden=view.mode==='eye' && eyeHeight()<=Number(get('height').max);
   }
   function readout() {
     readCameraHeight();
-    const agl=get('height').valueAsNumber;
-    get('height').setAttribute('aria-valuetext',format(agl)+' m');
+    const agl=eyeHeight();
+    get('height').setAttribute('aria-valuetext',format(get('height').valueAsNumber)+' m');
     const point=[view.lon,view.lat];
     const name=city && cityPoint?.every((n,i)=>Math.abs(n-point[i])<.0001) ?
       city.prefecture+' '+city.municipality : view.lat.toFixed(2)+'°N '+view.lon.toFixed(2)+'°E';
@@ -737,7 +747,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       view.lens=eyeScale()/start+(lens-eyeScale()/start)*transition.blend;
     }
   }
-  // Optical zoom and the wheel's retreat share the transition to overview.
+  // Buttons and touch pinch control the lens independently of wheel travel.
   function setZoomRadius(target) {
     const radius=clamp(target,minRadius,maxRadius());
     if (view.mode==='orbit' && (!view.pullback || view.pullback.outer)) {
@@ -747,15 +757,14 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const wideLens=view.pullback?.eyeLens ?? .85;
     const start=view.pullback?.start ?? eyeScale()/wideLens;
     if (radius<=start) {
-      if (view.pullback) view.pitch-=view.pullback.blend*(Math.PI/2-view.pullback.pitch);
       view.pullback=null;
       view.mode='eye';
       view.lens=clamp(eyeScale()/radius,wideLens,8);
     } else {
-      view.pullback ??={start,pitch:view.pitch,blend:0};
+      view.pullback ??={start,blend:0};
+      view.pullback.flight=false;
       const t=clamp(Math.log2(radius/start)/4,0,1);
       const blend=t*t*(3-2*t);
-      view.pitch+=(blend-view.pullback.blend)*(Math.PI/2-view.pullback.pitch);
       view.pullback.blend=blend;
       view.lens=wideLens+(2.7-wideLens)*blend;
       view.mode='orbit';
@@ -769,32 +778,44 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     view.lon+=east/kmLongitude(view.lat);
     view.lat+=north/KM_LAT;
   }
-  function flyOnWheel(amount) {
-    const height=get('height');
-    const agl=height.valueAsNumber+(view.wheelRemainder ?? 0);
-    const ground=surfaceHeight([view.lon,view.lat]) || 0;
-    const distance=-amount*Math.max(.12,agl*view.exaggeration/1000);
-    move(0,distance*Math.cos(view.pitch));
+  // Turn in place instead of swinging the camera around a distant target.
+  function useCameraPosition() {
+    if (view.mode==='eye') return;
+    const {point,altitude}=cameraPosition(view);
+    [view.lon,view.lat]=point;
     keepViewInBounds();
-    const nextGround=surfaceHeight([view.lon,view.lat]) || 0;
-    const target=ground+agl-nextGround-distance*Math.sin(view.pitch)*1000/view.exaggeration;
-    const limited=clamp(target,Number(height.min),Number(height.max));
-    height.valueAsNumber=Math.round(limited);
-    view.wheelRemainder=limited-height.valueAsNumber;
+    view.mode='eye';
+    view.pullback=null;
+    view.distance=0;
+    setEyeHeight(altitude-(surfaceHeight([view.lon,view.lat]) || 0));
   }
-  function wheelEye(amount) {
-    const retreat=Math.log(2), previous=view.wheelRetreat ?? 0;
-    const flight=Math.min(amount,retreat-previous);
-    if (flight) flyOnWheel(flight);
-    view.wheelRetreat=Math.max(0,previous+flight);
-    if (amount>flight) {
-      const start=eyeScale()/view.lens;
-      view.pullback={start,pitch:view.pitch,blend:0,eyeLens:view.lens};
-      setZoomRadius(start*Math.exp(amount-flight));
+  // Travel on the centre ray, independent of pointer position. In overview
+  // keep the target and lens fixed until we fly through the target itself.
+  function applyWheel(amount) {
+    if (view.pitch<0) useCameraPosition();
+    const ground=surfaceHeight([view.lon,view.lat]) || 0;
+    if (view.mode==='orbit' && !view.pullback?.flight) {
+      setEyeHeight(view.focusHeight-ground);
+      view.pullback={start:eyeScale()/view.lens,eyeLens:view.lens,blend:0,flight:true};
+    }
+    const agl=eyeHeight();
+    const scale=Math.max(.12,agl*view.exaggeration/1000);
+    const travel=-(view.distance+scale)*Math.expm1(amount);
+    if (view.mode==='orbit' && travel<view.distance) {
+      view.radius=view.pullback.start+(view.distance-travel)/2.15;
+    } else {
+      // Use the rest of this same event at eye level, including the step
+      // which crosses the target. Never consume a scroll to switch modes.
+      const distance=travel-view.distance;
+      view.mode='eye';
+      view.pullback=null;
+      move(0,distance*Math.cos(view.pitch));
+      keepViewInBounds();
+      const nextGround=surfaceHeight([view.lon,view.lat]) || 0;
+      setEyeHeight(ground+agl-nextGround-distance*Math.sin(view.pitch)*1000/view.exaggeration);
     }
     cameraChanged();
   }
-  // Keep a ground point under the pointer during overview zoom or a drag.
   function groundPoint(clientX,clientY,elevation=surfaceHeight) {
     if (!data) return null;
     const rect=canvas.getBoundingClientRect();
@@ -808,7 +829,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     return {id,point:Number.isFinite(height) ? point : null,height};
   }
   function flightScale() {
-    return Math.max(view.radius,get('height').valueAsNumber*view.exaggeration/1000/view.lens) /
+    return Math.max(view.radius,eyeHeight()*view.exaggeration/1000/view.lens) /
       Math.max(1,canvas.clientHeight);
   }
   function dragGround(x,y,dx,dy) {
@@ -834,26 +855,6 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     }
     return true;
   }
-  function applyWheel(amount,input) {
-    if (view.mode==='eye' && input.flight) { wheelEye(amount); return; }
-    const factor=Math.exp(amount);
-    if (view.mode==='eye' || view.pullback) { zoom(factor); return; }
-    const before=groundPoint(input.clientX,input.clientY);
-    const radius=view.radius;
-    setZoomRadius(radius*factor);
-    view.exaggeration=Number(get('relief').value);
-    focusHeight();
-    const after=groundPoint(input.clientX,input.clientY);
-    if (before && after) {
-      const dx=before[0]-after[0],dy=before[1]-after[1];
-      const distance=Math.hypot(dx*kmLongitude(view.lat),dy*KM_LAT);
-      // Near the horizon the anchor can travel much farther than the camera.
-      const travel=2.15*Math.abs(radius-view.radius);
-      const fraction=distance>travel ? travel/distance : 1;
-      view.lon+=dx*fraction; view.lat+=dy*fraction;
-    }
-    cameraChanged();
-  }
   let wheelMotion, wheelFrame=0;
   function stopWheel() {
     cancelAnimationFrame(wheelFrame);
@@ -869,7 +870,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     motion.amount-=step;
     motion.remaining-=dt;
     motion.last=now;
-    if (step) applyWheel(step,motion);
+    if (step) applyWheel(step);
     if (motion.remaining>0) wheelFrame=requestAnimationFrame(advanceWheel);
     else wheelMotion=null;
   }
@@ -878,12 +879,11 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const unit=e.deltaMode===1 ? 16 : e.deltaMode===2 ? canvas.clientHeight : 1;
     const amount=clamp(e.deltaY*unit,-240,240)*.0025;
     if (!amount) return;
-    const input={flight:view.mode==='eye' && !e.ctrlKey,clientX:e.clientX,clientY:e.clientY};
-    if (reduceMotion.matches) { stopWheel(); applyWheel(amount,input); return; }
-    if (!wheelMotion || wheelMotion.flight!==input.flight || wheelMotion.amount*amount<0) {
+    if (reduceMotion.matches) { stopWheel(); applyWheel(amount); return; }
+    if (!wheelMotion || wheelMotion.amount*amount<0) {
       wheelMotion={amount:0,last:performance.now()};
     }
-    Object.assign(wheelMotion,input,{remaining:80});
+    wheelMotion.remaining=80;
     wheelMotion.amount+=amount;
     if (!wheelFrame) wheelFrame=requestAnimationFrame(advanceWheel);
   };
@@ -899,13 +899,13 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   };
   canvas.oncontextmenu=e=>e.preventDefault();
   canvas.onpointerdown=e=>{
-    if (e.button!==0 && e.button!==2) return;
+    if (e.button!==0 || e.ctrlKey) return;
     canvas.focus(); canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId,[e.clientX,e.clientY]);
-    grab=pointers.size===1 && e.button===0 && !e.shiftKey && !e.ctrlKey ? startGrab(e.pointerId,e.clientX,e.clientY) : null;
+    grab=pointers.size===1 && !e.shiftKey ? startGrab(e.pointerId,e.clientX,e.clientY) : null;
     if (pointers.size===2) {
       const [a,b]=pointers.values();
-      gesture={a,b,yaw:view.yaw,radius:view.radius,tilt:0};
+      gesture={a,b,radius:view.radius};
     }
   };
   canvas.onpointermove=e=>{
@@ -919,13 +919,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       const ax=gesture.b[0]-gesture.a[0],ay=gesture.b[1]-gesture.a[1],bx=b[0]-a[0],by=b[1]-a[1];
       const spread=Math.max(5,Math.hypot(bx,by))/Math.max(5,Math.hypot(ax,ay));
       setZoomRadius(gesture.radius/spread);
-      view.yaw=gesture.yaw+Math.atan2(ax*by-ay*bx,ax*bx+ay*by);
-      const da=a[1]-gesture.a[1],db=b[1]-gesture.b[1];
-      const tilt=da*db>0 ? Math.sign(da)*Math.min(Math.abs(da),Math.abs(db)) : 0;
-      view.pitch+=(tilt-gesture.tilt)*.006;
-      gesture.tilt=tilt;
-    } else if (e.shiftKey || e.ctrlKey || (e.buttons & 2)) {
+    } else if (e.shiftKey) {
       grab=null;
+      useCameraPosition();
       view.yaw-=dx*.007; view.pitch+=dy*.006;
     } else {
       if (grab?.id!==e.pointerId) grab=startGrab(e.pointerId,...prev);
@@ -947,8 +943,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const key=({w:'ArrowUp',a:'ArrowLeft',s:'ArrowDown',d:'ArrowRight'})[e.key.toLowerCase()] ?? e.key;
     const motion={ArrowLeft:[50,0],ArrowRight:[-50,0],ArrowUp:[0,50],ArrowDown:[0,-50]}[key];
     if (motion) {
-      if (e.shiftKey) { view.yaw+=motion[0]*.003; view.pitch-=motion[1]*.003; }
-      else if (view.mode==='eye') move(-motion[0]*view.radius*.0008,motion[1]*view.radius*.0008);
+      if (view.mode==='eye') move(-motion[0]*view.radius*.0008,motion[1]*view.radius*.0008);
       else pan(...motion);
       e.preventDefault(); cameraChanged();
     } else if (['+','=','-'].includes(e.key)) { e.preventDefault(); zoom(e.key==='-'?1.3:1/1.3); }
@@ -959,12 +954,12 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     view.pullback=null;
     view.mode=mode;
     view.lens=mode==='eye' ? initialView.lens : 2.7;
-    if (mode==='orbit') { view.radius=Math.max(3,view.radius); view.pitch=.65; }
-    else view.pitch=initialView.pitch;
+    view.wheelHeight=null;
+    if (mode==='orbit') view.radius=Math.max(3,view.radius);
   }
   for (const [id,angle] of [['zenith',-Math.PI/2],['horizon',0],['nadir',Math.PI/2]]) {
     get(id).onclick=()=>{
-      if (view.mode!=='eye') setMode('eye');
+      if (view.pitch!==angle) useCameraPosition();
       view.pitch=angle; cameraChanged();
     };
   }
@@ -973,7 +968,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     setMode('orbit');
     const [west,south,dx,dy,nx,ny]=data.surfaceGrid;
     view.lon=west+dx*(nx-1)/2; view.lat=south+dy*(ny-1)/2;
-    view.yaw=0; view.pitch=1.54;
+    view.yaw=0; view.pitch=Math.PI/2;
     const aspect=canvas.clientWidth/Math.max(1,canvas.clientHeight);
     view.radius=Math.max(dy*(ny-1)*KM_LAT,dx*(nx-1)*kmLongitude(view.lat)/aspect)*.72;
     cameraChanged(); rebuild();
@@ -989,8 +984,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   get('home').onclick=home;
   get('height').oninput=()=>{
     if (view.mode!=='eye') setMode('eye');
-    view.wheelRemainder=0;
-    view.wheelRetreat=0;
+    view.wheelHeight=null;
     cameraChanged();
   };
   get('close').onclick=()=>dialog.close();

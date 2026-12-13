@@ -1,7 +1,7 @@
 import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-space-v14';
 import { cloudProjection } from './volume-reprojection.js?v=cloud-steady-v15';
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
-import { gradientDirections } from './volume-clouds.js?v=cloud-quality-v13';
+import { gradientDirections } from './volume-clouds.js?v=cloud-flight-v17';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;

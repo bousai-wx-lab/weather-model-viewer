@@ -600,6 +600,11 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
     // Encode layer continuity even in weak ascent or after ascent has ceased.
     // Preserve organised bands, and let a separately diagnosed core protrude.
     const stratiform=part.type===St || part.type===As || part.type===Ns || part.type===Cs;
+    // A modest contrast adjustment for the simulated image. Keep cover,
+    // geometry, fog and continuous rain decks independent of this weight.
+    const ice=part.band===2 && (part.type===Ci || part.type===Cs || part.type===Cc);
+    const cellular=part.band<2 && !part.fog &&
+      (part.type===Cu || part.type===Sc || part.type===Ac || part.type===Cb);
     const continuity=part.fog ? 1 : stratiform ? (part.wave || roll ? .47 : .84)
       : part.type===Ci || part.uncertain ? .38 : 0;
     const embedded=turret && part.top>turret.base && part.base<turret.base+turret.depth
@@ -638,7 +643,9 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
       // A grid mean includes air outside the cloudy portion. Preserve
       // fractional cover where the humidity profile still supports a deck.
       const inCloud=moistureDepth(wet)*fringe;
-      const extinction=part.cover*(inCloud+.30*(1-inCloud/3))*tail*(top-base)/1000;
+      const opticalWeight=ice ? (part.type===Ci ? 1.15 : 1.10)
+        : cellular ? 1-.12*clamp(core/.45,0,1) : 1;
+      const extinction=part.cover*(inCloud+.30*(1-inCloud/3))*tail*(top-base)/1000*opticalWeight;
       columnDepth+=extinction;
       const n=14*k;
       values[n]+=extinction;
