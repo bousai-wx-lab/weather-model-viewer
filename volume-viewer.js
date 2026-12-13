@@ -1,12 +1,12 @@
 import { patternNames } from './volume-cloud-patterns.js?v=satellite-forms';
-import { cloudOverview, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-flow-v18';
-import { canvasGraphics } from './volume-canvas.js?v=cloud-flow-v18';
+import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel, surfaceLcl } from './volume-clouds.js?v=jet-cirrus-v19';
+import { canvasGraphics } from './volume-canvas.js?v=jet-cirrus-v19';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-flow-v18';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=jet-cirrus-v19';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -360,7 +360,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       else if (status==='ready') {
         entry('描画範囲の推定雲形 · '+([...cloudTypes].join('・') || '描画条件を満たす雲層なし'));
         if (data.missingCover.length) entry('雲量欠測 · '+data.missingCover.join('・'));
-        entry('雲量・湿数・鉛直流・風から推定。立体表示では雲量・湿度が欠ける層を省略します。');
+        entry('雲量・湿数・鉛直流・風から推定し、雲量や湿度が欠ける層は原則省略します。');
+        if (cloudTypes.has(jetCirrusLabel))
+          entry('MSMの300 hPa面より上は湿度データがないため、全雲量・上層雲量・気温・風からジェット気流に沿う巻雲の高度と濃さを推定します。');
         if (layers.clouds.range) entry('視点から約'+layers.clouds.range+' km以内の雲だけを表示中。');
         else entry(data.overview?.hasTotal ? '全雲量を基に、雲の高度を推定できる層だけを表示します。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
         entry('雲の形は湿域の広さ、上昇流、高度ごとの風から推定します。格子内の細かな形や位置には不確かさがあります。');
@@ -402,7 +404,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
           cover[key]=Float32Array.from(values,v=>v>=0 && v<=100 ? v : NaN);
         } else fields.missingCover.push(['下層','中層','上層'][i]);
       }
-      fields.cloudField=estimateClouds(fields,context.key,cover,context.geometry.coast);
+      fields.cloudField=estimateClouds(fields,context.key,cover,context.geometry.coast,total,totalGrid);
       fields.overview=await cloudOverview(fields.cloudField,total,totalGrid,cover,()=>data===fields && dialog.open);
       if (data!==fields || !dialog.open) return;
       if (!fields.overview && !Object.keys(cover).length) throw new Error('missing cover');

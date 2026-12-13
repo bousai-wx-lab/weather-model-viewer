@@ -1,7 +1,7 @@
 import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-space-v14';
 import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-flow-v18';
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
-import { gradientDirections } from './volume-clouds.js?v=cloud-flow-v18';
+import { gradientDirections } from './volume-clouds.js?v=jet-cirrus-v19';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -152,13 +152,14 @@ ${cloudSpaceGLSL}
 // Stretch one irregular field along the supported wind axis. Blend
 // neighbouring fixed frames so local changes of direction cannot tear
 // the cloud field or superimpose two orthogonal sets of waves.
-float filaments(vec2 p,float z,float sector) {
+float filaments(vec2 p,float z,float sector,float jet) {
   float theta=mod(sector,12.)*.261799388;
   vec2 axis=vec2(cos(theta),sin(theta));
   vec2 q=vec2(dot(axis,p),dot(vec2(-axis.y,axis.x),p));
   vec4 stream=field3(vec3(q*vec2(.0065,.065),z*.39));
   vec4 wisps=field3(vec3(q*vec2(.018,.26)+stream.yw*.32,z*1.34));
-  return .81*stream.w+.45*wisps.w;
+  // Retain a broad sheet underneath finer parallel strands at jet level.
+  return .81*stream.w+(.45+.55*jet)*wisps.w;
 }
 // In-cloud extinction, light, cellularity and effective extinction at
 // altitude (km MSL). No eye, projection, pixel size, clock or range inputs.
@@ -255,12 +256,13 @@ vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
     float sector=atan(orient.y,orient.x)*1.90985932;
     float j=floor(sector);
     vec2 flow=p+cloudPatch.xy*3.2+bank.zw*.86+curl.xy*(.04+.32*cellular);
-    float fibre=mix(filaments(flow,z,j),filaments(flow,z,j+1.),smoothstep(0.,1.,fract(sector)));
+    float jet=max(0.,organised);
+    float fibre=mix(filaments(flow,z,j,jet),filaments(flow,z,j+1.,jet),smoothstep(0.,1.,fract(sector)));
     if (motifs.w>.01 && ice>.15) {
-      float across=mix(filaments(flow,z,j+6.),filaments(flow,z,j+7.),smoothstep(0.,1.,fract(sector)));
+      float across=mix(filaments(flow,z,j+6.,jet),filaments(flow,z,j+7.,jet),smoothstep(0.,1.,fract(sector)));
       fibre=mix(fibre,across,motifs.w*ice);
     }
-    textureValue=mix(textureValue,.21*clusters+.91*fibre,stretch);
+    textureValue=mix(textureValue,.21*clusters+(.91+.28*jet)*fibre,stretch);
   }
   textureValue+=motifs.x*(.17-abs(core)*1.18)+motifs.y*.31*core;
   float detail=.48*lobe.w+.6*eddy.w+.618*small;

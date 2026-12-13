@@ -19,6 +19,7 @@ export function surfaceLcl(column) {
 
 export const cloudNames = ['巻雲','巻積雲','巻層雲','高積雲','高層雲','乱層雲','層積雲','層雲','積雲','積乱雲'];
 const [Ci,Cc,Cs,Ac,As,Ns,Sc,St,Cu,Cb] = cloudNames.map((_, i) => i);
+export const jetCirrusLabel='巻雲（高度推定）';
 export const coverKeys = ['cloud_low','cloud_mid','cloud_high'];
 
 function bandLimits(model, surfacePressure) {
@@ -329,10 +330,49 @@ function jetAlignment(u,v,upperWinds) {
   return clamp((speed-30)/32,0,1)*clamp((local-15)/20,0,1)*clamp((agreement-.55)/.4,0,1);
 }
 
-export function estimateClouds(fields, model, cover, coast) {
+// MSM reports a high cloud fraction even where the ice is above the
+// highest humidity level. Estimate only the unrepresented part of that
+// signal, inside the cold jet. Never extrapolate a humidity measurement.
+function jetCirrus(profile,parts,fraction) {
+  const level=profile.findIndex(p=>p.pressure===250);
+  const a=profile[level-1], b=profile[level], c=profile[level+1];
+  if (a?.pressure!==300 || c?.pressure!==200 || b.gapBelow || c.gapBelow ||
+      !(a.humidity>=0 && a.humidity<=100) ||
+      !Number.isFinite(a.temperature+b.temperature+c.temperature+a.u+a.v+b.u+b.v+c.u+c.v) ||
+      !(a.temperature>b.temperature && b.temperature>c.temperature)) return;
+  const jet=jetAlignment(b.u,b.v,[a,b,c]);
+  const cold=clamp((-b.temperature-28)/15,0,1);
+  // Taper the estimate as the diagnosed ice layer deepens. A km of
+  // near-saturated cloud or a thick deck needs no additional extinction.
+  let resolved=0;
+  for (const p of parts) {
+    if (p.band!==2) continue;
+    if (p.scattered || p.type===Cb || p.type===Ns) return;
+    resolved+=(p.top-p.base)*(1+.9*p.moist);
+  }
+  const support=cold*jet*clamp(1-resolved/1800,0,1);
+  if (!(support>0)) return;
+  // Constrain the sheet to adjacent model levels. Its optical path is
+  // divided over the intersected bins, independent of camera and scale.
+  const shear=Math.hypot(c.u,c.v)-Math.hypot(a.u,a.v);
+  const centre=b.height+240*clamp(shear/24,-1,1);
+  const radius=350+510*fraction;
+  const base=Math.max(a.height,centre-radius), top=Math.min(c.height,centre+radius);
+  if (top-base<100) return;
+  return {band:2,type:Ci,level,base,top,bottom:base,ceiling:top,coreTop:top,
+    cover:fraction,jet,angle:Math.atan2(b.v,b.u),convection:0,outerLift:0,moist:0,
+    inferredTau:2.08*fraction*support};
+}
+
+export function estimateClouds(fields, model, cover, coast, total=cover.cloud_total, totalGrid) {
   const [west,south,dx,dy,nx,ny]=fields.surfaceGrid;
   const [,,ux,uy]=fields.upperGrid, cache=new Map();
   const ocean=oceanGrid(coast,fields.surfaceGrid);
+  totalGrid??=fields.surfaceGrid;
+  const limitedHumidity=model==='msm' && total?.length===totalGrid[4]*totalGrid[5] &&
+    fields.air.relative_humidity_300hPa &&
+    !fields.levels.some(p=>p<300 && fields.air['relative_humidity_'+p+'hPa']);
+  const sameGrid=limitedHumidity && totalGrid.every((v,i)=>Math.abs(v-fields.surfaceGrid[i])<1e-8);
   function sampleColumn(i,j) {
     const key=j*nx+i;
     const point=[west+i*dx,south+j*dy], read=gridSample(fields.surfaceGrid,point);
@@ -387,6 +427,13 @@ export function estimateClouds(fields, model, cover, coast) {
         }
       }
       columnPatterns(result,column,fields,point,Boolean(ocean?.[key]));
+      if (limitedHumidity && covers[2]>0 && covers[2]<=100) {
+        const amount=sameGrid ? total[key] : gridSample(totalGrid,point)(total);
+        if (amount>0 && amount<=100) {
+          const cirrus=jetCirrus(column.profile,result,Math.min(amount,covers[2])/100);
+          if (cirrus) result.push(cirrus);
+        }
+      }
       for (const p of result) p.rainRate=column.rain/fields.rainHours;
       // Include both end points of each intersected model interval.
       for (let n=1;n<column.profile.length && result.length;n++) {
@@ -415,6 +462,7 @@ export function estimateClouds(fields, model, cover, coast) {
 }
 
 export function cloudLabel(p) {
+  if (p.inferredTau) return jetCirrusLabel;
   if (p.pattern && p.patternStrength>.50) return cloudNames[p.type]+'（'+patternNames[p.pattern]+'候補）';
   if (p.uncertain) return '下層の雲片（雲形不明）';
   if (p.wave) return cloudNames[p.type]+'（波状）';
@@ -625,8 +673,6 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
       // Even in a partial bin use the centre for the shared height coordinate.
       const slope=1000/Math.max(90,part.ceiling-part.bottom);
       const h=.5+(.5*(lo+hi)-.5*(part.bottom+part.ceiling))*.001*slope;
-      const wet=atHeight(column,z,'wet');
-      if (!Number.isFinite(wet)) continue;
       // One minute is a displacement scale, never a parcel transit time.
       // Retain intermediate turns. Limit displacement of thin, torn layers.
       const du=atHeight(column,z,'u')-u,dv=atHeight(column,z,'v')-v;
@@ -635,17 +681,24 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
       const local=atHeight(column,z,'focus');
       const lift=Number.isFinite(local) ? local : part.convection;
       const continuation=plume*clamp(1-(z-part.base)/Math.max(450,part.coreTop-part.base),0,1);
-      const core=part.fog ? 0 : clamp(Math.max(continuation,.54*part.convection+.46*lift),0,1);
-      const deficit=saturationDeficit(atHeight(column,z,'temperature'),wet);
-      const fringe=part.scattered || part.band===2 ? 1 : clamp((.33-deficit)/.19,.08,1);
-      const tail=z>part.coreTop ? 1-.85*clamp((z-part.coreTop)/900,0,1) : 1;
-      if (!Number.isFinite(deficit)) continue;
-      // A grid mean includes air outside the cloudy portion. Preserve
-      // fractional cover where the humidity profile still supports a deck.
-      const inCloud=moistureDepth(wet)*fringe;
-      const opticalWeight=ice ? (part.type===Ci ? 1.15 : 1.10)
-        : cellular ? 1-.12*clamp(core/.45,0,1) : 1;
-      const extinction=part.cover*(inCloud+.30*(1-inCloud/3))*tail*(top-base)/1000*opticalWeight;
+      const core=part.fog || part.inferredTau ? 0 : clamp(Math.max(continuation,.54*part.convection+.46*lift),0,1);
+      let extinction,moisture=0;
+      if (part.inferredTau) {
+        extinction=part.inferredTau*(top-base)/(part.top-part.base);
+      } else {
+        const wet=atHeight(column,z,'wet');
+        const deficit=saturationDeficit(atHeight(column,z,'temperature'),wet);
+        if (!Number.isFinite(deficit)) continue;
+        moisture=Math.exp(-Math.pow(deficit/.16,1.45));
+        const fringe=part.scattered || part.band===2 ? 1 : clamp((.33-deficit)/.19,.08,1);
+        const tail=z>part.coreTop ? 1-.85*clamp((z-part.coreTop)/900,0,1) : 1;
+        // A grid mean includes air outside the cloudy portion. Preserve
+        // fractional cover where the humidity profile still supports a deck.
+        const inCloud=moistureDepth(wet)*fringe;
+        const opticalWeight=ice ? (part.type===Ci ? 1.15 : 1.10)
+          : cellular ? 1-.12*clamp(core/.45,0,1) : 1;
+        extinction=part.cover*(inCloud+.30*(1-inCloud/3))*tail*(top-base)/1000*opticalWeight;
+      }
       columnDepth+=extinction;
       const n=14*k;
       values[n]+=extinction;
@@ -674,7 +727,7 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
       const rise=Math.max(0,Number.isFinite(w) ? w : part.lift || 0);
       const shear=Number.isFinite(du+dv) ? Math.hypot(du,dv) : 0;
       values[n+10]+=extinction*rise/(.16+rise);
-      values[n+11]+=extinction*Math.exp(-Math.pow(deficit/.16,1.45));
+      values[n+11]+=extinction*moisture;
       values[n+12]+=extinction*shear/(8+shear);
       values[n+13]+=extinction*(part.type===Ci ? .94 : part.type===Cs ? .55 : part.anvil ? .38 : 0);
     }
@@ -853,6 +906,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
       const cell=y*width+x, signature=[0,0,0,0];
       let bestPattern=0,sum=0;
       for (const part of parts) {
+        if (part.inferredTau) continue;
         const weight=part.cover*(part.top-part.base);
         sum+=weight;
         if (part.band===2 && part.cover>=.45 && part.topT<=-35) shield[cell]=1;
