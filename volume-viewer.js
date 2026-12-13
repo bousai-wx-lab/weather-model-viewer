@@ -1,11 +1,11 @@
 import { patternNames } from './volume-cloud-patterns.js?v=satellite-forms';
-import { cloudGeometry, cloudOverview, cloudStride, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-angle-v6';
+import { cloudOverview, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-volume-v10';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-angle-v6';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-volume-v10';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -349,8 +349,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         if (data.missingCover.length) entry('雲量欠測 · '+data.missingCover.join('・'));
         entry('雲量・湿数・鉛直流・風から推定。立体表示では雲量・湿度が欠ける層を省略します。');
         if (layers.clouds.range) entry('視点から約'+layers.clouds.range+' km以内の雲だけを表示中。');
-        else entry(data.overview?.hasTotal ? '広域の俯瞰はSurface全雲量を基準にします。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
-        entry('局地的な上昇で雲頂と側面に膨らみを作り、高度ごとの風で傾けます。格子内の形と位置は推定です。');
+        else entry(data.overview?.hasTotal ? '全雲量を基に、雲の高度を推定できる層だけを表示します。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
+        entry('雲の形は湿域の広さ、上昇流、高度ごとの風から推定します。格子内の細かな形や位置には不確かさがあります。');
         entry('層別雲量と湿数から高度ごとの濃さを配分します。湿数0〜1℃の層が最も濃く、1〜3℃では次第に透けます。');
         entry('薄い上層雲では、雲層の風と200〜300 hPaの強風がそろうほど、風に沿った長い筋を描きます。');
         entry('地点の雲パターンは、風の鉛直シア・安定度・地形・Surface降水量などを使った推定です。');
@@ -406,18 +406,15 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     counts[id]=0;
     if (id==='clouds') {
       cloudTypes.clear();
-      if (!data.cloudField) return;
-      if (data.overview?.volume) {
-        for (const label of data.overview.volumeTypes) cloudTypes.add(label);
-        return;
-      }
+      for (const label of data.overview?.volumeTypes ?? []) cloudTypes.add(label);
+      return;
     }
     if (id==='wind') { windStrata.clear(); seededHeight=get('height').valueAsNumber; }
     for (const band of scene?.bands ?? []) {
       if (!band.weather) continue;
-      const vertices=id==='clouds' ? cloudGeometry(data.cloudField,band.grid,band.inner,cloudTypes,band.terrainHeight) : weatherGeometry(id,band.grid,layers[id],data.levels,get('threshold').valueAsNumber,band.inner,view.mode==='eye' ? view.focusHeight : NaN);
+      const vertices=weatherGeometry(id,band.grid,layers[id],data.levels,get('threshold').valueAsNumber,band.inner,view.mode==='eye' ? view.focusHeight : NaN);
       const primary=id==='wind' ? vertices.lines : vertices;
-      counts[id]+=primary.length/(id==='clouds' ? cloudStride : 11);
+      counts[id]+=primary.length/11;
       graphics.upload(id,primary,modes[id],band.index);
       if (id==='wind') {
         for (const layer of vertices.seeded.keys()) windStrata.add(layer);
@@ -629,9 +626,6 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         if (scene!==target || !dem) return;
         band.dem=dem; places.invalidate();
         uploadTerrain(index===0 ? 144 : 64);
-        if (layers.clouds.on && data?.cloudStatus==='ready' && !data.overview?.volume) {
-          graphics.upload('clouds',cloudGeometry(data.cloudField,g,inner,cloudTypes,band.terrainHeight),'TRIANGLES',index);
-        }
         focusHeight();
         if (index===0) {uploadBuildings();readout();}
         else readCameraHeight();
