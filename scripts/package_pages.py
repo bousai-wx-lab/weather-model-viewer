@@ -15,6 +15,7 @@ STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js
           'overlays.js', 'index-grid.js', 'point-profile.js', 'cross-section.js', 'profile-thermodynamics.js', 'sounding-cursor.png',
           'boundaries.json', 'section-geography.js', 'section-geography.json', 'bousai-wx-lab-icon.png', '.nojekyll', 'archive.js',
           'volume-cloud-patterns.js', 'volume-clouds.js', 'volume-data.js', 'volume-ground.js', 'volume-buildings.js', 'volume-labels.js', 'volume-render.js', 'volume-canvas.js', 'volume-viewer.js',
+          'volume-cloud-space.js', 'volume-gpu.js', 'volume-reprojection.js',
           'volume-cloud-worker.js', 'volume-density.js', 'volume-ground-cpu.js', 'volume-ray.js',
           'upper-snow.js', 'terrain.json', 'draw-arrows.js', 'draw-arrow-presets.js', 'draw-arrow-presets-LICENSE.txt',
           'forecast-models.js',

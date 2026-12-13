@@ -2,7 +2,7 @@
 // same camera, terrain meshes, geographic textures and forecast as the GPU.
 import { clamp, earthRadius } from './volume-data.js?v=camera-height';
 import { cloudImageRows } from './volume-clouds.js?v=cloud-quality-v13';
-import { drawCanvasWeather } from './volume-render.js?v=cloud-quality-v13';
+import { drawCanvasWeather } from './volume-render.js?v=cloud-motion-v14';
 import { camera, paintMesh } from './volume-ground-cpu.js?v=cloud-quality-v13';
 
 function fit(width,height,budget) {

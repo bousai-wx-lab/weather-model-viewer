@@ -1,3 +1,6 @@
+import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-space-v14';
+import { cloudCamera, transport, reprojectionGLSL } from './volume-reprojection.js?v=cloud-motion-v14';
+import { cloudScheduler } from './volume-gpu.js?v=cloud-motion-v14';
 import { gradientDirections } from './volume-clouds.js?v=cloud-quality-v13';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
@@ -34,7 +37,7 @@ vec4 project(vec3 p) {
   return vec4(vec2(right,up)*lens, dist-2.*clip.y, dist);
 }
 void main() {
-  if (kind == 12. || kind == 13.) {
+  if (kind == 12. || kind == 13. || kind == 14.) {
     uv=position.xy;
     gl_Position=vec4(position.xy,0.,1.);
     return;
@@ -97,6 +100,10 @@ uniform vec4 amountUV, formUV, worldUV;
 uniform vec2 amountSize, cloudTexel;
 uniform float solarLight, cloudLight, cloudDetail;
 uniform bool cloudPreview;
+#ifdef CLOUD_MRT
+uniform sampler2D priorityMap;
+uniform int cloudPass;
+#endif
 uniform vec3 sun;
 
 // All atlases share the same geographic grid and nonlinear height bins.
@@ -142,11 +149,7 @@ vec4 field3(vec3 p) {
   return impulse(i,v)+impulse(i+a,v-a+1./6.)+
          impulse(i+b,v-b+1./3.)+impulse(i+1.,v-.5);
 }
-vec4 cloudMap(vec2 uv,float row) {
-  vec2 edge=.5/profileSize;
-  vec2 p=clamp(uv,edge,1.-edge);
-  return texture2D(overviewMotifs,vec2(p.x,.5*(row+p.y)));
-}
+${cloudSpaceGLSL}
 
 // Stretch one irregular field along the supported wind axis. Blend
 // neighbouring fixed frames so local changes of direction cannot tear
@@ -167,7 +170,9 @@ vec2 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   if (total<=0.) return vec2(0.);
   float k=clamp(64.*(sqrt(.0784+2.88*max(0.,(z+.5)/24.5))-.28)/1.44-.5,0.,63.);
   float a=floor(k),f=fract(k);
-  vec4 shape=interpolateAtlas(overviewForm,uv,a,f)*255.-128.;
+  float space=cloudInterval(uv,a);
+  if (space<.5) return vec2(0.);
+  vec4 shape=cloudShape(uv,a,f,space);
   // Measure horizontal displacement in the same fixed coordinate system
   // throughout the forecast. Correct zonal wind for local meridian spacing.
   vec2 world=uv*worldUV.zw+worldUV.xy;
@@ -175,11 +180,13 @@ vec2 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   vec2 drift=shape.xy*.02;
   drift.x*=91./(${KM_LAT.toFixed(7)}*max(.1,cos(latitude)));
   vec2 source=uv-drift/worldUV.zw;
-  vec4 column=interpolateAtlas(basemap,source,a,f);
+  float optics=cloudOpticalInterval(source,a,space);
+  if (optics<.5) return vec2(0.);
+  vec4 column=cloudColumn(source,a,f,optics);
   if (column.r<=.0001) return vec2(0.);
-  vec4 bounds=interpolateAtlas(overviewOptics,source,a,f);
+  vec4 bounds=cloudBounds(source,a,f,optics);
   if (bounds.a<.0001) return vec2(0.);
-  vec4 air=clamp(interpolateAtlas(cloudWeather,source,a,f)/bounds.a,0.,1.);
+  vec4 air=clamp(cloudAir(source,a,f,optics)/bounds.a,0.,1.);
   // Interpolate the square root, then recover extinction. Keep the
   // weighted support at a cloud/clear boundary to avoid a hard contour.
   float mass=3.*column.r*column.r/bounds.a;
@@ -213,11 +220,11 @@ vec2 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   mat2 m0=mat2(.78,.626,-.626,.78),m1=mat2(.52,-.854,.854,.52);
   mat2 m2=mat2(.946,.324,-.324,.946),m3=mat2(.363,.932,-.932,.363);
   vec4 belt=field3(vec3(m0*p*.0052,z*.061));
-  vec4 patch=field3(vec3(m1*(p+11.*belt.yw)*.0145,z*.089));
-  vec2 q=p+4.*patch.wx+3.*belt.xw;
+  vec4 cloudPatch=field3(vec3(m1*(p+11.*belt.yw)*.0145,z*.089));
+  vec2 q=p+4.*cloudPatch.wx+3.*belt.xw;
   vec4 bank=field3(vec3(m2*q*.041,z*.157));
   vec4 plume=field3(vec3(m3*(q+bank.wy*1.45)*.107,z*.267+bank.x*.15));
-  vec2 ragged=p+patch.wx*1.72+bank.wy*.64+plume.yw*.33;
+  vec2 ragged=p+cloudPatch.wx*1.72+bank.wy*.64+plume.yw*.33;
   // Resolve the turnover of a lobe within a moist layer. Vary the
   // displacement in three dimensions before adding the smaller edges.
   float zeta=z+.254*plume.w+.091*bank.x+.082*plume.y;
@@ -230,11 +237,11 @@ vec2 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   float activeLift=smoothstep(.035,.65,max(focused,rooted))*wet*(.24+.76*sqrt(lift))*(1.-ice);
   float deep=smoothstep(.7,5.,depth);
   float core=mix(plume.w,bank.w,.26+.38*deep);
-  float activity=max(growth,.38*activeLift)*smoothstep(-.32,.29,core+.5*patch.w+.25*belt.w);
+  float activity=max(growth,.38*activeLift)*smoothstep(-.32,.29,core+.5*cloudPatch.w+.25*belt.w);
   float small=.57*curl.w+.43*edge.w;
-  float clusters=.47*belt.w+.58*patch.w+.35*bank.w;
+  float clusters=.47*belt.w+.58*cloudPatch.w+.35*bank.w;
   float local=.73*core+.414*lobe.w+.184*eddy.w;
-  float plumeWeight=smoothstep(-.24,.28,.68*patch.w+.38*belt.w+.57*bank.w);
+  float plumeWeight=smoothstep(-.24,.28,.68*cloudPatch.w+.38*belt.w+.57*bank.w);
   float textureValue=mix(clusters,local,.15+.44*activeLift+.29*broken+.14*plumeWeight);
   vec2 orient=shape.zw/(127.*bounds.a);
   float align=min(1.,length(orient));
@@ -242,7 +249,7 @@ vec2 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   if (stretch>.005) {
     float sector=atan(orient.y,orient.x)*1.90985932;
     float j=floor(sector);
-    vec2 flow=p+patch.xy*4.2+bank.zw*1.52+curl.xy*.46;
+    vec2 flow=p+cloudPatch.xy*4.2+bank.zw*1.52+curl.xy*.46;
     float fibre=mix(filaments(flow,z,j),filaments(flow,z,j+1.),smoothstep(0.,1.,fract(sector)));
     if (motifs.w>.01 && ice>.15) {
       float across=mix(filaments(flow,z,j+6.),filaments(flow,z,j+7.),smoothstep(0.,1.,fract(sector)));
@@ -313,7 +320,9 @@ float sunTransmission(vec2 styleUV,vec2 uv,float z,float latitude,float sigma) {
   return exp(-.68*tau);
 }
 
-vec4 atmosphericRay(vec2 ndc) {
+vec4 atmosphericRay(vec2 ndc,out vec4 distanceData) {
+  distanceData=vec4(0.);
+  float opticalDepth=0.;
   vec2 slope=ndc/lens;
   float sy=sin(camera.x),cy=cos(camera.x),sp=sin(camera.y),cp=cos(camera.y);
   float forward=cp+slope.y*sp;
@@ -418,28 +427,32 @@ vec4 atmosphericRay(vec2 ndc) {
       vec3 lit=diffuse+direct*(.064+.401*solar)*(.17+.83*sampleValue.y);
       albedo=mix(albedo,lit,smoothstep(0.,.15,sun.z)*smoothstep(.035,.31,sampleValue.x));
     }
+    opticalDepth+=transmission*loss*t;
     light+=transmission*loss*daylight*albedo;
     transmission*=1.-loss;
     if (transmission<.006) break;
   }
+  if (transmission<.9999) {
+    // Forward depth of the visible cloud, weighted by its contribution.
+    float d=opticalDepth/((1.-transmission)*scale);
+    float enc=clamp(log2(1.+d)/16.,0.,.99999)*255.;
+    distanceData=vec4(floor(enc)/255.,fract(enc),1.,1.);
+  }
   return vec4(light,1.-transmission);
 }
 
-void main() {
-  if (kind == 12.) { gl_FragColor=atmosphericRay(uv); return; }
-  if (kind == 13.) {
+vec4 resolveCloud(sampler2D colour,vec2 p,vec2 a) {
     // Resolve together in premultiplied colour and opacity. Interleaved
     // undersampling produces large local residuals *without* a consistent
     // slope. Preserve resolved gradients, including the edges of holes.
-    vec2 p=uv*.5+.5, a=cloudTexel, b=vec2(a.x,-a.y);
-    vec4 centre=.25*(texture2D(basemap,p+a)+texture2D(basemap,p-a)
-      +texture2D(basemap,p+b)+texture2D(basemap,p-b));
-    if (cloudPreview) { gl_FragColor=centre; return; }
+    vec2 b=vec2(a.x,-a.y);
+    vec4 centre=.25*(texture2D(colour,p+a)+texture2D(colour,p-a)
+      +texture2D(colour,p+b)+texture2D(colour,p-b));
     vec2 x=vec2(3.35*a.x,0.),y=vec2(0.,3.35*a.y);
-    vec4 l=texture2D(basemap,p-x),r=texture2D(basemap,p+x);
-    vec4 u=texture2D(basemap,p+y),d=texture2D(basemap,p-y);
-    vec4 nw=texture2D(basemap,p+y-x),ne=texture2D(basemap,p+y+x);
-    vec4 sw=texture2D(basemap,p-y-x),se=texture2D(basemap,p-y+x);
+    vec4 l=texture2D(colour,p-x),r=texture2D(colour,p+x);
+    vec4 u=texture2D(colour,p+y),d=texture2D(colour,p-y);
+    vec4 nw=texture2D(colour,p+y-x),ne=texture2D(colour,p+y+x);
+    vec4 sw=texture2D(colour,p-y-x),se=texture2D(colour,p-y+x);
     vec4 sides=l+r+u+d, corners=nw+ne+sw+se;
     vec4 mean=(2.*sides+corners)/12.;
     vec4 gx=(r-l)*2.+ne+se-nw-sw, gy=(u-d)*2.+ne+nw-se-sw;
@@ -449,10 +462,48 @@ void main() {
     float error=max(residual.x,residual.y)+.26*max(roughness.x,roughness.y);
     float grain=smoothstep(.009,.061,error)*(1.-smoothstep(.058,.295,slope));
     vec2 h=5.68*a, v=5.68*b;
-    vec4 surround=.25*(texture2D(basemap,p+h)+texture2D(basemap,p-h)
-      +texture2D(basemap,p+v)+texture2D(basemap,p-v));
+    vec4 surround=.25*(texture2D(colour,p+h)+texture2D(colour,p-h)
+      +texture2D(colour,p+v)+texture2D(colour,p-v));
     vec4 estimate=mix(mean,surround,.32*grain);
-    gl_FragColor=mix(centre,estimate,.14+.66*grain);
+    return mix(centre,estimate,.14+.66*grain);
+}
+
+${reprojectionGLSL}
+
+void main() {
+  if (kind == 12.) {
+#ifdef CLOUD_MRT
+    if (cloudPass!=0) {
+      bool retained=texelFetch(priorityMap,ivec2(gl_FragCoord.xy),0).r>.5;
+      if (retained==(cloudPass==1)) { discard; return; }
+    }
+#endif
+    vec4 distanceData;
+    gl_FragColor=atmosphericRay(uv,distanceData);
+#ifdef CLOUD_MRT
+    cloudDistance=distanceData;
+#endif
+    return;
+  }
+  if (kind == 14.) {
+    // Store the coverage decision once. Both passes use complementary
+    // sets of rays, including at terrain silhouettes and cloud edges.
+    float trust;
+    vec2 p=uv*.5+.5;
+    gl_FragColor=transportCloud(p,texture2D(basemap,p),trust);
+#ifdef CLOUD_MRT
+    cloudDistance=vec4(step(0.,trust));
+#endif
+    return;
+  }
+  if (kind == 13.) {
+    vec2 p=uv*.5+.5;
+    if (!cloudPreview) gl_FragColor=resolveCloud(basemap,p,cloudTexel);
+    else {
+      vec4 fresh=texture2D(basemap,p);
+      float trust;
+      gl_FragColor=reuseCloud ? transportCloud(p,fresh,trust) : fresh;
+    }
     return;
   }
   float a = alpha;
@@ -522,27 +573,43 @@ export function volumeGraphics(canvas) {
     ?? canvas.getContext('webgl',options)
     ?? (options.antialias && canvas.getContext('webgl',{alpha:false,antialias:false}));
   if (!gl || gl.isContextLost()) return null;
-  const program = gl.createProgram();
-  for (const [type, source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader,source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) {
+  function link(mrt) {
+    const program = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
+      const shader = gl.createShader(type);
+      // The second attachment records optical depth in the very same march.
+      // WebGL 1 still supports exact reprojection around a stationary eye.
+      const header=type===gl.VERTEX_SHADER
+        ? '#define attribute in\n#define varying out\n'
+        : '#define varying in\n#define texture2D texture\n#define CLOUD_MRT\n'
+          +'layout(location=0) out highp vec4 resultColour;\nlayout(location=1) out highp vec4 cloudDistance;\n';
+      gl.shaderSource(shader,mrt ? '#version 300 es\n'+header+source.replaceAll('gl_FragColor','resultColour') : source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) {
+        gl.deleteShader(shader);
+        gl.deleteProgram(program);
+        return null;
+      }
+      gl.attachShader(program,shader);
       gl.deleteShader(shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program,gl.LINK_STATUS)) {
       gl.deleteProgram(program);
       return null;
     }
-    gl.attachShader(program,shader);
-    gl.deleteShader(shader);
+    return program;
   }
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) {
-    gl.deleteProgram(program);
-    return null;
+  let mrt=typeof gl.drawBuffers==='function';
+  let program=link(mrt);
+  if (!program && mrt && !gl.isContextLost()) {
+    mrt=false;
+    program=link(false);
   }
+  if (!program) return null;
   gl.useProgram(program);
   const attrs = ['position','color','extra','symbol','auxiliary'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','cloudLight','cloudDetail','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','amountUV','amountSize','cloudTexel','formUV','profileSize','kmPerRadian','focusLatitude','atmosphereTop','cloudRange','cloudPreview']
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','cloudLight','cloudDetail','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','amountUV','amountSize','cloudTexel','formUV','profileSize','kmPerRadian','focusLatitude','atmosphereTop','cloudRange','cloudPreview','reuseCloud','oldAxes','oldEye','oldLens','oldTexel','travel','orbit','cloudPass','priorityMap']
     .map(k => [k,gl.getUniformLocation(program,k)]));
   let directionsTexture;
   function bindGradients() {
@@ -567,6 +634,7 @@ export function volumeGraphics(canvas) {
     profileTexture=null;
     if (!overview) return;
     const {grid,styleGrid}=overview;
+    const space=cloudSpace(overview);
     const atlas=[0,0,0,0,styleGrid[4]*8,styleGrid[5]*8];
     gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
     for (const [unit,name,format,dims,pixels] of [
@@ -575,7 +643,7 @@ export function volumeGraphics(canvas) {
       [4,'overviewForm',gl.RGBA,atlas,overview.shape],
       [5,'overviewOptics',gl.RGBA,atlas,overview.bounds],
       [6,'cloudWeather',gl.RGBA,atlas,overview.weather],
-      [7,'overviewMotifs',gl.RGBA,[0,0,0,0,styleGrid[4],2*styleGrid[5]],overview.motifs],
+      [7,'overviewMotifs',gl.RGBA,[0,0,0,0,space.width,space.height],space.pixels],
     ]) {
       const texture=gl.createTexture(); atmosphereTextures.push(texture);
       if (unit===0) profileTexture=texture;
@@ -630,47 +698,15 @@ export function volumeGraphics(canvas) {
   const screenTriangle=gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER,screenTriangle);
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
-  let previewTarget, intermediateTarget, detailTarget, cloudView, terrainRevision=0;
-  // Allow CPU and GPU work to overlap without queuing a long list of
-  // obsolete camera positions. Never wait synchronously for a result.
-  const fences=[];
-  let blocked=false;
-  function gpuBusy() {
-    while (fences.length) {
-      const result=gl.clientWaitSync(fences[0],0,0);
-      if (result===gl.TIMEOUT_EXPIRED) {
-        if (fences.length<2) return false;
-        blocked=true;
-        return true;
-      }
-      gl.deleteSync(fences.shift());
-    }
-    return false;
-  }
-  // Adapt both passes independently. The final pass only changes the
-  // number of rows per frame, never its resolution or integration steps.
-  const previewBudget={pixels:64000,slow:0,fast:0};
-  const detailBudget={pixels:12000,slow:0,fast:0};
-  let lastPass, lastTrace=0;
-  function adjustCloudBudget(budget,now) {
-    const interval=now-lastTrace;
-    const continuous=lastPass===budget && interval<500;
-    const slow=blocked || (continuous && interval>36);
-    budget.slow=slow ? budget.slow+1 : 0;
-    budget.fast=continuous && !slow && interval<21 ? budget.fast+1 : 0;
-    if (budget.slow>=2 || budget.fast>=30) {
-      const preview=budget===previewBudget;
-      budget.pixels=clamp(budget.pixels*(budget.slow ? .5 : 2),preview ? 16000 : 3000,preview ? 64000 : 18000);
-      budget.slow=budget.fast=0;
-    }
-    lastPass=budget;
-    lastTrace=now;
-    blocked=false;
-  }
+  let previewTarget, detailTarget, cloudView, anchor, bridge, terrainRevision=0;
+  const scheduler=cloudScheduler(gl);
+  const {previewBudget,detailBudget}=scheduler;
+  const repairBudget={pixels:65536,fast:0};
   function disposeTarget(target) {
     if (!target) return;
     gl.deleteTexture(target.range); gl.deleteTexture(target.cloud);
-    if (target.spare) gl.deleteTexture(target.spare);
+    if (target.optical) gl.deleteTexture(target.optical);
+    if (target.priority) gl.deleteTexture(target.priority);
     gl.deleteRenderbuffer(target.depth); gl.deleteFramebuffer(target.frame);
   }
   function cloudTarget(target,width,height) {
@@ -692,13 +728,16 @@ export function volumeGraphics(canvas) {
     gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,width,height);
     return {
       width,height,range:image(gl.NEAREST),cloud:image(gl.LINEAR),frame:gl.createFramebuffer(),depth,
-      relight() {
-        // Only allocate a second colour texture if the sun has moved
-        // while the camera stayed still. Never show a partially lit frame.
+      optical:mrt ? image(gl.LINEAR) : null,
+      mask() {
+        if (this.priority) return this.priority;
+        this.priority=gl.createTexture();
         gl.activeTexture(gl.TEXTURE0);
-        const next=this.spare ?? image(gl.LINEAR);
-        this.spare=this.cloud;
-        this.cloud=next;
+        gl.bindTexture(gl.TEXTURE_2D,this.priority);
+        gl.texStorage2D(gl.TEXTURE_2D,1,gl.R8,width,height);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+        return this.priority;
       }
     };
   }
@@ -716,17 +755,19 @@ export function volumeGraphics(canvas) {
   }
   function clear(close=false) {
     cloudView=null;
+    if (bridge && !bridge.ready) {
+      disposeTarget(bridge.image);
+      bridge=null;
+    }
     if (close) {
       canvas.width=canvas.height=1;
       disposeTarget(previewTarget);
-      disposeTarget(intermediateTarget);
       disposeTarget(detailTarget);
-      previewTarget=intermediateTarget=detailTarget=null;
-      while (fences.length) gl.deleteSync(fences.pop());
-      blocked=false;
-      lastPass=null;
-      Object.assign(previewBudget,{pixels:64000,slow:0,fast:0});
-      Object.assign(detailBudget,{pixels:12000,slow:0,fast:0});
+      disposeTarget(anchor?.image);
+      disposeTarget(bridge?.image);
+      previewTarget=detailTarget=anchor=bridge=null;
+      scheduler.reset();
+      Object.assign(repairBudget,{pixels:65536,fast:0});
       if (directionsTexture) gl.deleteTexture(directionsTexture);
       directionsTexture=null;
     }
@@ -748,8 +789,7 @@ export function volumeGraphics(canvas) {
     buffers.set(name,batch);
   }
   function render(view, grid, layers, clock, bands, windClock, lineClock, overview) {
-    if (gpuBusy()) return true;
-    let traced=false;
+    if (scheduler.busy()) return true;
     const ratio = Math.min(devicePixelRatio || 1, 2);
     const width = Math.max(1,Math.round(canvas.clientWidth * ratio));
     const height = Math.max(1,Math.round(canvas.clientHeight * ratio));
@@ -770,12 +810,17 @@ export function volumeGraphics(canvas) {
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
-    gl.uniform3fv(uniforms.sun,view.sun ?? [0,0,1]);
-    gl.uniform1f(uniforms.solarLight,view.sun ? 1 : 0);
-    gl.uniform1f(uniforms.focusHeight,view.focusHeight);
-    gl.uniform4f(uniforms.camera,view.yaw,view.pitch,view.radius,view.exaggeration);
     const rad=Math.PI/180;
-    gl.uniform2f(uniforms.meridian,Math.sin(view.lat*rad),Math.cos(view.lat*rad));
+    function projection(v) {
+      gl.uniform3fv(uniforms.sun,v.sun ?? [0,0,1]);
+      gl.uniform1f(uniforms.solarLight,v.sun ? 1 : 0);
+      gl.uniform1f(uniforms.focusHeight,v.focusHeight);
+      gl.uniform4f(uniforms.camera,v.yaw,v.pitch,v.radius,v.exaggeration);
+      gl.uniform2f(uniforms.meridian,Math.sin(v.lat*rad),Math.cos(v.lat*rad));
+      gl.uniform2f(uniforms.lens,v.lens*height/width,v.lens);
+      gl.uniform2f(uniforms.clip,v.distance,v.near);
+    }
+    projection(view);
     let activeBand=0;
     function selectBand(band, terrain = false) {
       activeBand=band.index;
@@ -791,8 +836,6 @@ export function volumeGraphics(canvas) {
       gl.uniform2f(uniforms.innerExtent,cutout ? edge*previous.step*(previous.nx-1)*.5*g.kx/previous.kx : 0,
         cutout ? edge*previous.step*(previous.ny-1)*.5 : 0);
     }
-    gl.uniform2f(uniforms.lens,view.lens*height/width,view.lens);
-    gl.uniform2f(uniforms.clip,view.distance,view.near);
     gl.uniform1f(uniforms.clock,clock);
     gl.uniform1f(uniforms.windPhase,lineClock === null ? -1 : (lineClock % windPulseSeconds)/windPulseSeconds);
     const draw = (name,kind,alpha,pixels=1) => {
@@ -844,14 +887,44 @@ export function volumeGraphics(canvas) {
     gl.disable(gl.POLYGON_OFFSET_FILL);
     draw('buildings',8,1);
     gl.depthMask(false);
-    function traceClouds(image,preview,row,rows) {
-      traced=true;
+    function composite(image,warp,kind) {
+      // The resolve pass borrows three atlas units, keeping the WebGL 1
+      // eight-sampler limit. Restore them before tracing the next strip.
+      if (warp) {
+        const source=warp.source;
+        gl.uniformMatrix3fv(uniforms.oldAxes,false,warp.rotation);
+        gl.uniform3fv(uniforms.oldEye,warp.translation);
+        gl.uniform2fv(uniforms.oldLens,source.camera.lens);
+        gl.uniform2f(uniforms.oldTexel,.43/source.image.width,.43/source.image.height);
+        gl.uniform1f(uniforms.travel,warp.travel);
+        gl.uniform1f(uniforms.orbit,view.distance);
+        for (const [unit,texture] of [[1,image.range],[3,image.optical || image.range],
+          [4,source.image.cloud],[5,source.image.optical || source.image.range]]) {
+          gl.activeTexture(gl.TEXTURE0+unit);
+          gl.bindTexture(gl.TEXTURE_2D,texture);
+        }
+      }
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,image.cloud);
+      gl.uniform2f(uniforms.cloudTexel,.43/image.width,.43/image.height);
+      drawScreen(kind);
+      if (warp) {
+        for (let unit=3;unit<=5;unit++) {
+          gl.activeTexture(gl.TEXTURE0+unit);
+          gl.bindTexture(gl.TEXTURE_2D,atmosphereTextures[unit-2]);
+        }
+        gl.activeTexture(gl.TEXTURE0);
+      }
+    }
+    function traceClouds(image,preview,row,rows,snapshot=cloudView) {
+      const phase=preview ? null : cloudView.phase;
       gl.bindFramebuffer(gl.FRAMEBUFFER,image.frame);
       gl.viewport(0,0,image.width,image.height);
       gl.disable(gl.BLEND);
-      if (row===0) {
+      if (row===0 && phase!==2) {
+        if (mrt) gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,image.depth);
         gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,image.range,0);
+        gl.enable(gl.DEPTH_TEST);
         gl.depthMask(true);
         gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
         // Draw the opaque terrain into the distance image. The atmosphere ray
@@ -865,84 +938,154 @@ export function volumeGraphics(canvas) {
         }
         selectBand(bands[0]); draw('buildings',11,1);
         gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,image.cloud,0);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,null);
+        if (phase===1) {
+          gl.disable(gl.DEPTH_TEST);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,image.mask(),0);
+          gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
+          composite(previewTarget,cloudView.warp,14);
+        }
+        if (mrt) {
+          gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,image.optical,0);
+          gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
+        }
       }
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,image.range);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,profileTexture);
       gl.uniform1i(uniforms.basemap,0); gl.uniform1i(uniforms.outerBasemap,1);
-      const g={lon:view.lon,lat:view.lat,kx:KM_LAT*Math.cos(view.lat*rad)};
+      const pose=snapshot.pose || view;
+      if (pose!==view) projection(pose);
+      const g={lon:pose.lon,lat:pose.lat,kx:KM_LAT*Math.cos(pose.lat*rad)};
       geographicUV(uniforms.amountUV,g,overview.grid);
       geographicUV(uniforms.formUV,g,overview.styleGrid);
       gl.uniform2f(uniforms.kmPerRadian,g.kx/rad,KM_LAT/rad);
       gl.uniform1f(uniforms.focusLatitude,g.lat*rad);
       gl.uniform1f(uniforms.atmosphereTop,Math.min(24,overview.volumeTop/1000+.65));
       gl.uniform1i(uniforms.cloudPreview,preview);
-      gl.uniform3fv(uniforms.sun,cloudView.sun);
-      gl.uniform1f(uniforms.cloudLight,cloudView.light);
-      gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
+      gl.uniform3fv(uniforms.sun,snapshot.sun);
+      gl.uniform1f(uniforms.cloudLight,snapshot.light);
+      gl.depthMask(false);
+      gl.disable(gl.DEPTH_TEST);
+      if (mrt) {
+        gl.uniform1i(uniforms.cloudPass,phase || 0);
+        if (phase) {
+          gl.activeTexture(gl.TEXTURE8);
+          gl.bindTexture(gl.TEXTURE_2D,image.priority);
+          gl.uniform1i(uniforms.priorityMap,8);
+          gl.activeTexture(gl.TEXTURE0);
+        }
+      }
       // Keep the full viewport and fragment coordinates for every strip.
       gl.enable(gl.SCISSOR_TEST);
       gl.scissor(0,row,image.width,rows);
+      scheduler.begin(preview ? previewBudget : phase===1 ? repairBudget : detailBudget,image.width*rows);
       drawScreen(12,layers.clouds.opacity);
+      scheduler.end();
+      if (pose!==view) projection(view);
+      if (phase) {
+        gl.activeTexture(gl.TEXTURE8);
+        gl.bindTexture(gl.TEXTURE_2D,null);
+        gl.activeTexture(gl.TEXTURE0);
+      }
       gl.disable(gl.SCISSOR_TEST);
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
       gl.viewport(0,0,width,height);
     }
     let refiningClouds=false;
-    function refine(image,preview,budget) {
-      const rows=Math.min(image.height-cloudView.row,Math.max(1,Math.floor(budget/image.width)));
-      traceClouds(image,preview,cloudView.row,rows);
-      cloudView.row+=rows;
-      // Present complete passes only. A new view can discard a partial pass
-      // without ever displaying a seam or strips from the previous camera.
-      if (cloudView.row===image.height) {
-        cloudView.image=image;
-        cloudView.row=0;
-        cloudView.complete=!preview;
-      }
-    }
     function drawAtmosphere() {
       const w=Math.max(1,canvas.clientWidth), h=Math.max(1,canvas.clientHeight);
       const sun=view.sun ?? [0,0,1];
       const light=view.sun ? .48+.52*daylight : 1;
+      const style=[view.exaggeration,layers.clouds.density,layers.clouds.opacity,cloudRange,Boolean(view.sun)].join('/');
       const key=[terrainRevision,w,h,width,height,view.lon,view.lat,view.pitch,view.yaw,
-        view.focusHeight,view.distance,view.near,view.exaggeration,view.lens,
-        layers.clouds.density,layers.clouds.opacity,cloudRange,Boolean(view.sun)].join('/');
+        view.focusHeight,view.distance,view.near,view.lens,style].join('/');
       const now=performance.now();
+      const stale=frame=>frame.field!==overview || frame.style!==style ||
+        sun.some((v,i)=>Math.abs(v-frame.sun[i])>.004);
       if (cloudView?.key!==key || cloudView.field!==overview) {
-        adjustCloudBudget(previewBudget,now);
-        // Each new camera pose supersedes unfinished work immediately.
-        previewTarget=scaledTarget(previewTarget,w,h,previewBudget.pixels);
-        cloudView={key,field:overview,changed:now,row:0,image:previewTarget,complete:false,sun,light};
-        traceClouds(previewTarget,true,0,previewTarget.height);
-      }
-      if (now-cloudView.changed>=120) {
-        // The sun clock ticks every five seconds. Refresh lighting only
-        // after a visible angular change, retaining the resolved image.
-        if (cloudView.complete && sun.some((v,i)=>Math.abs(v-cloudView.sun[i])>.004)) {
-          detailTarget.relight();
-          cloudView.complete=false;
-          cloudView.sun=sun;
-          cloudView.light=light;
+        const camera=cloudCamera(view,width,height);
+        cloudView={key,style,field:overview,changed:now,row:0,complete:false,sun,light,camera};
+        // A return to the original pose needs no new integration at all.
+        if (anchor?.key===key && !stale(anchor)) cloudView.complete=true;
+        else {
+          for (const source of [anchor,bridge?.ready && bridge]) {
+            if (source?.field!==overview || source.style!==style ||
+                sun.some((v,i)=>Math.abs(v-source.sun[i])>.08)) continue;
+            const warp=transport(source.camera,camera);
+            if (warp && (mrt || warp.travel<.0001)) {
+              cloudView.warp={...warp,source};
+              break;
+            }
+          }
+          if (mrt && cloudView.warp && (cloudView.warp.travel<.0001 ||
+              cloudView.warp.travel<.28*view.distance)) cloudView.phase=1;
+          const guidePixels=cloudView.warp ? previewBudget.pixels : Math.max(24000,previewBudget.pixels);
+          previewTarget=scaledTarget(previewTarget,w,h,guidePixels);
+          traceClouds(previewTarget,true,0,previewTarget.height);
         }
-        if (cloudView.image===previewTarget && w*h>previewBudget.pixels*2) {
-          // Sharpen the view in a few frames while the full integration runs.
-          intermediateTarget=scaledTarget(intermediateTarget,w,h,previewBudget.pixels*4);
-          refine(intermediateTarget,true,previewBudget.pixels);
-        } else if (!cloudView.complete) {
-          adjustCloudBudget(detailBudget,now);
-          detailTarget=cloudTarget(detailTarget,w,h);
-          refine(detailTarget,false,detailBudget.pixels);
+      } else if (cloudView.complete && stale(cloudView)) {
+        // Keep the previous image visible until relighting has finished.
+        cloudView={...cloudView,complete:false,relight:true,phase:0,row:0,sun,light};
+      }
+      // A jump to a different part of the sky has no matching rays.
+      // Build one independent reference over several frames, even during
+      // continuous turns. Its terrain range and projection stay fixed.
+      const moving=now-cloudView.changed<32;
+      if (!cloudView.complete && !cloudView.warp && !cloudView.relight && w*h>80000) {
+        if (bridge?.field!==overview || bridge.style!==style || bridge.w!==w || bridge.h!==h ||
+            (bridge.ready && bridge.key!==key)) {
+          const image=scaledTarget(bridge?.image,w,h,Math.min(300000,w*h*.42));
+          bridge={...cloudView,w,h,image,pose:{...view},row:0};
+        }
+        if (!bridge.ready) {
+          const image=bridge.image;
+          const budget=previewBudget.pixels*(moving ? .45 : 1.);
+          const rows=Math.min(image.height-bridge.row,Math.max(1,Math.floor(budget/image.width)));
+          traceClouds(image,true,bridge.row,rows,bridge);
+          bridge.row+=rows;
+          if (bridge.row===image.height) {
+            bridge.ready=true;
+            if (bridge.key!==key) {
+              const warp=transport(bridge.camera,cloudView.camera);
+              if (warp && (mrt || warp.travel<.0001)) cloudView.warp={...warp,source:bridge};
+            }
+          }
+        }
+      } else if (bridge && cloudView.warp?.source!==bridge) {
+        disposeTarget(bridge.image);
+        bridge=null;
+      }
+      if (!cloudView.complete && !moving && (cloudView.warp || !bridge || bridge.ready)) {
+        detailTarget=cloudTarget(detailTarget,w,h);
+        const budget=cloudView.phase===1 ? repairBudget : detailBudget;
+        const rows=Math.min(h-cloudView.row,Math.max(1,Math.floor(budget.pixels/w)));
+        traceClouds(detailTarget,false,cloudView.row,rows);
+        cloudView.row+=rows;
+        if (cloudView.row===h && cloudView.phase===1) {
+          // The entire image is now current, with the newly exposed
+          // pixels integrated at full precision. Finish the other rays
+          // without feeding projected colour into a later camera move.
+          cloudView.row=0;
+          cloudView.phase=2;
+        } else if (cloudView.row===h) {
+          cloudView.complete=true;
+          cloudView.warp=null;
+          const previous=anchor?.image;
+          anchor={key,style,field:overview,sun:cloudView.sun,camera:cloudView.camera,image:detailTarget};
+          detailTarget=previous;
         }
       }
       refiningClouds=!cloudView.complete;
-      const image=cloudView.image;
-      const relighting=image===detailTarget && !cloudView.complete;
-      gl.uniform1i(uniforms.cloudPreview,image!==detailTarget);
+      const repaired=cloudView.phase===2 && !cloudView.complete;
+      const resolved=cloudView.complete || cloudView.relight || repaired;
+      const initial=bridge?.ready && bridge.key===key && !cloudView.warp;
+      const image=repaired ? detailTarget : resolved ? anchor.image : initial ? bridge.image : previewTarget;
+      const warp=!resolved && cloudView.warp;
+      gl.uniform1i(uniforms.cloudPreview,!resolved);
+      gl.uniform1i(uniforms.reuseCloud,Boolean(warp));
       gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,relighting ? image.spare : image.cloud);
-      gl.uniform2f(uniforms.cloudTexel,.43/image.width,.43/image.height);
-      drawScreen(13);
+      composite(image,warp,13);
       gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
       gl.enable(gl.DEPTH_TEST);
     }
@@ -970,10 +1113,6 @@ export function volumeGraphics(canvas) {
     }
     selectBand(bands[0]);
     draw('probe',0,.9);
-    if (traced && gl.fenceSync) {
-      const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
-      if (fence) fences.push(fence);
-    }
     return refiningClouds;
   }
   return { clear, upload, render, setBasemap };
