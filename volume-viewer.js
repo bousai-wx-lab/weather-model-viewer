@@ -1,12 +1,12 @@
 import { patternNames } from './volume-cloud-patterns.js?v=satellite-forms';
-import { cloudOverview, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=volume-start-v12';
-import { canvasGraphics } from './volume-canvas.js?v=volume-start-v12';
+import { cloudOverview, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-quality-v13';
+import { canvasGraphics } from './volume-canvas.js?v=cloud-quality-v13';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=volume-start-v12';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-quality-v13';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -167,7 +167,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   function mapStatus() {
     if (!scene) return;
     const status=[];
-    if (graphics?.software) status.push('軽量3D · WebGLを利用できないため地形・雲・風を簡略表示');
+    if (graphics?.software) status.push('WebGLを利用できないためCPUで描画。地形と風の本数を簡略化し、雲は段階的に精細化します。');
     if (scene.bands[0].imageryMissing) status.push('地図タイル未取得 · 簡易地図を表示');
     if (get('buildings').checked) {
       if (view.radius>sceneBuildingLimit) status.push('拡大すると建物を表示');
@@ -672,7 +672,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   function updateCameraReadout() {
     updateSun(); mapStatus();
     get('pace').options[0].text='自動（'+format(windPace())+'倍）';
-    get('scale').textContent='方位 '+(Math.round((360-view.yaw*deg%360)%360)%360)+'° · '+(view.pitch<0?'仰角 ':'俯角 ')+Math.round(Math.abs(view.pitch)*deg)+'° · 高さ ×'+view.exaggeration.toFixed(1);
+    scaleLabel();
     readout();
   }
   function cameraChanged() {
@@ -995,9 +995,18 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     cameraChanged();
   };
   get('close').onclick=()=>dialog.close();
+  let cloudProgress='';
+  function scaleLabel() {
+    get('scale').textContent='方位 '+(Math.round((360-view.yaw*deg%360)%360)%360)+'° · '+(view.pitch<0?'仰角 ':'俯角 ')+Math.round(Math.abs(view.pitch)*deg)+'° · 高さ ×'+view.exaggeration.toFixed(1)+(cloudProgress?' · '+cloudProgress:'');
+  }
+  function showCloudProgress(value) {
+    if (cloudProgress===value) return;
+    cloudProgress=value;
+    if (dialog.open && context && view) scaleLabel();
+  }
   function modelLabel() {
     get('model').textContent=context.label+(data?.interpolated?' · 上層は時間補間':'')+
-      (graphics?.software?' · 軽量3D':'');
+      (graphics?.software?' · CPU':' · WebGL');
   }
   // A context can be lost with the dialog open or while it is hidden.
   // Keep the camera and the loaded forecast, and rebuild only the graphics.
@@ -1006,7 +1015,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     if (graphics?.software) return;
     graphics=null;
     if (!dialog.open) return;
-    graphics=canvasGraphics(canvas);
+    graphics=canvasGraphics(canvas,refresh,showCloudProgress);
     modelLabel();
     if (data) rebuild();
   });
@@ -1021,7 +1030,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     readout(); legend(); refresh();
     message('風・気温・湿度の鉛直分布を読み込み中…');
     try {
-      graphics??=volumeGraphics(canvas) ?? canvasGraphics(canvas);
+      graphics??=volumeGraphics(canvas) ?? canvasGraphics(canvas,refresh,showCloudProgress);
       const interval=context.key==='msm' ? 3 : 6;
       const next=context.frames.find(({end})=>end>start && Date.parse(end)-Date.parse(start)<=interval*hour);
       const fields=await load(context.key,context.run,start,request.signal);

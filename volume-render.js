@@ -1,4 +1,4 @@
-import { gradientDirections } from './volume-clouds.js?v=volume-start-v12';
+import { gradientDirections } from './volume-clouds.js?v=cloud-quality-v13';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -516,9 +516,11 @@ function randomSource() {
 }
 
 export function volumeGraphics(canvas) {
-  const gl = canvas.getContext('webgl', { alpha: false, antialias: true })
-    ?? canvas.getContext('webgl', { alpha: false, antialias: false })
-    ?? canvas.getContext('webgl2', { alpha: false, antialias: false });
+  // At high pixel density the canvas already supersamples the CSS viewport.
+  const options = {alpha:false, antialias:(devicePixelRatio || 1) < 2};
+  const gl = canvas.getContext('webgl2',options)
+    ?? canvas.getContext('webgl',options)
+    ?? (options.antialias && canvas.getContext('webgl',{alpha:false,antialias:false}));
   if (!gl || gl.isContextLost()) return null;
   const program = gl.createProgram();
   for (const [type, source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
@@ -599,6 +601,7 @@ export function volumeGraphics(canvas) {
   }
   const textures = new Map();
   const anisotropy=gl.getExtension('EXT_texture_filter_anisotropic');
+  const maxAnisotropy=anisotropy && Math.min(8,gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
   function setBasemap(image, band=0) {
     const existing=textures.get(band);
     gl.activeTexture(gl.TEXTURE0);
@@ -614,7 +617,7 @@ export function volumeGraphics(canvas) {
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
-      if (anisotropy) gl.texParameterf(gl.TEXTURE_2D,anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+      if (anisotropy) gl.texParameterf(gl.TEXTURE_2D,anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,maxAnisotropy);
     }
     gl.generateMipmap(gl.TEXTURE_2D);
   }
@@ -628,17 +631,41 @@ export function volumeGraphics(canvas) {
   gl.bindBuffer(gl.ARRAY_BUFFER,screenTriangle);
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
   let previewTarget, intermediateTarget, detailTarget, cloudView, terrainRevision=0;
-  // Limit work per animation frame even on a large or high-DPI display.
-  let previewPixels=64000, slowFrames=0, fastFrames=0;
-  function adjustCloudBudget(interval) {
-    // Respond to sustained frame pressure, not isolated tile loads. Allow
-    // recovery when moving out of an expensive view inside a cloud.
-    slowFrames=interval>36 ? slowFrames+1 : 0;
-    fastFrames=interval<20 ? fastFrames+1 : 0;
-    if (slowFrames>=4 || fastFrames>=60) {
-      previewPixels=clamp(previewPixels*(slowFrames ? .5 : 2),16000,64000);
-      slowFrames=fastFrames=0;
+  // Allow CPU and GPU work to overlap without queuing a long list of
+  // obsolete camera positions. Never wait synchronously for a result.
+  const fences=[];
+  let blocked=false;
+  function gpuBusy() {
+    while (fences.length) {
+      const result=gl.clientWaitSync(fences[0],0,0);
+      if (result===gl.TIMEOUT_EXPIRED) {
+        if (fences.length<2) return false;
+        blocked=true;
+        return true;
+      }
+      gl.deleteSync(fences.shift());
     }
+    return false;
+  }
+  // Adapt both passes independently. The final pass only changes the
+  // number of rows per frame, never its resolution or integration steps.
+  const previewBudget={pixels:64000,slow:0,fast:0};
+  const detailBudget={pixels:12000,slow:0,fast:0};
+  let lastPass, lastTrace=0;
+  function adjustCloudBudget(budget,now) {
+    const interval=now-lastTrace;
+    const continuous=lastPass===budget && interval<500;
+    const slow=blocked || (continuous && interval>36);
+    budget.slow=slow ? budget.slow+1 : 0;
+    budget.fast=continuous && !slow && interval<21 ? budget.fast+1 : 0;
+    if (budget.slow>=2 || budget.fast>=30) {
+      const preview=budget===previewBudget;
+      budget.pixels=clamp(budget.pixels*(budget.slow ? .5 : 2),preview ? 16000 : 3000,preview ? 64000 : 18000);
+      budget.slow=budget.fast=0;
+    }
+    lastPass=budget;
+    lastTrace=now;
+    blocked=false;
   }
   function disposeTarget(target) {
     if (!target) return;
@@ -695,8 +722,11 @@ export function volumeGraphics(canvas) {
       disposeTarget(intermediateTarget);
       disposeTarget(detailTarget);
       previewTarget=intermediateTarget=detailTarget=null;
-      previewPixels=64000;
-      slowFrames=fastFrames=0;
+      while (fences.length) gl.deleteSync(fences.pop());
+      blocked=false;
+      lastPass=null;
+      Object.assign(previewBudget,{pixels:64000,slow:0,fast:0});
+      Object.assign(detailBudget,{pixels:12000,slow:0,fast:0});
       if (directionsTexture) gl.deleteTexture(directionsTexture);
       directionsTexture=null;
     }
@@ -718,6 +748,8 @@ export function volumeGraphics(canvas) {
     buffers.set(name,batch);
   }
   function render(view, grid, layers, clock, bands, windClock, lineClock, overview) {
+    if (gpuBusy()) return true;
+    let traced=false;
     const ratio = Math.min(devicePixelRatio || 1, 2);
     const width = Math.max(1,Math.round(canvas.clientWidth * ratio));
     const height = Math.max(1,Math.round(canvas.clientHeight * ratio));
@@ -813,6 +845,7 @@ export function volumeGraphics(canvas) {
     draw('buildings',8,1);
     gl.depthMask(false);
     function traceClouds(image,preview,row,rows) {
+      traced=true;
       gl.bindFramebuffer(gl.FRAMEBUFFER,image.frame);
       gl.viewport(0,0,image.width,image.height);
       gl.disable(gl.BLEND);
@@ -876,13 +909,11 @@ export function volumeGraphics(canvas) {
         layers.clouds.density,layers.clouds.opacity,cloudRange,Boolean(view.sun)].join('/');
       const now=performance.now();
       if (cloudView?.key!==key || cloudView.field!==overview) {
-        if (cloudView?.moving) adjustCloudBudget(now-cloudView.changed);
+        adjustCloudBudget(previewBudget,now);
         // Each new camera pose supersedes unfinished work immediately.
-        previewTarget=scaledTarget(previewTarget,w,h,previewPixels);
-        cloudView={key,field:overview,changed:now,moving:true,row:0,image:previewTarget,complete:false,sun,light};
+        previewTarget=scaledTarget(previewTarget,w,h,previewBudget.pixels);
+        cloudView={key,field:overview,changed:now,row:0,image:previewTarget,complete:false,sun,light};
         traceClouds(previewTarget,true,0,previewTarget.height);
-      } else {
-        cloudView.moving=false;
       }
       if (now-cloudView.changed>=120) {
         // The sun clock ticks every five seconds. Refresh lighting only
@@ -893,13 +924,14 @@ export function volumeGraphics(canvas) {
           cloudView.sun=sun;
           cloudView.light=light;
         }
-        if (cloudView.image===previewTarget && w*h>previewPixels*2) {
+        if (cloudView.image===previewTarget && w*h>previewBudget.pixels*2) {
           // Sharpen the view in a few frames while the full integration runs.
-          intermediateTarget=scaledTarget(intermediateTarget,w,h,previewPixels*4);
-          refine(intermediateTarget,true,previewPixels);
+          intermediateTarget=scaledTarget(intermediateTarget,w,h,previewBudget.pixels*4);
+          refine(intermediateTarget,true,previewBudget.pixels);
         } else if (!cloudView.complete) {
+          adjustCloudBudget(detailBudget,now);
           detailTarget=cloudTarget(detailTarget,w,h);
-          refine(detailTarget,false,Math.min(18000,previewPixels*.4));
+          refine(detailTarget,false,detailBudget.pixels);
         }
       }
       refiningClouds=!cloudView.complete;
@@ -938,6 +970,10 @@ export function volumeGraphics(canvas) {
     }
     selectBand(bands[0]);
     draw('probe',0,.9);
+    if (traced && gl.fenceSync) {
+      const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+      if (fence) fences.push(fence);
+    }
     return refiningClouds;
   }
   return { clear, upload, render, setBasemap };
