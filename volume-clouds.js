@@ -709,7 +709,7 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
 // neighbourhood. Do not make a cloud per profile. Isolated moist patches
 // have less backing than a saturated shield with the same central humidity.
 // Only the shape controls change: no transfer of condensate into dry gaps.
-function cloudEnvironment(weather,bounds,volume,width,height,kmX,kmY) {
+async function cloudEnvironment(weather,bounds,volume,width,height,kmX,kmY,current) {
   const stride=4*width*atlasSide;
   const neighbours=[];
   const radius=Math.max(38,1.6*Math.max(kmX,kmY));
@@ -721,7 +721,13 @@ function cloudEnvironment(weather,bounds,volume,width,height,kmX,kmY) {
   }
   // Read each input plane before writing its neighbourhood estimate.
   const wet=new Uint8Array(width*height),lift=new Uint8Array(width*height);
+  let slice=performance.now();
   for (let k=0;k<altitudeBins;k++) {
+    if (performance.now()-slice>8) {
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if (!current()) return;
+      slice=performance.now();
+    }
     const tile=(k>>3)*height*stride+(k%atlasSide)*4*width;
     for (let y=0;y<height;y++) for (let x=0;x<width;x++) {
       const i=tile+y*stride+x*4;
@@ -788,7 +794,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
   const lightRain=new Uint8Array(cells);
   let slice=performance.now();
   for (let y=0;y<height;y++) {
-    if (performance.now()-slice>16) {
+    if (performance.now()-slice>8) {
       await new Promise(resolve=>setTimeout(resolve,0));
       if (!current()) return null;
       slice=performance.now();
@@ -834,7 +840,8 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
     field.dy*strideY,width,height];
   const kmX=styleGrid[2]*KM_LAT*Math.cos((field.south+field.dy*(field.ny-1)/2)*Math.PI/180);
   const kmY=styleGrid[3]*KM_LAT;
-  cloudEnvironment(weather,bounds,volume,width,height,kmX,kmY);
+  await cloudEnvironment(weather,bounds,volume,width,height,kmX,kmY,current);
+  if (!current()) return null;
   // Trace existing upper cloud upstream to a deep raining core. Preserve
   // holes: a dry gap interrupts the link to the convective source.
   if (cores.some(Boolean)) {
@@ -863,7 +870,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
   const bands=Object.values(covers);
   const native=grid.every((value,i)=>value===fieldGrid[i]);
   for (let j=0;j<grid[5];j++) {
-    if (performance.now()-slice>16) {
+    if (performance.now()-slice>8) {
       await new Promise(resolve=>setTimeout(resolve,0));
       if (!current()) return null;
       slice=performance.now();

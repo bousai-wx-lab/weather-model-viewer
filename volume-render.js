@@ -1,4 +1,4 @@
-import { gradientDirections } from './volume-clouds.js?v=cloud-volume-v10';
+import { gradientDirections } from './volume-clouds.js?v=cloud-motion-v11';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -96,6 +96,7 @@ uniform sampler2D gradients, cloudAmount, overviewForm, overviewOptics, cloudWea
 uniform vec4 amountUV, formUV, worldUV;
 uniform vec2 amountSize, cloudTexel;
 uniform float solarLight, cloudLight, cloudDetail;
+uniform bool cloudPreview;
 uniform vec3 sun;
 
 // All atlases share the same geographic grid and nonlinear height bins.
@@ -358,14 +359,21 @@ vec4 atmosphericRay(vec2 ndc) {
   // at a fixed range leaves sparse, noisy samples under distant clouds.
   float span=(stop-start)*metric;
   float growthRate=.008+.003*smoothstep(50.,230.,span)+.007*smoothstep(220.,1250.,span);
-  const int steps=352;
-  for (int i=0;i<steps;i++) {
+  // For the moving view, distribute fewer samples over the entire ray.
+  // Keep the density field, physical path length and terrain clipping.
+  float steps=cloudPreview ? 64. : 352.;
+  for (int i=0;i<352;i++) {
+    if (float(i)>=steps) break;
     float remaining=stop-t0;
     if (remaining<=0.) break;
     float s=(t0-start)*metric;
     float ideal=(minStep+growthRate*s)/metric;
-    float share=remaining/float(steps-i);
+    float share=remaining/(steps-float(i));
     float stepSize=min(remaining,mix(min(ideal,max(.14/metric,share)),share,smoothstep(301.,347.,float(i))));
+    if (cloudPreview) {
+      float bias=smoothstep(8.,100.,span)*(1.-smoothstep(0.,52.,float(i)));
+      stepSize=share*(1.-.68*bias);
+    }
     // Integrate short segments at their midpoints. Decouple errors in
     // long segments without randomising the same ray anew on each frame.
     float jitter=smoothstep(.22,1.85,stepSize*metric);
@@ -402,7 +410,8 @@ vec4 atmosphericRay(vec2 ndc) {
     float loss=1.-exp(-path*sampleValue.x*cloudDetail*alpha);
     vec3 albedo=sampleValue.y*vec3(.94,.965,1.);
     if (solarLight>.5 && sun.z>0. && sampleValue.x>.035) {
-      float solar=sunTransmission(styleUV,uv,z,focusLatitude+d.y,sampleValue.x);
+      float solar=cloudPreview ? exp(-.68*1.09*sampleValue.x)
+        : sunTransmission(styleUV,uv,z,focusLatitude+d.y,sampleValue.x);
       float warm=smoothstep(.12,.6,sun.z);
       vec3 direct=mix(vec3(1.,.82,.63),vec3(1.,.986,.94),warm);
       vec3 diffuse=sampleValue.y*vec3(.616,.682,.768);
@@ -425,6 +434,7 @@ void main() {
     vec2 p=uv*.5+.5, a=cloudTexel, b=vec2(a.x,-a.y);
     vec4 centre=.25*(texture2D(basemap,p+a)+texture2D(basemap,p-a)
       +texture2D(basemap,p+b)+texture2D(basemap,p-b));
+    if (cloudPreview) { gl_FragColor=centre; return; }
     vec2 x=vec2(3.35*a.x,0.),y=vec2(0.,3.35*a.y);
     vec4 l=texture2D(basemap,p-x),r=texture2D(basemap,p+x);
     vec4 u=texture2D(basemap,p+y),d=texture2D(basemap,p-y);
@@ -521,7 +531,7 @@ export function volumeGraphics(canvas) {
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error('3D描画を初期化できません。');
   gl.useProgram(program);
   const attrs = ['position','color','extra','symbol','auxiliary'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','cloudLight','cloudDetail','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','amountUV','amountSize','cloudTexel','formUV','profileSize','kmPerRadian','focusLatitude','atmosphereTop','cloudRange']
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','cloudLight','cloudDetail','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','amountUV','amountSize','cloudTexel','formUV','profileSize','kmPerRadian','focusLatitude','atmosphereTop','cloudRange','cloudPreview']
     .map(k => [k,gl.getUniformLocation(program,k)]));
   let directionsTexture;
   function bindGradients() {
@@ -608,16 +618,28 @@ export function volumeGraphics(canvas) {
   const screenTriangle=gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER,screenTriangle);
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
-  let target,terrainRevision=0;
-  function disposeTarget() {
+  let previewTarget, intermediateTarget, detailTarget, cloudView, terrainRevision=0;
+  // Limit work per animation frame even on a large or high-DPI display.
+  let previewPixels=64000, slowFrames=0, fastFrames=0;
+  function adjustCloudBudget(interval) {
+    // Respond to sustained frame pressure, not isolated tile loads. Allow
+    // recovery when moving out of an expensive view inside a cloud.
+    slowFrames=interval>36 ? slowFrames+1 : 0;
+    fastFrames=interval<20 ? fastFrames+1 : 0;
+    if (slowFrames>=4 || fastFrames>=60) {
+      previewPixels=clamp(previewPixels*(slowFrames ? .5 : 2),16000,64000);
+      slowFrames=fastFrames=0;
+    }
+  }
+  function disposeTarget(target) {
     if (!target) return;
     gl.deleteTexture(target.range); gl.deleteTexture(target.cloud);
+    if (target.spare) gl.deleteTexture(target.spare);
     gl.deleteRenderbuffer(target.depth); gl.deleteFramebuffer(target.frame);
-    target=null;
   }
-  function cloudTarget(width,height) {
+  function cloudTarget(target,width,height) {
     if (target?.width===width && target.height===height) return target;
-    disposeTarget();
+    disposeTarget(target);
     function image(filter) {
       const texture=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D,texture);
@@ -632,8 +654,21 @@ export function volumeGraphics(canvas) {
     const depth=gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER,depth);
     gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,width,height);
-    target={width,height,range:image(gl.NEAREST),cloud:image(gl.LINEAR),frame:gl.createFramebuffer(),depth,key:''};
-    return target;
+    return {
+      width,height,range:image(gl.NEAREST),cloud:image(gl.LINEAR),frame:gl.createFramebuffer(),depth,
+      relight() {
+        // Only allocate a second colour texture if the sun has moved
+        // while the camera stayed still. Never show a partially lit frame.
+        gl.activeTexture(gl.TEXTURE0);
+        const next=this.spare ?? image(gl.LINEAR);
+        this.spare=this.cloud;
+        this.cloud=next;
+      }
+    };
+  }
+  function scaledTarget(target,width,height,budget) {
+    const scale=Math.min(1,Math.sqrt(budget/(width*height)));
+    return cloudTarget(target,Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(height*scale)));
   }
   function drawScreen(kind,opacity=1) {
     for (const attr of attrs) gl.disableVertexAttribArray(attr);
@@ -644,8 +679,14 @@ export function volumeGraphics(canvas) {
     gl.drawArrays(gl.TRIANGLES,0,3);
   }
   function clear(close=false) {
+    cloudView=null;
     if (close) {
-      disposeTarget();
+      disposeTarget(previewTarget);
+      disposeTarget(intermediateTarget);
+      disposeTarget(detailTarget);
+      previewTarget=intermediateTarget=detailTarget=null;
+      previewPixels=64000;
+      slowFrames=fastFrames=0;
       if (directionsTexture) gl.deleteTexture(directionsTexture);
       directionsTexture=null;
     }
@@ -682,7 +723,6 @@ export function volumeGraphics(canvas) {
     gl.uniform1f(uniforms.cloudRange,cloudRange);
     if (layers.clouds.on) {
       bindGradients();
-      gl.uniform1f(uniforms.cloudLight,view.sun ? .48+.52*daylight : 1);
       gl.uniform1f(uniforms.cloudDetail,layers.clouds.density);
     }
     gl.enable(gl.DEPTH_TEST);
@@ -762,16 +802,14 @@ export function volumeGraphics(canvas) {
     gl.disable(gl.POLYGON_OFFSET_FILL);
     draw('buildings',8,1);
     gl.depthMask(false);
-    function drawAtmosphere() {
-      const image=cloudTarget(canvas.clientWidth,canvas.clientHeight);
-      const key=[terrainRevision,view.lon,view.lat,view.pitch,view.yaw,view.focusHeight,view.distance,view.near,
-        view.exaggeration,view.lens,layers.clouds.density,layers.clouds.opacity,cloudRange,...(view.sun??[])].join('/');
-      if (image.key!==key || image.field!==overview) {
-        gl.bindFramebuffer(gl.FRAMEBUFFER,image.frame);
+    function traceClouds(image,preview,row,rows) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER,image.frame);
+      gl.viewport(0,0,image.width,image.height);
+      gl.disable(gl.BLEND);
+      if (row===0) {
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,image.depth);
         gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,image.range,0);
-        gl.viewport(0,0,image.width,image.height);
-        gl.disable(gl.BLEND); gl.depthMask(true);
+        gl.depthMask(true);
         gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
         // Draw the opaque terrain into the distance image. The atmosphere ray
         // then stops at the actual mountain/building surface or exits into sky.
@@ -784,25 +822,83 @@ export function volumeGraphics(canvas) {
         }
         selectBand(bands[0]); draw('buildings',11,1);
         gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,image.cloud,0);
-        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,image.range);
-        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,profileTexture);
-        gl.uniform1i(uniforms.basemap,0); gl.uniform1i(uniforms.outerBasemap,1);
-        const g={lon:view.lon,lat:view.lat,kx:KM_LAT*Math.cos(view.lat*rad)};
-        geographicUV(uniforms.amountUV,g,overview.grid);
-        geographicUV(uniforms.formUV,g,overview.styleGrid);
-        gl.uniform2f(uniforms.kmPerRadian,g.kx/rad,KM_LAT/rad);
-        gl.uniform1f(uniforms.focusLatitude,g.lat*rad);
-        gl.uniform1f(uniforms.atmosphereTop,Math.min(24,overview.volumeTop/1000+.65));
-        gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
-        drawScreen(12,layers.clouds.opacity);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-        gl.viewport(0,0,width,height);
-        image.key=key; image.field=overview;
       }
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,image.range);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,profileTexture);
+      gl.uniform1i(uniforms.basemap,0); gl.uniform1i(uniforms.outerBasemap,1);
+      const g={lon:view.lon,lat:view.lat,kx:KM_LAT*Math.cos(view.lat*rad)};
+      geographicUV(uniforms.amountUV,g,overview.grid);
+      geographicUV(uniforms.formUV,g,overview.styleGrid);
+      gl.uniform2f(uniforms.kmPerRadian,g.kx/rad,KM_LAT/rad);
+      gl.uniform1f(uniforms.focusLatitude,g.lat*rad);
+      gl.uniform1f(uniforms.atmosphereTop,Math.min(24,overview.volumeTop/1000+.65));
+      gl.uniform1i(uniforms.cloudPreview,preview);
+      gl.uniform3fv(uniforms.sun,cloudView.sun);
+      gl.uniform1f(uniforms.cloudLight,cloudView.light);
+      gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
+      // Keep the full viewport and fragment coordinates for every strip.
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0,row,image.width,rows);
+      drawScreen(12,layers.clouds.opacity);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      gl.viewport(0,0,width,height);
+    }
+    let refiningClouds=false;
+    function refine(image,preview,budget) {
+      const rows=Math.min(image.height-cloudView.row,Math.max(1,Math.floor(budget/image.width)));
+      traceClouds(image,preview,cloudView.row,rows);
+      cloudView.row+=rows;
+      // Present complete passes only. A new view can discard a partial pass
+      // without ever displaying a seam or strips from the previous camera.
+      if (cloudView.row===image.height) {
+        cloudView.image=image;
+        cloudView.row=0;
+        cloudView.complete=!preview;
+      }
+    }
+    function drawAtmosphere() {
+      const w=Math.max(1,canvas.clientWidth), h=Math.max(1,canvas.clientHeight);
+      const sun=view.sun ?? [0,0,1];
+      const light=view.sun ? .48+.52*daylight : 1;
+      const key=[terrainRevision,w,h,width,height,view.lon,view.lat,view.pitch,view.yaw,
+        view.focusHeight,view.distance,view.near,view.exaggeration,view.lens,
+        layers.clouds.density,layers.clouds.opacity,cloudRange,Boolean(view.sun)].join('/');
+      const now=performance.now();
+      if (cloudView?.key!==key || cloudView.field!==overview) {
+        if (cloudView?.moving) adjustCloudBudget(now-cloudView.changed);
+        // Each new camera pose supersedes unfinished work immediately.
+        previewTarget=scaledTarget(previewTarget,w,h,previewPixels);
+        cloudView={key,field:overview,changed:now,moving:true,row:0,image:previewTarget,complete:false,sun,light};
+        traceClouds(previewTarget,true,0,previewTarget.height);
+      } else {
+        cloudView.moving=false;
+      }
+      if (now-cloudView.changed>=120) {
+        // The sun clock ticks every five seconds. Refresh lighting only
+        // after a visible angular change, retaining the resolved image.
+        if (cloudView.complete && sun.some((v,i)=>Math.abs(v-cloudView.sun[i])>.004)) {
+          detailTarget.relight();
+          cloudView.complete=false;
+          cloudView.sun=sun;
+          cloudView.light=light;
+        }
+        if (cloudView.image===previewTarget && w*h>previewPixels*2) {
+          // Sharpen the view in a few frames while the full integration runs.
+          intermediateTarget=scaledTarget(intermediateTarget,w,h,previewPixels*4);
+          refine(intermediateTarget,true,previewPixels);
+        } else if (!cloudView.complete) {
+          detailTarget=cloudTarget(detailTarget,w,h);
+          refine(detailTarget,false,Math.min(18000,previewPixels*.4));
+        }
+      }
+      refiningClouds=!cloudView.complete;
+      const image=cloudView.image;
+      const relighting=image===detailTarget && !cloudView.complete;
+      gl.uniform1i(uniforms.cloudPreview,image!==detailTarget);
       gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,image.cloud);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,relighting ? image.spare : image.cloud);
       gl.uniform2f(uniforms.cloudTexel,.43/image.width,.43/image.height);
       drawScreen(13);
       gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
@@ -832,6 +928,7 @@ export function volumeGraphics(canvas) {
     }
     selectBand(bands[0]);
     draw('probe',0,.9);
+    return refiningClouds;
   }
   return { clear, upload, render, setBasemap };
 }

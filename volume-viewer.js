@@ -1,11 +1,11 @@
 import { patternNames } from './volume-cloud-patterns.js?v=satellite-forms';
-import { cloudOverview, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-volume-v10';
+import { cloudOverview, coverKeys, estimateClouds, surfaceLcl } from './volume-clouds.js?v=cloud-motion-v11';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
 import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-volume-v10';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-motion-v11';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -251,8 +251,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
 
   function render() {
     if (dialog.open && graphics) {
-      graphics.render(view,grid,layers,elapsed,scene?.bands,windClock,
+      const refiningClouds=graphics.render(view,grid,layers,elapsed,scene?.bands,windClock,
         layers.wind.lineSpeed && !reduceMotion.matches ? lineClock : null,data?.overview);
+      if (refiningClouds) redraw=true;
       if (scene) places.draw(view);
     }
   }
@@ -279,7 +280,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       } else last=0;
       render();
     }
-    if (movingWeather) animation=requestAnimationFrame(animate);
+    if (movingWeather || redraw) animation=requestAnimationFrame(animate);
   }
   function refresh() {
     redraw=true;
