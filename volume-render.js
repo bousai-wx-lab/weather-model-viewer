@@ -1,7 +1,7 @@
-import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cirrus-wisps-v20';
-import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cirrus-wisps-v20';
+import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-streets-v21';
+import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-streets-v21';
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
-import { gradientDirections } from './volume-clouds.js?v=cirrus-wisps-v20';
+import { gradientDirections } from './volume-clouds.js?v=cloud-streets-v21';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -207,6 +207,11 @@ vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   float rooted=tower.b*smoothstep(-.05,.17,level)*(1.-smoothstep(.76,1.05,level));
   float focused=smoothstep(.035,.64,regime);
   float growth=clamp(max(focused,rooted)*(.1+.90*lift)*(.29+.71*wet)*(1.-.83*ice),0.,1.);
+  // Keep the broad canopy continuous while retaining a local moist plume.
+  float peak=smoothstep(.08,.64,max(focused,rooted))*smoothstep(.035,.52,lift)
+    *smoothstep(.13,.72,wet)*(1.-ice);
+  float streets=smoothstep(.025,.58,rolls);
+  float puffs=max(peak,streets);
   // Broad wet shields tend to merge aloft. Protrusions are local to the
   // supported updraft, and fade into the spreading ice canopy.
   float canopy=smoothstep(.64,.98,h)*max(ice,tower.a);
@@ -223,6 +228,13 @@ vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   vec2 q=p+4.*cloudPatch.wx+3.*belt.xw;
   vec4 bank=field3(vec3(m2*q*.041,z*.157));
   vec4 plume=field3(vec3(m3*(q+bank.wy*1.45)*.107,z*.267+bank.x*.15));
+  // Broaden the head of a sheared updraft slightly back toward its
+  // source. Use the cloud-base-relative wind, never absolute wind speed.
+  float lean=peak*smoothstep(.24,.68,shear)*smoothstep(.15,.80,h);
+  if (lean>.01) {
+    vec4 trail=field3(vec3(m3*(q+bank.wy*1.45+drift)*.107,z*.267+bank.x*.15));
+    plume=mix(plume,trail,.32*lean);
+  }
   vec2 ragged=p+cloudPatch.wx*1.72+bank.wy*.64+plume.yw*.33;
   // Resolve the turnover of a lobe within a moist layer. Vary the
   // displacement in three dimensions before adding the smaller edges.
@@ -252,6 +264,10 @@ vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   float shallow=(1.-smoothstep(2.,5.,z))*smoothstep(.17,.78,wet)*(1.-sheet);
   float cellular=clamp(.23+.62*activeLift+.36*broken+.46*activity+.48*shallow,0.,1.)
     *(1.-.89*ice)*(1.-.71*sheet)*(1.-.44*coherence);
+  cellular=mix(cellular,1.,puffs);
+  // Resolve the smaller wind-aligned cells on each ray. Do not bake
+  // narrow filaments into widely spaced samples of the regional volume.
+  stretch*=1.-.87*puffs;
   if (stretch>.005) {
     float sector=atan(orient.y,orient.x)*1.90985932;
     float j=floor(sector);
@@ -273,14 +289,14 @@ vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   float occupancy=cover+.12*(wet-.5)-.12*activeLift
     +(.52+1.21*cellular+.28*stretch)*structure+frayed*.16*detail;
   float pockets=smoothstep(.13+.15*broken,.69-.08*broken,occupancy);
-  float occupied=mix(1.,pockets,clamp(.12+.82*cellular+.22*broken,0.,1.));
+  float occupied=mix(1.,pockets,clamp(.12+.82*cellular+.22*broken,0.,1.)*(1.-.72*puffs));
 
   // Let the interior protrude in rising cores. Keep stretched margins
   // thin and smooth in three dimensions, including from underneath.
   float boil=.24+.31*broken+.28*activeLift+.21*plumeWeight;
   float billow=cellular*(.41*core+boil*(.49*lobe.w+.25*eddy.w+.19*small)+.064*edge.w);
   float rise=clamp(.46+.87*structure+1.14*billow+.23*activity,0.,1.);
-  float relief=.095+.12*(1.-cover)+cellular*(.46+.22*activeLift);
+  float relief=.095+.12*(1.-cover)+cellular*(.46+.22*activeLift)*(1.-.52*streets);
   float cap=rise*rise*(3.-2.*rise);
   float top=1.-relief*(1.-cap)-.048*cellular*(.55-edge.w);
   top+=.14*frayed*(curl.w+.75*edge.w);
@@ -290,12 +306,18 @@ vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   float crown=1.-smoothstep(top-.14,top+.04,height+(.022*edge.w+.023*curl.w+.025*eddy.w)*cellular);
   float cloud=occupied*mix(.025+.095*thin,1.,base)*crown;
   if (cloud<=0.) return vec4(0.);
-  // The profile already contains layer cover and condensate. Partially
-  // compensate for fractional area here; apply total cover at the native
-  // resolution during integration, without dividing by tiny fractions.
   float body=cloud*max(.12,1.+(.73+.71*cellular+.38*stretch)*structure+.46*billow);
   float opacity=mix(.52+.34*wet+.83*activity+.79*thin+.40*broken,.49+.29*thin,ice);
-  float sigma=mass/(.36+.64*layerCover)*body*opacity;
+  // The profile contains layer fraction. Where humid shallow air
+  // supports broken cloud, recover the in-cloud value before applying
+  // the surface fraction once along the ray. Bound sparse dry fringes.
+  float low=(1.-smoothstep(2.6,4.6,z))*smoothstep(.08,.56,wet)*(1.-ice);
+  float patchy=low*(1.-smoothstep(.50,.91,layerCover))*(1.-.66*sheet);
+  float compensate=max(patchy,puffs);
+  // A thin lower deck can share a column with much more extensive ice.
+  // Only recover the portion of cover common to both factors.
+  float fraction=mix(.36+.64*layerCover,max(.13,max(total,layerCover)),compensate);
+  float sigma=mass/fraction*body*opacity*(1.+thin*(.82*patchy+.92*streets+.38*peak));
   sigma/=1.+sigma*(.26-.14*activity);
   // Local optical slope under the sun, in the unstretched air.
   float overburden=max(0.,top-height)*min(depth,2.6)*occupied;
@@ -307,7 +329,8 @@ vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   float edgeLight=cellular*(1.-.79*canopy)*(.48+.52*plumeWeight);
   scatter+=.18*structure+.081*billow+.045*small*cellular;
   scatter+=edgeLight*(.152*small+.079*eddy.w-rim*(.44+.46*activeLift));
-  return vec4(sigma,clamp(scatter,.38,1.08),cellular,sigma*coverWeight(total));
+  float cells=max(.47*cellular,puffs);
+  return vec4(sigma,clamp(scatter+.055*puffs,.38,1.08),cells,sigma*coverWeight(total));
 }
 // Sample sunward extinction from this same field in physical kilometres.
 // The broad overhead light term covers the more distant layers.
@@ -344,7 +367,9 @@ vec4 bakeVoxel(vec2 p) {
     vec3 lit=diffuse+direct*(.064+.401*solar)*(.17+.83*sampleValue.y);
     albedo=mix(albedo,lit,smoothstep(0.,.15,incident.z)*smoothstep(.035,.31,sampleValue.w));
   }
-  float code=sqrt(sampleValue.x/(4.+sampleValue.x));
+  // A finite slope at clear edges limits losses when a short wet
+  // interval meets empty space on the coarser volume grids.
+  float code=(sqrt(sampleValue.x+.0144)-.12)/2.8;
   // Daylight and sunset tints lie close to the red-blue line. Carry
   // cellularity in G so the fine-scale ray detail follows the 3D layer.
   return vec4(.8*albedo.r,sampleValue.z,.8*albedo.b,1.)*code;
@@ -371,7 +396,11 @@ void main() {
       vec2 slope=max(abs(a.ga-b.ga),abs(d.ga-e.ga));
       float flatness=1.-smoothstep(.035,.15,max(slope.x,slope.y));
       vec4 mean=.25*(a+b+d+e);
-      c=mix(c,mean,.68*flatness*(1.-smoothstep(.025,.11,abs(c.a-mean.a))));
+      // A single extreme sample with four similar neighbours is more
+      // likely to be a missed interval than a gap or a bright cloud edge.
+      float spread=max(max(a.a,b.a),max(d.a,e.a))-min(min(a.a,b.a),min(d.a,e.a));
+      float isolated=smoothstep(spread+.035,spread+.13,abs(c.a-mean.a));
+      c=mix(c,mean,max(.68*flatness*(1.-smoothstep(.025,.11,abs(c.a-mean.a))),.56*isolated));
     }
     gl_FragColor=c;
     return;
@@ -833,7 +862,7 @@ function createRenderer(gl,notify) {
         gl.depthMask(false);
         for (const attr of attrs) gl.disableVertexAttribArray(attr);
         if (!refiningClouds) scheduler.begin(null,image.width*image.height);
-        field.draw(view,image,style,top,light,program,atmosphereTextures[1],atmosphereTextures[5]);
+        field.draw(view,image,style,top,light,program,atmosphereTextures[1],atmosphereTextures[2],atmosphereTextures[5]);
         if (!refiningClouds) scheduler.end();
         gl.bindFramebuffer(gl.FRAMEBUFFER,null);
         gl.viewport(0,0,width,height);

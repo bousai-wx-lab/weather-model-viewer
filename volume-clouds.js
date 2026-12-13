@@ -1,4 +1,4 @@
-import { columnPatterns, oceanGrid, organisedShields, patternNames, stormEnvironment } from './volume-cloud-patterns.js?v=satellite-forms';
+import { columnPatterns, oceanGrid, organisedShields, patternNames, stormEnvironment } from './volume-cloud-patterns.js?v=cloud-streets-v21';
 // Diagnostic envelopes in metres above sea level. A gap in the model profile
 // ends an envelope. Texture inside the envelope represents unresolved structure.
 import { gridSample } from './layers.js?v=gsm-native-times';
@@ -518,7 +518,7 @@ function cappedRoll(part,column) {
       const u=Math.atan2(meanV,meanU)*2,v=Math.atan2(dv,du)*2;
       const x=(1-w)*Math.cos(u)+w*Math.cos(v),y=(1-w)*Math.sin(u)+w*Math.sin(v);
       const weight=gain*(.60+.38*shear);
-      return {x:x*weight,y:y*weight,depth};
+      return {x:x*weight,y:y*weight,weight:Math.hypot(x,y)*weight};
     }
     if (b.temperature>a.temperature+.25) break;
     if (!start) start=b;
@@ -530,6 +530,47 @@ function cappedRoll(part,column) {
     }
   }
   return null;
+}
+
+// An individual roll need not be resolved by the pressure-level omega.
+// Use the mixed layer feeding the cloud as well as the cloudy interval:
+// a shallow deck may lie entirely between two pressure surfaces.
+function streetAxis(part,column) {
+  if (part.band!==0 || part.fog || part.wave || part.uncertain || part.type===Ns ||
+      !(part.moist>.15) || part.ceiling-column.height>4000) return null;
+  const top=part.top, base=Math.max(column.height+100,part.base-450);
+  const depth=top-base;
+  if (depth<200 || column.profile.some((p,i)=>i && p.gapBelow &&
+      p.height>base && column.profile[i-1].height<top)) return null;
+  const lapse=(atHeight(column,base,'temperature')-atHeight(column,top,'temperature'))*1000/depth;
+  const u=atHeight(column,base,'u'), v=atHeight(column,base,'v');
+  const a=atHeight(column,top,'u'), b=atHeight(column,top,'v');
+  // Include turns between the endpoints. A veering wind can bend a
+  // plume even when it cannot sustain parallel rolls through the layer.
+  let x=0,y=0,path=0,lastZ=base,lastU=u,lastV=v,turn=1;
+  const startSpeed=Math.hypot(u,v);
+  for (const level of column.profile) {
+    if (level.height<=base) continue;
+    const end=level.height>=top;
+    const z=end ? top : level.height,du=end ? a : level.u,dv=end ? b : level.v;
+    x+=(du+lastU)*.5*(z-lastZ); y+=(dv+lastV)*.5*(z-lastZ);
+    path+=Math.hypot(du-lastU,dv-lastV);
+    turn=Math.min(turn,(u*du+v*dv)/Math.max(.01,startSpeed*Math.hypot(du,dv)));
+    lastZ=z; lastU=du; lastV=dv;
+    if (end) break;
+  }
+  const speed=Math.hypot(x,y)/depth;
+  if (!Number.isFinite(lapse+speed+turn+path) || lastZ<top) return null;
+  const delta=Math.hypot(a-u,b-v), shear=delta*1000/depth;
+  const aligned=clamp((delta/Math.max(.01,path)-.35)/.55,0,1);
+  const mixing=clamp((lapse-3.3)/3.6,0,1)*clamp((part.moist-.15)/.39,0,1);
+  const flow=clamp((speed-4)/7,0,1)*clamp((turn-.75)/.21,0,1);
+  const shallow=clamp((4000-part.ceiling+column.height)/1800,0,1);
+  const support=.46+.28*aligned*clamp(shear/5,0,1)+.26*(part.cooling || 0);
+  const weight=flow*mixing*shallow*support*(1-.72*clamp((part.cover-.7)/.3,0,1));
+  if (!(weight>.015)) return null;
+  const angle=2*Math.atan2(y,x);
+  return {x:weight*Math.cos(angle),y:weight*Math.sin(angle),weight};
 }
 
 // A local updraft and an overlying bank of cloud can coexist. Diagnose
@@ -643,7 +684,8 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
   values.fill(0);
   let columnDepth=0;
   for (const part of parts) {
-    const roll=cappedRoll(part,column);
+    const roll=part.rows;
+    const rain=Number.isFinite(part.rainRate) ? clamp(part.rainRate/3,0,1) : 0;
     // A break in a stratiform deck does not imply a field of small cumuli.
     // Encode layer continuity even in weak ascent or after ascent has ceased.
     // Preserve organised bands, and let a separately diagnosed core protrude.
@@ -653,11 +695,11 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
     const ice=part.band===2 && (part.type===Ci || part.type===Cs || part.type===Cc);
     const cellular=part.band<2 && !part.fog &&
       (part.type===Cu || part.type===Sc || part.type===Ac || part.type===Cb);
-    const continuity=part.fog ? 1 : stratiform ? (part.wave || roll ? .47 : .84)
+    const continuity=part.fog ? 1 : stratiform ? (part.wave ? .47 : .84)
       : part.type===Ci || part.uncertain ? .38 : 0;
     const embedded=turret && part.top>turret.base && part.base<turret.base+turret.depth
       ? clamp((part.cover-.62)/.22,0,1)*clamp((part.outerLift-.12)/.50,0,1) : 0;
-    const [axisX,axisY]=roll ? [roll.x,roll.y] : organisation(part,column);
+    const [axisX,axisY]=organisation(part,column);
     const anchor=Math.max(column.height+10,part.driftBase ?? part.base);
     const lower=parts.find(p=>p.band===0 && Math.abs(p.top-part.base)<.01);
     // Only a connected, moist continuation can receive a plume from below.
@@ -676,12 +718,14 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
       // One minute is a displacement scale, never a parcel transit time.
       // Retain intermediate turns. Limit displacement of thin, torn layers.
       const du=atHeight(column,z,'u')-u,dv=atHeight(column,z,'v')-v;
-      const limit=Math.min(2.4,(part.ceiling-anchor)*.00072);
+      const limit=Math.min(2.4,(part.ceiling-anchor)*.00072,Math.max(0,z-anchor)*.001);
       const drift=Number.isFinite(du+dv) ? Math.min(.06,Math.max(0,limit)/Math.max(.01,Math.hypot(du,dv))) : 0;
       const local=atHeight(column,z,'focus');
       const lift=Number.isFinite(local) ? local : part.convection;
-      const continuation=plume*clamp(1-(z-part.base)/Math.max(450,part.coreTop-part.base),0,1);
-      const core=part.fog || part.inferredTau ? 0 : clamp(Math.max(continuation,.54*part.convection+.46*lift),0,1);
+      // Detached fragments have no connected coreTop.
+      const continuation=plume>0 ? plume*clamp(1-(z-part.base)/Math.max(450,part.coreTop-part.base),0,1) : 0;
+      const core=part.fog || part.inferredTau ? 0 :
+        clamp(Math.max(continuation,.54*part.convection+.46*lift)*(1+.22*rain*part.moist),0,1);
       let extinction,moisture=0;
       if (part.inferredTau) {
         extinction=part.inferredTau*(top-base)/(part.top-part.base);
@@ -709,7 +753,9 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
       // The rooted profile retains an updraft even when the
       // surrounding moist layer is stratiform. Sparse cloud, missing
       // neighbours and unrelated upper-level sheets add no background.
-      values[n+2]+=extinction*((1-embedded)*(core-sheet)-embedded);
+      const localGrowth=part.band===2 || part.wave ? 0 : clamp(core*part.moist*3,0,1);
+      const flatness=Math.max(sheet,embedded)*(1-localGrowth)*(1-(roll?.weight || 0));
+      values[n+2]+=extinction*(core-flatness);
       if (drift) {
         values[n+3]+=extinction*drift*du;
         values[n+4]+=extinction*drift*dv;
@@ -718,9 +764,8 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
       values[n+6]+=extinction*axisY;
       values[n+7]+=extinction*part.cover;
       values[n+8]+=extinction*slope;
-      // Mutually exclusive in a layer. Negative encodes the mixed-layer
-      // depth for shallow rows and positive the jet's influence on ice.
-      values[n+9]+=extinction*(roll ? -roll.depth/2400 : part.jet || 0);
+      // Mutually exclusive in a layer: low rows or upper jet.
+      values[n+9]+=extinction*(roll ? -roll.weight : part.jet || 0);
       // Keep the resolved magnitudes as well as the relative peak above
       // neighbouring columns. A broad ascending sheet is not a row of towers.
       const w=atHeight(column,z,'w');
@@ -869,6 +914,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
   // The double-angle axis cannot distinguish upstream from downstream.
   // Keep the actual direction and vertical extent of the dominant jet cirrus.
   const cirrus=new Uint8Array(4*cells);
+  const streets=new Uint8Array(4*cells);
   const volume=new Uint8Array(width*height*altitudeBins*4);
   const shape=new Uint8Array(volume.length).fill(128);
   const bounds=new Uint8Array(volume.length);
@@ -891,6 +937,22 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
     for (let x=0;x<width;x++) {
       const i=Math.min(field.nx-1,x*strideX),j=Math.min(field.ny-1,y*strideY);
       const {column,parts}=field.sampleColumn(i,j);
+      const cell=y*width+x;
+      streets[4*cell]=streets[4*cell+1]=128;
+      for (const part of parts) {
+        const lid=cappedRoll(part,column);
+        const mixed=streetAxis(part,column);
+        const rows=lid && (!mixed || lid.weight>mixed.weight) ? lid : mixed;
+        if (!rows) continue;
+        part.rows=rows;
+        if (rows.weight<=streets[4*cell+3]/255) continue;
+        // Interpolate the doubled axis and the supported top independently.
+        // Directional cancellation must not raise the top of a row.
+        streets[4*cell]=128+Math.round(127*rows.x);
+        streets[4*cell+1]=128+Math.round(127*rows.y);
+        streets[4*cell+2]=Math.round(255*rows.weight*clamp((part.top+500)/8000,0,1));
+        streets[4*cell+3]=Math.round(255*rows.weight);
+      }
       const turret=parts.length && turretProfile(parts,column);
       if (parts.length) {
         upperEdges[y*width+x]=storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,column,profileScratch,turret,transitionScratch);
@@ -906,7 +968,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
         motifs.set([(base+500)/12000,depth/24000,1,anvil ? 1 : 0]
           .map(v=>Math.round(255*weight*clamp(v,0,1))),4*cells+4*(y*width+x));
       }
-      const cell=y*width+x, signature=[0,0,0,0];
+      const signature=[0,0,0,0];
       cirrus[4*cell]=cirrus[4*cell+1]=128;
       let bestPattern=0,sum=0,bestJet=0;
       for (const part of parts) {
@@ -1010,7 +1072,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
     if (j>0) contourRow(guide,grid[4],grid[5],j-1,aspect);
     if (j===grid[5]-1) contourRow(guide,grid[4],grid[5],j,aspect);
   }
-  return {grid,amount,guide,styleGrid,weather,motifs,cirrus,patterns,systems,volume,shape,bounds,volumeTop,volumeTypes,
+  return {grid,amount,guide,styleGrid,weather,motifs,cirrus,streets,patterns,systems,volume,shape,bounds,volumeTop,volumeTypes,
     hasTotal:validCells>0};
 }
 

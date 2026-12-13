@@ -39,9 +39,13 @@ export function columnPatterns(parts,column,fields,point,ocean) {
   const height=(x,y)=>gridSample(fields.surfaceGrid,offset(x,y))(fields.elevation);
   const low=profile.find(p=>p.pressure<=925 && p.pressure>=800);
   let coldAdvection=NaN;
-  if (ocean && low && !low.gapBelow) {
+  if (low && !low.gapBelow && parts.some(p=>p.band===0 && !p.fog)) {
     const t=fields.air['temperature_'+low.pressure+'hPa'];
-    const sample=(x,y)=>gridSample(fields.upperGrid,offset(x,y))(t);
+    const sample=(x,y)=>{
+      const read=gridSample(fields.upperGrid,offset(x,y));
+      const level=read(fields.air['geopotential_height_'+low.pressure+'hPa'])*fields.heightFactor;
+      return level>height(x,y) ? read(t) : NaN;
+    };
     coldAdvection=3.6*(low.u*(sample(step,0)-sample(-step,0))+
       low.v*(sample(0,step)-sample(0,-step)))/(2*step); // K/h of advective cooling
   }
@@ -104,7 +108,11 @@ export function columnPatterns(parts,column,fields,point,ocean) {
       const ridge=ridgeSupport(level);
       if (ridge>.15) {weights[3]=ridge;offer(7,ridge);part.angle=Math.atan2(level.v,level.u);}
     }
-    if (!ocean || !low || part.band!==0 || part.fog || !(part.moist>.25)) continue;
+    if (!low || part.band!==0 || part.fog) continue;
+    // An advected bank can continue inland. Keep this thermodynamic
+    // cue separate from the marine open/closed cell classification.
+    part.cooling=ramp(coldAdvection,.025,.40);
+    if (!ocean || !(part.moist>.25)) continue;
     const bottom=profile.find(p=>p.height>=part.base && p.height<=part.top);
     const top=profile.filter(p=>p.height>=part.base && p.height<=part.top).at(-1);
     if (!bottom || !top || top===bottom || profile.some(p=>p.gapBelow && p.height>=bottom.height && p.height<=top.height)) continue;
@@ -115,7 +123,7 @@ export function columnPatterns(parts,column,fields,point,ocean) {
     const weakShear=ramp(5-shear,0,4), gentle=ramp(15-speed(low),0,8);
     const cell=turn*weakShear*gentle;
     const capStrength=cap && !cap.gapBelow ? ramp(cap.temperature-top.temperature,-.05,2) : 0;
-    const cold=ramp(coldAdvection,.025,.40);
+    const cold=part.cooling;
     const moist=ramp(part.moist,.25,.8);
     if (part.type===6 || part.type===8 || part.type===9) {
       weights[0]=cell*cold*unstable*moist*ramp(1-part.cover,.08,.45);

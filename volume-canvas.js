@@ -1,8 +1,8 @@
 // Software rendering uses one camera and one resolution for every pose.
 import { clamp } from './volume-data.js?v=camera-height';
-import { drawCanvasWeather } from './volume-render.js?v=cirrus-wisps-v20';
+import { drawCanvasWeather } from './volume-render.js?v=cloud-streets-v21';
 import { camera, paintMesh } from './volume-ground-cpu.js?v=cloud-steady-v15';
-import { paintClouds } from './volume-cloud-cpu.js?v=cloud-flow-v18';
+import { paintClouds } from './volume-cloud-cpu.js?v=cloud-streets-v21';
 
 export function canvasGraphics(canvas) {
   // Keep input handlers on the original canvas, including after a WebGL loss.

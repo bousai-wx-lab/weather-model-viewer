@@ -21,11 +21,12 @@ const fragment=`
 precision highp float;
 precision highp sampler2D;
 varying vec2 screen;
-uniform sampler2D ground, amount, cloudSpace;
+uniform sampler2D ground, amount, cloudForm, cloudSpace;
 uniform vec2 amountSize, origin, profileEdge;
 uniform vec4 profileUV;
 uniform float pixelAngle;
 uniform vec2 meridian, lens;
+uniform vec2 sunlight;
 uniform vec3 eye, rightAxis, upAxis, forwardAxis;
 uniform vec4 area, region, localArea;
 uniform float relief, top, rangeKm, strength, light;
@@ -87,6 +88,30 @@ float strand(vec2 p,float z,float sector,vec2 wind,float fringe) {
   return mix(body,.51*body+wisp*(1.+.70*line.w),fringe);
 }
 
+// A group of turrets shares a slowly curving roll, with shorter gaps
+// along its axis. Keep the phase tied to geography through camera moves.
+float rollBand(vec2 p,float z,float sector,float coarse,float fine) {
+  float angle=mod(sector,8.)*.392699082;
+  vec2 axis=vec2(cos(angle),sin(angle));
+  vec2 q=vec2(dot(axis,p),dot(vec2(-axis.y,axis.x),p));
+  vec4 band=field3(vec3(q*vec2(.009,.054),z*.10));
+  if (coarse<=0.) return .66*band.w;
+  vec4 row=field3(vec3(q*vec2(.016,.116)+.21*band.xy,z*.13));
+  if (fine<=0.) return .66*band.w+.89*coarse*row.w;
+  vec4 cells=field3(vec3(q*vec2(.046,.212)+.36*row.yw,z*.22));
+  return .66*band.w+.89*coarse*row.w+.63*fine*cells.w;
+}
+
+// Displace the fine texture by the same altitude-dependent shear as
+// the parent volume. Interpolate across atlas rows, including 7 -> 8.
+vec2 tilt(vec2 uv,float z) {
+  float k=clamp(64.*(sqrt(.0784+2.88*max(0.,(z+.5)/24.5))-.28)/1.44-.5,0.,63.);
+  float a=floor(k),b=min(63.,a+1.);
+  vec2 lo=(uv+vec2(mod(a,8.),floor(a/8.)))*.125;
+  vec2 hi=(uv+vec2(mod(b,8.),floor(b/8.)))*.125;
+  return .02*(255.*mix(texture2D(cloudForm,lo).rg,texture2D(cloudForm,hi).rg,fract(k))-128.);
+}
+
 vec4 lookup(vec2 d,float height) {
   vec2 world=area.xy+d*area.zw;
   if (any(lessThan(world,vec2(0.))) || any(greaterThanEqual(world,vec2(1.)))) return vec4(0.);
@@ -137,6 +162,10 @@ vec4 integrate() {
 
   float span=stop-start;
   float bias=.87*smoothstep(2.,100.,span*metric)*(1.-smoothstep(2.,160.,start*metric));
+  // From above, spend more of the same sample budget near shallow
+  // layers. Keep the near-eye distribution inside and beside a cloud.
+  float downward=smoothstep(.55,.94,-(b+stop)/radius)*smoothstep(5.,14.,eye.z/relief);
+  bias=mix(bias,-.43,downward);
   // Stable per-pixel stratification without regular diagonal rows.
   vec3 seed=fract(gl_FragCoord.xyx*vec3(.1031,.1030,.0973));
   seed+=dot(seed,seed.yzx+33.33);
@@ -178,9 +207,9 @@ vec4 integrate() {
     float total=guide.r;
     float vertical=(b+t)/norm;
     float path=interval*sqrt(max(.000001,1.-vertical*vertical*(1.-1./(relief*relief))));
-    float s=voxel.a*voxel.a;
-    float sigma=4.*s/max(.0001,1.-s);
-    float tau=path*sigma*strength*coverWeight(total);
+    float s=2.8*voxel.a;
+    float extinction=s*(s+.24)*coverWeight(total);
+    float tau=path*extinction*strength;
     vec3 sampleData=voxel.rgb/voxel.a;
     vec3 radiance=vec3(sampleData.r,mix(sampleData.r,sampleData.b,.48),sampleData.b);
     radiance*=mix(vec3(.69,.78,.89),vec3(.98,.99,1.),total);
@@ -188,8 +217,12 @@ vec4 integrate() {
     // height and gradient kernels are shared with the baked density field.
     // Fade frequencies smaller than one pixel, irrespective of camera motion.
     float footprint=pixelAngle*t;
-    if (tau>.0008 && footprint<5.) {
+    if (extinction>.002 && footprint<7.) {
       vec2 p=origin+d*vec2(${(91/rad).toFixed(6)},${(KM_LAT/rad).toFixed(6)});
+      vec2 uv=clamp(profileUV.xy+d*profileUV.zw,profileEdge,1.-profileEdge);
+      vec2 drift=tilt(uv,z);
+      drift.x*=91./(${KM_LAT.toFixed(7)}*max(.1,horizontal/norm));
+      p-=drift;
       mat2 m0=mat2(.78,.626,-.626,.78), m1=mat2(.52,-.854,.854,.52);
       mat2 m3=mat2(.363,.932,-.932,.363);
       vec4 plume=field3(vec3(m3*p*.107,z*.267));
@@ -213,12 +246,13 @@ vec4 integrate() {
           edge+=finest*.31*curl.z;
         }
       }
-      float textureWeight=smoothstep(.0008,.019,tau);
+      // Texture contrast is a property of the cloud, independent of
+      // the length of a march step and the user's opacity slider.
+      float textureWeight=smoothstep(.002,.052,extinction);
       vec2 axis=(255.*guide.ga-128.)/127.;
       vec2 wind=vec2(0.);
       float fringe=0.;
       if (z>4. && sampleData.g<.24) {
-        vec2 uv=clamp(profileUV.xy+d*profileUV.zw,profileEdge,1.-profileEdge);
         vec4 ice=texture2D(cloudSpace,(uv+vec2(2.,4.))/vec2(4.,5.));
         vec2 velocity=(255.*ice.rg-128.)/127.;
         float support=max(.01,length(velocity));
@@ -231,7 +265,8 @@ vec4 integrate() {
         vec2 tangent=vec2(wind.x*wind.x-wind.y*wind.y,2.*wind.x*wind.y);
         axis=mix(axis,tangent,.79*fringe);
       }
-      float amountAlong=min(1.,length(axis))*(1.-.67*sampleData.g)*coarse;
+      float activity=smoothstep(.24,.84,sampleData.g);
+      float amountAlong=min(1.,length(axis))*(1.-.67*sampleData.g)*coarse*(1.-activity);
       float streak=0.;
       if (amountAlong>.01) {
         float sector=atan(axis.y,axis.x)*1.273239545;
@@ -247,6 +282,49 @@ vec4 integrate() {
         streak=amountAlong*mix(strand(flow,z,j,wind,fringe),strand(flow,z,j+1.,wind,fringe),smoothstep(0.,1.,fract(sector)));
       }
       float granules=.15+1.18*sampleData.g;
+      if (activity>.001) {
+        float band=0., rowWeight=0.;
+        if (z<7.5) {
+          vec4 rows=texture2D(cloudSpace,(uv+vec2(3.,4.))/vec2(4.,5.));
+          vec2 direction=(255.*rows.rg-128.)/127.;
+          float roof=8.*rows.b/max(.001,rows.a)-.5;
+          rowWeight=smoothstep(.045,.58,length(direction))*(1.-smoothstep(roof,roof+.26,z));
+          if (rowWeight>.001) {
+            float sector=atan(direction.y,direction.x)*1.273239545;
+            float j=floor(sector);
+            vec2 flow=p+plume.yw*1.8+lobe.xy*.42;
+            band=rowWeight*mix(rollBand(flow,z,j,coarse,middle),rollBand(flow,z,j+1.,coarse,middle),
+              smoothstep(0.,1.,fract(sector)));
+          }
+        }
+        // Keep the lobes correlated through the cloud depth. The same
+        // gradients that round the tops light the slope facing the sun.
+        float resolved=mix(coarse,1.-smoothstep(2.1,7.,footprint),rowWeight);
+        float reliefField=coarse*.88*plume.w+1.47*band+middle*.41*lobe.w;
+        float slopeLight=-dot(m3*sunlight,plume.xy)-.52*middle*dot(m1*sunlight,lobe.xy);
+        // Rounded lobes persist through several samples of a shallow cloud.
+        // Use their gradients on the sunlit face and in the intervening shade.
+        float spacing=max(footprint,.42*interval*metric);
+        if (spacing<1.35) {
+          float nearWeight=1.-smoothstep(.25,1.35,spacing);
+          vec2 surface=p+.52*plume.xy+.25*lobe.yw;
+          vec4 cap=field3(vec3(m0*surface*.59,z*1.52+.18*plume.w));
+          reliefField+=nearWeight*.64*cap.w;
+          slopeLight-=nearWeight*1.04*dot(m0*sunlight,cap.xy);
+          if (spacing<.48) {
+            float rim=1.-smoothstep(.08,.48,spacing);
+            vec4 curl=field3(vec3(m1*(surface+.16*cap.xy)*1.48,z*3.28+.21*cap.w));
+            reliefField+=rim*.40*curl.w;
+            slopeLight-=rim*.63*dot(m1*sunlight,curl.xy);
+          }
+        }
+        float column=smoothstep(-.25,.28,reliefField);
+        float gaps=mix(1.,.42,smoothstep(.58,.98,total));
+        float weight=textureWeight*activity*resolved;
+        tau*=mix(1.,.04+2.22*column*column,weight*gaps);
+        float contrast=.19*(column-.72)+.52*coarse*slopeLight;
+        radiance*=1.+weight*clamp(contrast,-.42,.115);
+      }
       tau*=max(.05,1.+textureWeight*(2.28*granules*detail+1.44*streak));
       radiance*=max(.45,1.+textureWeight*(granules*(.62*detail+.18*edge)+.38*streak));
     }
@@ -285,7 +363,7 @@ export function cloudProjection(gl,triangle) {
     gl.deleteProgram(program); return null;
   }
   const position=gl.getAttribLocation(program,'position');
-  const names=['kernel','amount','amountSize','cloudSpace','profileUV','profileEdge','origin','pixelAngle','ground','meridian','lens','eye','rightAxis','upAxis','forwardAxis','area','region','localArea',
+  const names=['kernel','amount','amountSize','cloudForm','cloudSpace','profileUV','profileEdge','origin','pixelAngle','ground','meridian','lens','sunlight','eye','rightAxis','upAxis','forwardAxis','area','region','localArea',
     'relief','top','rangeKm','strength','light','worldMap','regionMap','localMap','worldSize','regionSize','localSize'];
   const u=Object.fromEntries(names.map(n=>[n,gl.getUniformLocation(program,n)]));
   let layers=[], next, frame, reference, kernel;
@@ -374,7 +452,7 @@ export function cloudProjection(gl,triangle) {
     }
     return Boolean(next || layers.length<3 || !inside(layers[1],view,.21) || !inside(layers[2],view,.21));
   }
-  function draw(view,image,style,top,light,main,amount,space) {
+  function draw(view,image,style,top,light,main,amount,form,space) {
     gl.useProgram(program);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D,image.range);
@@ -395,6 +473,9 @@ export function cloudProjection(gl,triangle) {
     gl.bindTexture(gl.TEXTURE_2D,amount);
     gl.uniform1i(u.amount,5);
     gl.uniform2f(u.amountSize,reference.field.grid[4],reference.field.grid[5]);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D,form);
+    gl.uniform1i(u.cloudForm,6);
     gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D,space);
     gl.uniform1i(u.cloudSpace,7);
@@ -404,6 +485,8 @@ export function cloudProjection(gl,triangle) {
       1/(dx*nx*rad),1/(dy*ny*rad));
     gl.uniform2f(u.origin,(view.lon-135)*91,(view.lat-36)*KM_LAT);
     gl.uniform1f(u.pixelAngle,2/(image.height*view.lens));
+    const sun=view.sun && view.sun[2]>0 ? view.sun : null;
+    gl.uniform2f(u.sunlight,sun?.[0] || 0,sun?.[1] || 0);
     const sy=Math.sin(view.yaw),cy=Math.cos(view.yaw),sp=Math.sin(view.pitch),cp=Math.cos(view.pitch);
     gl.uniform3f(u.rightAxis,cy,sy,0);
     gl.uniform3f(u.upAxis,-sy*sp,cy*sp,cp);

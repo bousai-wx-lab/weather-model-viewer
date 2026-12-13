@@ -24,10 +24,11 @@ export function cloudSpace(overview) {
   const width = cols * 4, height = rows * 5;
   const pixels = new Uint8Array(width * height * 4);
   // The first two tiles hold motifs, 2..17 hold interval flags. Reuse
-  // tile 18 for the signed wind without allocating another texture.
+  // tiles 18 and 19 for upper wind and low cloud rows, respectively.
   for (let y=0;y<rows;y++) {
     const at=4*((4*rows+y)*width+2*cols);
     pixels.set(overview.cirrus.subarray(4*y*cols,4*(y+1)*cols),at);
+    pixels.set(overview.streets.subarray(4*y*cols,4*(y+1)*cols),at+4*cols);
   }
   for (let row = 0; row < 2 * rows; row++) {
     const offset = 4 * cols * row;

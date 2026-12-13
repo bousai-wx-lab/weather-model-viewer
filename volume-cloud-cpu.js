@@ -12,6 +12,7 @@ const binHeight = k => -.5 + 24.5 * (.28 * k / 64 + .72 * (k / 64) ** 2);
 function prepare(overview) {
   const { styleGrid, volume, bounds, weather, shape } = overview;
   const [west,south,dx,dy,cols,rows] = styleGrid;
+  const [lon0,lat0,stepLon,stepLat,nx,ny]=overview.grid;
   const count = cols * rows;
   const mass = new Float32Array(count * 64);
   const light = new Float32Array(mass.length);
@@ -29,11 +30,19 @@ function prepare(overview) {
         const height=clamp(5*volume[index+2]/255-2,0,1);
         const core=Math.max(0,(volume[index+3]-128)/127)*lift*wet;
         const thin=bounds[index+1]/255;
+        const rowStrength=clamp((128-bounds[index+2])/73,0,1);
+        let fraction=1;
+        if (rowStrength>0) {
+          const gx=clamp(Math.round((west+dx*x-lon0)/stepLon),0,nx-1);
+          const gy=clamp(Math.round((south+dy*y-lat0)/stepLat),0,ny-1);
+          const total=overview.guide[4*(gy*nx+gx)]/255;
+          fraction-=rowStrength*(1-Math.max(.15,cover,total));
+        }
         const density=3*(volume[index]/255)**2*(.55+wet+1.1*core)
-          *(.52+.76*thin+.8*(1-cover)+.8*core)*(1-.64*ice);
+          *(.52+.76*thin+.8*(1-cover)+.8*core)*(1-.64*ice)/fraction;
         mass[i]=density/(1+.23*density);
         light[i]=mass[i]*(.375+.445*volume[index+1]/255+.164*(height-.5)+.026*ice);
-        activity[i]=mass[i]*clamp((core-.025)*2.6,0,1)*(1-ice);
+        activity[i]=mass[i]*Math.max(rowStrength,clamp((core-.025)*2.6,0,1))*(1-ice);
         lower[cell]=Math.min(lower[cell],k);
         upper[cell]=k;
       }
@@ -182,7 +191,9 @@ export function paintClouds(image,view,style,overview,scene) {
       const phase=.5+.4*(((x*.754877666+y*.569840296)%1)-.5);
       // A continuous spacing schedule across the whole visible interval.
       // Close paths get small initial steps even when the horizon is far.
-      const bias=Math.min(.95,span*metric/45);
+      const downward=clamp((-(b+a*stop)/(earthRadius*Math.sqrt(a))-.55)/.39,0,1)
+        *clamp(((eyeU-earthRadius)/scale-5)/9,0,1);
+      const bias=(1-downward)*Math.min(.95,span*metric/45)-.43*downward;
       let previous=start, transmission=1, radiance=0, distance=0, convection=0, coverage=0;
       for (let n=1;n<=40 && transmission>.008;n++) {
         const f=n/40;
@@ -221,13 +232,23 @@ export function paintClouds(image,view,style,overview,scene) {
         const core=interpolate(activity,p,q,p+nextRow,q+nextRow,tx,ty,tz)/density;
         const shapeIndex=4*((iy+(k>>3)*rows)*cols*8+ix+(k%8)*cols);
         const right=ix+1<cols ? 4 : 0, above=iy+1<rows ? cols*32 : 0;
-        const driftX=channel(shape,shapeIndex,right,above,tx,ty);
-        const driftY=channel(shape,shapeIndex+1,right,above,tx,ty);
-        const px=(lon-135)*91-.02*(driftX-128);
+        const upperIndex=shapeIndex+4*cols*((k%8===7) ? 8*rows-7 : 1);
+        const driftX=(1-tz)*channel(shape,shapeIndex,right,above,tx,ty)+tz*channel(shape,upperIndex,right,above,tx,ty);
+        const driftY=(1-tz)*channel(shape,shapeIndex+1,right,above,tx,ty)+tz*channel(shape,upperIndex+1,right,above,tx,ty);
+        const px=(lon-135)*91-.02*(driftX-128)*91/(KM_LAT*Math.max(.1,Math.sqrt(horizontal2)/radius));
         const py=(lat-36)*KM_LAT-.02*(driftY-128);
         const bank=noise(.048*px+.032*py,.048*py-.032*px,z*.29);
         const edge=core>.001 ? noise(.28*px+bank,.28*py-bank,z*1.68) : 0;
-        const texture=.12*bank+core*(.62*bank+.4*edge);
+        let texture=.12*bank+core*(.62*bank+.4*edge);
+        if (core>.01 && z<7.5) {
+          const streets=overview.streets;
+          const north=iy+1<rows ? cols*4 : 0;
+          const axisX=(channel(streets,column*4,right,north,tx,ty)-128)/127;
+          const axisY=(channel(streets,column*4+1,right,north,tx,ty)-128)/127;
+          const support=channel(streets,column*4+3,right,north,tx,ty);
+          const roof=8*channel(streets,column*4+2,right,north,tx,ty)/Math.max(1,support)-.5;
+          if (z<roof) texture+=core*1.9*fibres(px,py,.16*z,axisX,axisY);
+        }
         const sigma=density*cover*(.72+.28*cover)*Math.max(.02,1+1.52*texture);
         if (sigma<=0) continue;
         const sky=interpolate(light,p,q,p+nextRow,q+nextRow,tx,ty,tz)/density;
