@@ -1,7 +1,7 @@
 import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-space-v14';
-import { cloudProjection } from './volume-reprojection.js?v=cloud-steady-v15';
+import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-flow-v18';
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
-import { gradientDirections } from './volume-clouds.js?v=cloud-flight-v17';
+import { gradientDirections } from './volume-clouds.js?v=cloud-flow-v18';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -115,7 +115,7 @@ uniform sampler2D basemap, outerBasemap;
 uniform vec4 outerUV;
 varying vec2 uv;
 uniform float kind, alpha, windPhase;
-uniform vec2 innerCenter, innerExtent, profileSize;
+uniform vec2 innerCenter, innerExtent, profileSize, cloudPixel;
 varying vec2 localPoint;
 varying vec3 ink;
 varying float elapsed, glyph, distanceFade;
@@ -146,6 +146,7 @@ vec4 interpolateAtlas(sampler2D atlas,vec2 coord,float bin,float f) {
     texture2D(atlas,sliceUV(coord,min(63.,bin+2.))),f);
 }
 ${structureGLSL}
+${coverGLSL}
 ${cloudSpaceGLSL}
 
 // Stretch one irregular field along the supported wind axis. Blend
@@ -155,20 +156,20 @@ float filaments(vec2 p,float z,float sector) {
   float theta=mod(sector,12.)*.261799388;
   vec2 axis=vec2(cos(theta),sin(theta));
   vec2 q=vec2(dot(axis,p),dot(vec2(-axis.y,axis.x),p));
-  vec4 stream=field3(vec3(q*vec2(.008,.048),z*.39));
-  vec4 wisps=field3(vec3(q*vec2(.023,.21)+stream.yw*.22,z*1.34));
+  vec4 stream=field3(vec3(q*vec2(.0065,.065),z*.39));
+  vec4 wisps=field3(vec3(q*vec2(.018,.26)+stream.yw*.32,z*1.34));
   return .81*stream.w+.45*wisps.w;
 }
-// Extinction per km and local illumination at a geographic position and
+// In-cloud extinction, light, cellularity and effective extinction at
 // altitude (km MSL). No eye, projection, pixel size, clock or range inputs.
-vec2 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
+vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   vec4 fractions=texture2D(cloudAmount,amountCoord);
-  float total=clamp(dot(fractions.rg,vec2(2.55)),0.,1.);
-  if (total<=0.) return vec2(0.);
+  float total=fractions.r;
+  if (total<=0.) return vec4(0.);
   float k=clamp(64.*(sqrt(.0784+2.88*max(0.,(z+.5)/24.5))-.28)/1.44-.5,0.,63.);
   float a=floor(k),f=fract(k);
   float space=cloudInterval(uv,a);
-  if (space<.5) return vec2(0.);
+  if (space<.5) return vec4(0.);
   vec4 shape=cloudShape(uv,a,f,space);
   // Measure horizontal displacement in the same fixed coordinate system
   // throughout the forecast. Correct zonal wind for local meridian spacing.
@@ -178,11 +179,11 @@ vec2 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   drift.x*=91./(${KM_LAT.toFixed(7)}*max(.1,cos(latitude)));
   vec2 source=uv-drift/worldUV.zw;
   float optics=cloudOpticalInterval(source,a,space);
-  if (optics<.5) return vec2(0.);
+  if (optics<.5) return vec4(0.);
   vec4 column=cloudColumn(source,a,f,optics);
-  if (column.r<=.0001) return vec2(0.);
+  if (column.r<=.0001) return vec4(0.);
   vec4 bounds=cloudBounds(source,a,f,optics);
-  if (bounds.a<.0001) return vec2(0.);
+  if (bounds.a<.0001) return vec4(0.);
   vec4 air=clamp(cloudAir(source,a,f,optics)/bounds.a,0.,1.);
   // Interpolate the square root, then recover extinction. Keep the
   // weighted support at a cloud/clear boundary to avoid a hard contour.
@@ -240,70 +241,71 @@ vec2 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   float local=.73*core+.414*lobe.w+.184*eddy.w;
   float plumeWeight=smoothstep(-.24,.28,.68*cloudPatch.w+.38*belt.w+.57*bank.w);
   float textureValue=mix(clusters,local,.15+.44*activeLift+.29*broken+.14*plumeWeight);
-  vec2 orient=shape.zw/(127.*bounds.a);
-  float align=min(1.,length(orient));
-  float stretch=align*clamp(.06+.52*shear+.91*ice+rolls+motifs.z,0.,1.);
+  // Blend axes, not angles. A strong gradient bends the fibres around
+  // a forecast hook. In a flat interior the wind alone organises rows.
+  vec2 contour=(fractions.ga*255.-128.)/127.;
+  float coherence=min(1.,length(contour));
+  vec2 wind=shape.zw/(127.*bounds.a);
+  vec2 orient=wind*(1.-.62*coherence)+contour*(1.-.46*activeLift);
+  float stretch=min(1.,length(orient))*clamp(.67+.4*shear+.52*ice+rolls+motifs.z+.3*coherence,0.,1.);
+  float shallow=(1.-smoothstep(2.,5.,z))*smoothstep(.17,.78,wet)*(1.-sheet);
+  float cellular=clamp(.23+.62*activeLift+.36*broken+.46*activity+.48*shallow,0.,1.)
+    *(1.-.89*ice)*(1.-.71*sheet)*(1.-.44*coherence);
   if (stretch>.005) {
     float sector=atan(orient.y,orient.x)*1.90985932;
     float j=floor(sector);
-    vec2 flow=p+cloudPatch.xy*4.2+bank.zw*1.52+curl.xy*.46;
+    vec2 flow=p+cloudPatch.xy*3.2+bank.zw*.86+curl.xy*(.04+.32*cellular);
     float fibre=mix(filaments(flow,z,j),filaments(flow,z,j+1.),smoothstep(0.,1.,fract(sector)));
     if (motifs.w>.01 && ice>.15) {
       float across=mix(filaments(flow,z,j+6.),filaments(flow,z,j+7.),smoothstep(0.,1.,fract(sector)));
       fibre=mix(fibre,across,motifs.w*ice);
     }
-    textureValue=mix(textureValue,.36*clusters+.78*fibre,stretch);
+    textureValue=mix(textureValue,.21*clusters+.91*fibre,stretch);
   }
   textureValue+=motifs.x*(.17-abs(core)*1.18)+motifs.y*.31*core;
-  // Erosion is strongest in dry mixed air, not in a solid sheet.
-  float erode=.08+.19*activity+.115*broken+.045*(1.-wet);
   float detail=.48*lobe.w+.6*eddy.w+.618*small;
-  float frayed=broken*smoothstep(-.08,.24,local+.39*clusters);
-  float veil=max(ice,deck*(1.-activeLift));
-  float structure=textureValue+erode*detail*(1.-.64*veil);
-  float contrast=.94+.62*activity+.23*(1.-cover)-.37*deck-.15*veil;
-  float occupancy=cover+.15*(wet-.51)+deck*.024-.15*activeLift
-    +contrast*(1.82*structure+.04*edge.w+frayed*(.166*small+.164*eddy.w+.20*lobe.w));
-  float occupied=smoothstep(.225+.128*broken,.635-.077*broken,occupancy);
-  if (occupied<=0.) return vec2(0.);
+  float frayed=cellular*broken*smoothstep(-.08,.24,local+.39*clusters);
+  float structure=textureValue+cellular*(.19+.21*activity+.115*broken)*detail;
+  // Thin sheets have a continuous optical gradient. Only the cellular
+  // fraction breaks into separate puffs, without cutting off a taper.
+  float occupancy=cover+.12*(wet-.5)-.12*activeLift
+    +(.52+1.21*cellular+.28*stretch)*structure+frayed*.16*detail;
+  float pockets=smoothstep(.13+.15*broken,.69-.08*broken,occupancy);
+  float occupied=mix(1.,pockets,clamp(.12+.82*cellular+.22*broken,0.,1.));
 
-  // Keep the underside close to saturation. Let the moist interior reach
-  // the top only in sustained cores. A connected deck spreads out aloft.
+  // Let the interior protrude in rising cores. Keep stretched margins
+  // thin and smooth in three dimensions, including from underneath.
   float boil=.24+.31*broken+.28*activeLift+.21*plumeWeight;
-  float fringe=smoothstep(.05,.62,activeLift+.36*broken+.15*plumeWeight);
-  float billow=(.41*core+boil*(.49*lobe.w+.25*eddy.w+.19*small)+.064*fringe*edge.w)*(1.-.67*veil);
-  float rise=clamp(.46+1.12*structure+1.14*billow+.23*activity,0.,1.);
-  float relief=mix(.44,.12,deck)+.32*activeLift+.05*broken;
+  float billow=cellular*(.41*core+boil*(.49*lobe.w+.25*eddy.w+.19*small)+.064*edge.w);
+  float rise=clamp(.46+.87*structure+1.14*billow+.23*activity,0.,1.);
+  float relief=.095+.12*(1.-cover)+cellular*(.46+.22*activeLift);
   float cap=rise*rise*(3.-2.*rise);
-  float top=1.-relief*(1.-cap)-.048*fringe*(.55-edge.w);
+  float top=1.-relief*(1.-cap)-.048*cellular*(.55-edge.w);
   top+=.14*frayed*(curl.w+.75*edge.w);
   float height=5.*column.b/bounds.a-2.;
   float thin=1.-smoothstep(.19,1.28,depth);
-  float base=smoothstep(-.085-.13*thin,.135,height+.082*detail);
-  float crown=1.-smoothstep(top-.14,top+.04,height+(.022*edge.w+.023*curl.w+.025*eddy.w)*(1.-.5*veil));
+  float base=smoothstep(-.085-.13*thin,.135,height+.082*cellular*detail);
+  float crown=1.-smoothstep(top-.14,top+.04,height+(.022*edge.w+.023*curl.w+.025*eddy.w)*cellular);
   float cloud=occupied*mix(.025+.095*thin,1.,base)*crown;
-  if (cloud<=0.) return vec2(0.);
-  float body=cloud*(.59+.95*wet+2.3*activity)*max(.09,1.+1.41*structure);
-  float condensate=smoothstep(.38,.89,wet)*(1.-ice)*(.3+.7*fringe);
-  body*=1.+condensate*(.94+2.6*activity)*smoothstep(.15,.92,occupied);
-  body*=1.+1.6*frayed*occupied*smoothstep(.11,.53,wet);
-  float sigma=mass/max(.13,layerCover)*body*mix(.47+1.65*activity+.86*thin+.74*broken,.14,ice)
-    *smoothstep(0.,.13,total);
-  // Local optical slope under the sun, with overlying decks attenuating
-  // the diffuse term. Slopes are evaluated in the physical, unstretched air.
-  // The profile's vertical optical depth is a grid mean. A broken bank
-  // shades its own base more strongly than this mean over clear air.
+  if (cloud<=0.) return vec4(0.);
+  // The profile already contains layer cover and condensate. Partially
+  // compensate for fractional area here; apply total cover at the native
+  // resolution during integration, without dividing by tiny fractions.
+  float body=cloud*max(.12,1.+(.73+.71*cellular+.38*stretch)*structure+.46*billow);
+  float opacity=mix(.52+.34*wet+.83*activity+.79*thin+.40*broken,.49+.29*thin,ice);
+  float sigma=mass/(.36+.64*layerCover)*body*opacity;
+  sigma/=1.+sigma*(.26-.14*activity);
+  // Local optical slope under the sun, in the unstretched air.
   float overburden=max(0.,top-height)*min(depth,2.6)*occupied;
   float self=(.20+.86*broken+.42*activeLift)*(1.-ice);
   float sky=pow(skylight,1./(.55+1.02*max(0.,incident.z)))*exp(-self*overburden);
   float rim=.39*dot(plume.xyz,vec3(m3*incident.xy,incident.z))+.49*dot(lobe.xyz,vec3(m1*incident.xy,incident.z))
     +.22*dot(eddy.xyz,vec3(m3*incident.xy,incident.z))+.085*dot(curl.xyz,vec3(m0*incident.xy,incident.z));
-  float scatter=.395+.506*sky+.205*(h-.5)+.025*ice;
-  float edgeLight=(1.-.73*deck)*(1.-.79*canopy)*(.48+.52*plumeWeight);
-  scatter+=.236*structure+.081*billow+.045*small;
-  scatter-=rim*(.30+.58*activeLift+.21*broken)*edgeLight;
-  scatter+=fringe*edgeLight*(.152*small+.079*eddy.w);
-  return vec2(sigma,clamp(scatter,.41,1.08));
+  float scatter=.375+.445*sky+.164*(h-.5)+.026*ice;
+  float edgeLight=cellular*(1.-.79*canopy)*(.48+.52*plumeWeight);
+  scatter+=.18*structure+.081*billow+.045*small*cellular;
+  scatter+=edgeLight*(.152*small+.079*eddy.w-rim*(.44+.46*activeLift));
+  return vec4(sigma,clamp(scatter,.38,1.08),cellular,sigma*coverWeight(total));
 }
 // Sample sunward extinction from this same field in physical kilometres.
 // The broad overhead light term covers the more distant layers.
@@ -312,7 +314,7 @@ float sunTransmission(vec2 styleUV,vec2 uv,float z,float latitude,float sigma) {
   vec2 at=uv+offset*amountUV.zw;
   float tau=.21*sigma;
   if (all(greaterThanEqual(at,vec2(0.))) && all(lessThan(at,vec2(1.)))) {
-    tau+=.88*shapedCloud(styleUV+offset*formUV.zw,at,z+.46*incident.z).x;
+    tau+=.88*shapedCloud(styleUV+offset*formUV.zw,at,z+.46*incident.z).w;
   }
   return exp(-.68*tau);
 }
@@ -329,19 +331,21 @@ vec4 bakeVoxel(vec2 p) {
   vec3 up=vec3(cos(lat)*cos(lon),cos(lat)*sin(lon),sin(lat));
   vec3 north=cross(up,east);
   incident=solarLight>.5 ? vec3(dot(sunWorld,east),dot(sunWorld,north),dot(sunWorld,up)) : vec3(0.,0.,1.);
-  vec2 sampleValue=shapedCloud(styleUV,point,z);
+  vec4 sampleValue=shapedCloud(styleUV,point,z);
   if (sampleValue.x<=0.) return vec4(0.);
   vec3 albedo=sampleValue.y*vec3(.94,.965,1.);
-  if (solarLight>.5 && incident.z>0. && sampleValue.x>.035) {
-    float solar=sunTransmission(styleUV,point,z,lat,sampleValue.x);
+  if (solarLight>.5 && incident.z>0. && sampleValue.w>.035) {
+    float solar=sunTransmission(styleUV,point,z,lat,sampleValue.w);
     float warm=smoothstep(.12,.6,incident.z);
     vec3 direct=mix(vec3(1.,.82,.63),vec3(1.,.986,.94),warm);
     vec3 diffuse=sampleValue.y*vec3(.616,.682,.768);
     vec3 lit=diffuse+direct*(.064+.401*solar)*(.17+.83*sampleValue.y);
-    albedo=mix(albedo,lit,smoothstep(0.,.15,incident.z)*smoothstep(.035,.31,sampleValue.x));
+    albedo=mix(albedo,lit,smoothstep(0.,.15,incident.z)*smoothstep(.035,.31,sampleValue.w));
   }
   float code=sqrt(sampleValue.x/(4.+sampleValue.x));
-  return vec4(.8*albedo*code,code);
+  // Daylight and sunset tints lie close to the red-blue line. Carry
+  // cellularity in G so the fine-scale ray detail follows the 3D layer.
+  return vec4(.8*albedo.r,sampleValue.z,.8*albedo.b,1.)*code;
 }
 void main() {
   if (kind == 12.) {
@@ -353,7 +357,21 @@ void main() {
     return;
   }
   if (kind == 13.) {
-    gl_FragColor=texture2D(basemap,uv*.5+.5);
+    // Suppress isolated ray noise inside a bank. Opposing samples across
+    // a resolved edge disagree, so leave the edge and its opacity intact.
+    vec2 p=uv*.5+.5;
+    vec4 c=texture2D(basemap,p);
+    if (c.a>.05) {
+      vec2 offset=.83*cloudPixel;
+      vec4 a=texture2D(basemap,p+offset), b=texture2D(basemap,p-offset);
+      offset.x=-offset.x;
+      vec4 d=texture2D(basemap,p+offset), e=texture2D(basemap,p-offset);
+      vec2 slope=max(abs(a.ga-b.ga),abs(d.ga-e.ga));
+      float flatness=1.-smoothstep(.035,.15,max(slope.x,slope.y));
+      vec4 mean=.25*(a+b+d+e);
+      c=mix(c,mean,.68*flatness*(1.-smoothstep(.025,.11,abs(c.a-mean.a))));
+    }
+    gl_FragColor=c;
     return;
   }
   float a = alpha;
@@ -487,7 +505,7 @@ function createRenderer(gl,notify) {
   if (!program) return null;
   gl.useProgram(program);
   const attrs = ['position','color','extra','symbol','auxiliary'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','bakeBox','bakeHeight','sunWorld','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','amountUV','formUV','profileSize']
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','bakeBox','bakeHeight','sunWorld','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','amountUV','formUV','profileSize','cloudPixel']
     .map(k => [k,gl.getUniformLocation(program,k)]));
   let directionsTexture;
   function bindGradients() {
@@ -520,7 +538,7 @@ function createRenderer(gl,notify) {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
     for (const [unit,name,format,dims,pixels] of [
       [0,'basemap',gl.RGBA,atlas,overview.volume],
-      [3,'cloudAmount',gl.RGBA,grid,overview.amount],
+      [3,'cloudAmount',gl.RGBA,grid,overview.guide],
       [4,'overviewForm',gl.RGBA,atlas,overview.shape],
       [5,'overviewOptics',gl.RGBA,atlas,overview.bounds],
       [6,'cloudWeather',gl.RGBA,atlas,overview.weather],
@@ -824,6 +842,7 @@ function createRenderer(gl,notify) {
       gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D,imageTarget.cloud);
+      gl.uniform2f(uniforms.cloudPixel,1/imageTarget.width,1/imageTarget.height);
       drawScreen(13);
       gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
       gl.enable(gl.DEPTH_TEST);

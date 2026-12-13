@@ -2070,7 +2070,7 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=cloud-flight-v17');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=cloud-flow-v18');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'),
     async (key, run, end, signal) => (await archiveModule()).crossSectionFields(key, run, end, signal, { fullColumn:true }),
     async (key, run, end) => (await archiveModule()).upperSnowFrame(key, run, end),
@@ -2090,6 +2090,10 @@ byId('volume-mode')?.addEventListener('click', async () => {
       const bands=same ? cloudsAtTime(model,key,end)
         : archiveModule().then(m=>m.weatherCloudFrame(key,model.run,end));
       const [layers,map]=await Promise.all([bands.catch(()=>({})),mapTotal.catch(()=>({}))]);
+      // The matching vertical run can still have total cover when the map
+      // request failed. Keep that grid paired with its own samples.
+      if (!map.cloud_total && layers.cloud_total?.length===grid[4]*grid[5])
+        return {layers,total:layers.cloud_total,totalGrid:grid};
       return {layers,total:map.cloud_total,totalGrid:map.grid ?? model.grid ?? grid};
     } });
 });

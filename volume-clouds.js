@@ -768,6 +768,32 @@ async function cloudEnvironment(weather,bounds,volume,width,height,kmX,kmY,curre
   }
 }
 
+// R is unsmoothed total cover, B the original height bound. In GA store
+// the tangent to the cover contours as a double angle. Average the
+// structure tensors of four adjacent squares: the opposite flanks of a
+// narrow band reinforce one another, whereas a corner has no preferred
+// axis. Only orientation is smoothed, never the observed holes or tips.
+function contourRow(guide,cols,rows,y,aspect) {
+  const stride=cols*4;
+  for (let x=0;x<cols;x++) {
+    const i=y*stride+4*x;
+    let xx=0,yy=0,xy=0;
+    for (let j=Math.max(0,y-1);j<=Math.min(rows-2,y);j++) {
+      for (let k=Math.max(0,x-1);k<=Math.min(cols-2,x);k++) {
+        const a=j*stride+4*k;
+        const diagonal=guide[a+stride+4]-guide[a];
+        const other=guide[a+4]-guide[a+stride];
+        const gx=(diagonal+other)*aspect,gy=diagonal-other;
+        xx+=gx*gx; yy+=gy*gy; xy+=gx*gy;
+      }
+    }
+    // Suppress unstable axes in nearly flat regions (about 4% per cell).
+    const scale=127/(xx+yy+1600);
+    guide[i+1]=128+Math.round((yy-xx)*scale);
+    guide[i+3]=128-Math.round(2*xy*scale);
+  }
+}
+
 // One georeferenced profile atlas for the forecast. Neither the camera
 // nor the terrain tessellation enters the generation of this field.
 export async function cloudOverview(field, total, grid, covers, current=()=>true) {
@@ -876,6 +902,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
   const marginY=(.5*grid[3]+6.5/KM_LAT)/styleGrid[3];
   const bands=Object.values(covers);
   const native=grid.every((value,i)=>value===fieldGrid[i]);
+  const guide=new Uint8Array(amount.length);
   for (let j=0;j<grid[5];j++) {
     if (performance.now()-slice>8) {
       await new Promise(resolve=>setTimeout(resolve,0));
@@ -905,9 +932,15 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
           if (fraction>0 && fraction<=100) amount[k+1]=Math.max(amount[k+1],Math.round(fraction));
         }
       }
+      guide[k]=Math.round((amount[k]+amount[k+1])*255/100);
+      guide[k+2]=amount[k+2];
     }
+    // The field shader uses a fixed 91 km per degree of longitude.
+    const aspect=grid[3]*KM_LAT/(grid[2]*91);
+    if (j>0) contourRow(guide,grid[4],grid[5],j-1,aspect);
+    if (j===grid[5]-1) contourRow(guide,grid[4],grid[5],j,aspect);
   }
-  return {grid,amount,styleGrid,weather,motifs,patterns,systems,volume,shape,bounds,volumeTop,volumeTypes,
+  return {grid,amount,guide,styleGrid,weather,motifs,patterns,systems,volume,shape,bounds,volumeTop,volumeTypes,
     hasTotal:validCells>0};
 }
 

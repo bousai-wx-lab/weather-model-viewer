@@ -12,6 +12,11 @@ void main() {
   gl_Position=vec4(position,0.,1.);
 }`;
 
+// Both the sun and the eye look through the same fractional cover.
+export const coverGLSL=`
+float coverWeight(float total) { return total*(.72+.28*total); }
+`;
+
 const fragment=`
 precision highp float;
 precision highp sampler2D;
@@ -23,6 +28,7 @@ uniform vec2 meridian, lens;
 uniform vec3 eye, rightAxis, upAxis, forwardAxis;
 uniform vec4 area, region, localArea;
 uniform float relief, top, rangeKm, strength, light;
+${coverGLSL}
 const float radius=${earthRadius.toFixed(7)};
 #ifdef VOLUME_3D
 precision highp sampler3D;
@@ -58,6 +64,16 @@ vec4 field3(vec3 p) {
   vec2 v=(vec2(mod(b,8.),floor(b/8.))+xy)*.125;
   return 2.*mix(texture2D(kernel,u),texture2D(kernel,v),fract(z))-1.;
 #endif
+}
+
+// Fixed frames keep fine striations anchored as a band curls. A change
+// of tangent blends two fields instead of rotating distant coordinates.
+float strand(vec2 p,float z,float sector) {
+  float angle=mod(sector,8.)*.392699082;
+  vec2 axis=vec2(cos(angle),sin(angle));
+  vec2 q=vec2(dot(axis,p),dot(vec2(-axis.y,axis.x),p));
+  vec4 line=field3(vec3(q*vec2(.029,.173),z*.68));
+  return line.w+.46*line.y;
 }
 
 vec4 lookup(vec2 d,float height) {
@@ -110,7 +126,10 @@ vec4 integrate() {
 
   float span=stop-start;
   float bias=.87*smoothstep(2.,100.,span*metric)*(1.-smoothstep(2.,160.,start*metric));
-  float jitter=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+  // Stable per-pixel stratification without regular diagonal rows.
+  vec3 seed=fract(gl_FragCoord.xyx*vec3(.1031,.1030,.0973));
+  seed+=dot(seed,seed.yzx+33.33);
+  float jitter=fract((seed.x+seed.y)*seed.z);
   vec3 colour=vec3(0.);
   float trans=1., last=start;
   // Accumulate actual path length, using denser samples in front of the eye.
@@ -119,7 +138,10 @@ vec4 integrate() {
     float f=float(i)/float(STEPS);
     float next=start+span*f*(1.-bias*(1.-f));
     float interval=next-last;
-    float t=last+interval*(.33+.34*jitter);
+    // A long step can cross a whole cloud edge. Stratify its samples
+    // across the interval so neighbouring rays don't form terraces.
+    float spread=mix(.32,.88,smoothstep(.48,2.3,interval*metric));
+    float t=last+interval*(.5+spread*(fract(jitter+float(i)*.618034)-.5));
     last=next;
     vec3 v=eye+ray*t;
     float u=radius+v.z;
@@ -134,15 +156,23 @@ vec4 integrate() {
     vec4 voxel=lookup(d,z);
     if (voxel.a<=.0001) continue;
     // Interpolating a neighbouring voxel must never seed a clear cell.
-    vec2 cell=floor((area.xy+d*area.zw)*amountSize);
+    vec2 coord=area.xy+d*area.zw;
+    vec2 cell=floor(coord*amountSize);
     vec4 cover=texture2D(amount,(cell+.5)/amountSize);
-    if (cover.r+cover.g<.001 || z>25.5*cover.b) continue;
+    if (cover.r<.001 || z>25.5*cover.b) continue;
+    // Sample at the actual geographic position on the ray, even when
+    // the baked volume is coarser than the surface forecast. Fractional
+    // cover must survive both interpolation and thick overlapping layers.
+    vec4 guide=texture2D(amount,coord);
+    float total=guide.r;
     float vertical=(b+t)/norm;
     float path=interval*sqrt(max(.000001,1.-vertical*vertical*(1.-1./(relief*relief))));
     float s=voxel.a*voxel.a;
     float sigma=4.*s/max(.0001,1.-s);
-    float tau=path*sigma*strength;
-    vec3 radiance=voxel.rgb/voxel.a;
+    float tau=path*sigma*strength*coverWeight(total);
+    vec3 sampleData=voxel.rgb/voxel.a;
+    vec3 radiance=vec3(sampleData.r,mix(sampleData.r,sampleData.b,.48),sampleData.b);
+    radiance*=mix(vec3(.69,.78,.89),vec3(.98,.99,1.),total);
     // Evaluate sub-voxel relief along the ray itself. The geographic origin,
     // height and gradient kernels are shared with the baked density field.
     // Fade frequencies smaller than one pixel, irrespective of camera motion.
@@ -156,7 +186,7 @@ vec4 integrate() {
       float zeta=z+.254*plume.w+.082*plume.y;
       vec4 lobe=field3(vec3(m1*q*.205,zeta*1.66));
       float coarse=1.-smoothstep(1.1,5.,footprint);
-      float middle=1.-smoothstep(.55,2.8,footprint);
+      float middle=1.-smoothstep(.62,3.2,footprint);
       float detail=.48*coarse*plume.w+.46*middle*lobe.w;
       float edge=middle*lobe.z;
       if (footprint<1.35) {
@@ -173,8 +203,18 @@ vec4 integrate() {
         }
       }
       float textureWeight=smoothstep(.0008,.019,tau);
-      tau*=max(.05,1.+1.6*textureWeight*detail);
-      radiance*=max(.45,1.+textureWeight*(.50*detail+.13*edge));
+      vec2 axis=(255.*guide.ga-128.)/127.;
+      float amountAlong=min(1.,length(axis))*(1.-.67*sampleData.g)*coarse;
+      float streak=0.;
+      if (amountAlong>.01) {
+        float sector=atan(axis.y,axis.x)*1.273239545;
+        float j=floor(sector);
+        vec2 flow=p+plume.xy*1.43+lobe.xy*.92;
+        streak=amountAlong*mix(strand(flow,z,j),strand(flow,z,j+1.),smoothstep(0.,1.,fract(sector)));
+      }
+      float granules=.15+1.18*sampleData.g;
+      tau*=max(.05,1.+textureWeight*(2.28*granules*detail+1.44*streak));
+      radiance*=max(.45,1.+textureWeight*(granules*(.62*detail+.18*edge)+.38*streak));
     }
     float loss=1.-exp(-tau);
     colour+=trans*loss*radiance;

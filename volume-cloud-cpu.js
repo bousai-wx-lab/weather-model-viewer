@@ -7,7 +7,7 @@ const binHeight = k => -.5 + 24.5 * (.28 * k / 64 + .72 * (k / 64) ** 2);
 
 // Keep the optical coefficients in column order. A vertical section through
 // this volume has the same nonlinear altitude bins as the forecast atlases.
-// The two extra channels carry the light and edge contrast weighted by mass,
+// The two extra channels carry light and convective activity weighted by mass,
 // so an empty corner does not darken the edge of a neighbouring cloud.
 function prepare(overview) {
   const { styleGrid, volume, bounds, weather, shape } = overview;
@@ -15,7 +15,7 @@ function prepare(overview) {
   const count = cols * rows;
   const mass = new Float32Array(count * 64);
   const light = new Float32Array(mass.length);
-  const fringe = new Float32Array(mass.length);
+  const activity = new Float32Array(mass.length);
   const lower = new Uint8Array(count).fill(64), upper = new Uint8Array(count);
   for (let k=0; k<64; k++) {
     const offset = 4 * cols * ((k%8) + (k>>3)*8*rows);
@@ -29,11 +29,11 @@ function prepare(overview) {
         const height=clamp(5*volume[index+2]/255-2,0,1);
         const core=Math.max(0,(volume[index+3]-128)/127)*lift*wet;
         const thin=bounds[index+1]/255;
-        const density=3*(volume[index]/255)**2*(.55+wet+1.5*core)
-          *(.52+.76*thin+.8*(1-cover)+core)*(1-.78*ice);
-        mass[i]=density;
-        light[i]=density*(.42+.51*volume[index+1]/255+.19*(height-.5)+.04*ice);
-        fringe[i]=density*(.24+.62*(1-cover)+.24*core+.08*weather[index+2]/255);
+        const density=3*(volume[index]/255)**2*(.55+wet+1.1*core)
+          *(.52+.76*thin+.8*(1-cover)+.8*core)*(1-.64*ice);
+        mass[i]=density/(1+.23*density);
+        light[i]=mass[i]*(.375+.445*volume[index+1]/255+.164*(height-.5)+.026*ice);
+        activity[i]=mass[i]*clamp((core-.025)*2.6,0,1)*(1-ice);
         lower[cell]=Math.min(lower[cell],k);
         upper[cell]=k;
       }
@@ -50,7 +50,7 @@ function prepare(overview) {
       top[a]=binHeight(Math.max(upper[a],upper[b],upper[a+up],upper[b+up])+1.5);
     }
   }
-  const field={west,south,dx,dy,cols,rows,shape,mass,light,fringe,bottom,top};
+  const field={west,south,dx,dy,cols,rows,shape,mass,light,activity,bottom,top};
   fields.set(overview,field);
   return field;
 }
@@ -81,6 +81,23 @@ function interpolate(values,a,b,c,d,x,y,z,step=1) {
   return (left*(1-x)+right*x)*(1-y)+(farLeft*(1-x)+farRight*x)*y;
 }
 
+// The surface forecast can be finer than the cloud profile atlas.
+function channel(bytes,i,right,up,x,y) {
+  return (bytes[i]*(1-x)+bytes[i+right]*x)*(1-y)
+    +(bytes[i+up]*(1-x)+bytes[i+up+right]*x)*y;
+}
+
+// Blend fixed geographic fibres using the double-angle tangent. Rotating
+// the coordinates themselves with each sample would break curved streaks.
+function fibres(x,y,z,ax,ay) {
+  const u=ax*ax, v=ay*ay;
+  if (u+v<.001) return 0;
+  const diagonal=ay<0 ? -1 : 1;
+  const straight=ax<0 ? noise(.033*y,.27*x,z) : noise(.033*x,.27*y,z);
+  const slant=noise(.023*(x+diagonal*y),.191*(y-diagonal*x),z);
+  return (u*straight+v*slant)/Math.sqrt(u+v);
+}
+
 // Adjacent rays share smooth optical moments for this frame only. Opacity
 // and radiance are integrated through the full volume. Resolve fine edges
 // at each image pixel using its own ray, terrain and illumination.
@@ -90,7 +107,7 @@ function opticalGrid(image) {
   const step=Math.max(1,Math.sqrt(image.width*image.height/15000));
   const width=Math.ceil((image.width-1)/step)+1;
   const height=Math.ceil((image.height-1)/step)+1;
-  const grid={width,height,values:new Float32Array(3*width*height)};
+  const grid={width,height,values:new Float32Array(5*width*height)};
   buffers.set(image,grid);
   return grid;
 }
@@ -101,9 +118,9 @@ function opticalGrid(image) {
 export function paintClouds(image,view,style,overview,scene) {
   const {width,height,data}=image;
   data.fill(0);
-  const {west,south,dx,dy,cols,rows,shape,mass,light,fringe,bottom,top}=fields.get(overview) ?? prepare(overview);
+  const {west,south,dx,dy,cols,rows,shape,mass,light,activity,bottom,top}=fields.get(overview) ?? prepare(overview);
   const [lon0,lat0,stepLon,stepLat,nx,ny]=overview.grid;
-  const {amount}=overview;
+  const {guide}=overview;
   const sl=Math.sin(view.lat*radians), cl=Math.cos(view.lat*radians);
   const sy=Math.sin(view.yaw), cy=Math.cos(view.yaw), sp=Math.sin(view.pitch), cp=Math.cos(view.pitch);
   const scale=view.exaggeration, stretch=1-1/(scale*scale);
@@ -166,7 +183,7 @@ export function paintClouds(image,view,style,overview,scene) {
       // A continuous spacing schedule across the whole visible interval.
       // Close paths get small initial steps even when the horizon is far.
       const bias=Math.min(.95,span*metric/45);
-      let previous=start, transmission=1, radiance=0, distance=0;
+      let previous=start, transmission=1, radiance=0, distance=0, convection=0, coverage=0;
       for (let n=1;n<=40 && transmission>.008;n++) {
         const f=n/40;
         const next=start+span*f*(1-bias*(1-f));
@@ -176,18 +193,17 @@ export function paintClouds(image,view,style,overview,scene) {
         if (polar<minPolar || polar>maxPolar) continue;
         const e=eyeE+t*east, equator=eyeEquator+t*equatorStep;
         const lon=view.lon+Math.atan2(e,equator)/radians;
-        const i=Math.floor((lon-lon0)/stepLon+.5);
+        const mx=(lon-lon0)/stepLon, i=Math.floor(mx+.5);
         if (i<0 || i>=nx) continue;
         const horizontal2=e*e+equator*equator;
         const lat=Math.atan2(polar,Math.sqrt(horizontal2))/radians;
-        const j=Math.floor((lat-lat0)/stepLat+.5);
+        const my=(lat-lat0)/stepLat, j=Math.floor(my+.5);
         if (j<0 || j>=ny) continue;
         const cell=4*(j*nx+i);
-        const cover=amount[cell]+amount[cell+1];
-        if (!cover) continue;
+        if (!guide[cell]) continue;
         const radius=Math.sqrt(horizontal2+polar*polar);
         const z=(radius-earthRadius)/scale;
-        if (z>amount[cell+2]*.1) continue;
+        if (z>guide[cell+2]*.1) continue;
         const gx=clamp((lon-west)/dx,0,cols-1), gy=clamp((lat-south)/dy,0,rows-1);
         const ix=Math.floor(gx), iy=Math.floor(gy);
         const column=iy*cols+ix;
@@ -199,35 +215,37 @@ export function paintClouds(image,view,style,overview,scene) {
         const nextRow=iy+1<rows ? 64*cols : 0;
         const density=interpolate(mass,p,q,p+nextRow,q+nextRow,tx,ty,tz);
         if (density<=.0001) continue;
+        const x0=Math.max(0,Math.floor(mx)), y0=Math.max(0,Math.floor(my));
+        const cover=channel(guide,4*(y0*nx+x0),x0+1<nx ? 4 : 0,y0+1<ny ? nx*4 : 0,
+          Math.max(0,mx-x0),Math.max(0,my-y0))/255;
+        const core=interpolate(activity,p,q,p+nextRow,q+nextRow,tx,ty,tz)/density;
         const shapeIndex=4*((iy+(k>>3)*rows)*cols*8+ix+(k%8)*cols);
-        const eastIndex=ix+1<cols ? shapeIndex+4 : shapeIndex;
-        const upIndex=iy+1<rows ? cols*32 : 0;
-        const driftX=(shape[shapeIndex]*(1-tx)+shape[eastIndex]*tx)*(1-ty)
-          +(shape[shapeIndex+upIndex]*(1-tx)+shape[eastIndex+upIndex]*tx)*ty;
-        const driftY=(shape[shapeIndex+1]*(1-tx)+shape[eastIndex+1]*tx)*(1-ty)
-          +(shape[shapeIndex+upIndex+1]*(1-tx)+shape[eastIndex+upIndex+1]*tx)*ty;
+        const right=ix+1<cols ? 4 : 0, above=iy+1<rows ? cols*32 : 0;
+        const driftX=channel(shape,shapeIndex,right,above,tx,ty);
+        const driftY=channel(shape,shapeIndex+1,right,above,tx,ty);
         const px=(lon-135)*91-.02*(driftX-128);
         const py=(lat-36)*KM_LAT-.02*(driftY-128);
         const bank=noise(.048*px+.032*py,.048*py-.032*px,z*.29);
-        const edge=noise(.28*px+bank,.28*py-bank,z*1.68);
-        const texture=.63*bank+.37*edge;
-        const occupied=clamp(2.4*(cover*.01+.64*texture-.2),0,1);
-        if (!occupied) continue;
-        const contrast=interpolate(fringe,p,q,p+nextRow,q+nextRow,tx,ty,tz)/density;
-        const sigma=density*occupied*(1+1.5*contrast*texture);
+        const edge=core>.001 ? noise(.28*px+bank,.28*py-bank,z*1.68) : 0;
+        const texture=.12*bank+core*(.62*bank+.4*edge);
+        const sigma=density*cover*(.72+.28*cover)*Math.max(.02,1+1.52*texture);
         if (sigma<=0) continue;
         const sky=interpolate(light,p,q,p+nextRow,q+nextRow,tx,ty,tz)/density;
         const radial=(b+a*t)/radius;
         const path=interval*Math.sqrt(Math.max(0,a-radial*radial*stretch));
         const weight=transmission*(1-Math.exp(-path*sigma*extinction));
-        radiance+=weight*clamp(sky+.19*texture+.08*edge,.38,1.06);
+        radiance+=weight*(.78+.22*cover)*clamp(sky+.19*texture+.08*core*edge,.38,1.06);
         distance+=weight*t;
+        convection+=weight*core;
+        coverage+=weight*cover;
         transmission-=weight;
       }
-      const index=3*(y*grid.width+x);
+      const index=5*(y*grid.width+x);
       values[index]=1-transmission;
       values[index+1]=radiance;
       values[index+2]=distance;
+      values[index+3]=convection;
+      values[index+4]=coverage;
     }
   }
   for (let y=0;y<height;y++) {
@@ -235,10 +253,10 @@ export function paintClouds(image,view,style,overview,scene) {
     const forward=cp+v*sp, up=v*cp-sp;
     const row=Math.floor((y+.5)*scene.height/height)*scene.width;
     const gy=stepY ? y/stepY : 0, iy=Math.floor(gy), dy=gy-iy;
-    const stride=iy+1<grid.height ? 3*grid.width : 0;
+    const stride=iy+1<grid.height ? 5*grid.width : 0;
     for (let x=0;x<width;x++) {
       const gx=stepX ? x/stepX : 0, ix=Math.floor(gx), dx=gx-ix;
-      const a=3*(iy*grid.width+ix), b=ix+1<grid.width ? a+3 : a;
+      const a=5*(iy*grid.width+ix), b=ix+1<grid.width ? a+5 : a;
       const c=a+stride, d=b+stride;
       const wa=(1-dx)*(1-dy), wb=dx*(1-dy), wc=(1-dx)*dy, wd=dx*dy;
       const alpha=values[a]*wa+values[b]*wb+values[c]*wc+values[d]*wd;
@@ -249,19 +267,39 @@ export function paintClouds(image,view,style,overview,scene) {
       const e=eyeE+t*(h*cy-forward*sy), n=eyeN+t*(h*sy+forward*cy), u=eyeU+t*up;
       const equator=cl*u-sl*n;
       const z=(Math.sqrt(e*e+n*n+u*u)-earthRadius)/scale;
-      const px=(view.lon-135+Math.atan2(e,equator)/radians)*91;
-      const py=(Math.atan2(sl*u+cl*n,Math.sqrt(e*e+equator*equator))/radians-36)*KM_LAT;
+      const lon=view.lon+Math.atan2(e,equator)/radians;
+      const lat=Math.atan2(sl*u+cl*n,Math.sqrt(e*e+equator*equator))/radians;
+      const px=(lon-135)*91, py=(lat-36)*KM_LAT;
+      const mx=clamp((lon-lon0)/stepLon,0,nx-1), my=clamp((lat-lat0)/stepLat,0,ny-1);
+      const i=Math.floor(mx), j=Math.floor(my), index=4*(j*nx+i);
+      const right=i+1<nx ? 4 : 0, above=j+1<ny ? 4*nx : 0;
+      const ax=(channel(guide,index+1,right,above,mx-i,my-j)-128)/127;
+      const ay=(channel(guide,index+3,right,above,mx-i,my-j)-128)/127;
+      const core=(values[a+3]*wa+values[b+3]*wb+values[c+3]*wc+values[d+3]*wd)/alpha;
+      // Restore narrow gaps lost by the coarse image grid. For slanted
+      // paths a single column at the mean distance cannot stand in for
+      // the whole ray, so fade the correction as the path turns horizontal.
+      const steep=clamp((Math.abs(up)/Math.sqrt(1+h*h+v*v)-.7)/.28,0,1);
+      let opacity=alpha;
+      if (steep>0) {
+        const local=channel(guide,index,right,above,mx-i,my-j)/255;
+        const average=(values[a+4]*wa+values[b+4]*wb+values[c+4]*wc+values[d+4]*wd)/alpha;
+        const ratio=Math.min(2,local/Math.max(.01,average));
+        opacity+=steep*alpha*(ratio/Math.max(.001,1-alpha+alpha*ratio)-1);
+        if (opacity<=.002) continue;
+      }
       // Fade subpixel features with the physical footprint of the ray.
       const footprint=t*2/(height*view.lens);
-      const plume=noise(.19*px+.08*py,.19*py-.08*px,1.5*z)/(1+.22*footprint);
-      const edge=noise(.94*px+plume,.94*py-plume,4.2*z)/(1+footprint);
-      const contrast=.65*plume+.35*edge;
+      const plume=noise(.19*px+.08*py,.19*py-.08*px,1.5*z);
+      const edge=core>.001 ? noise(.94*px+plume,.94*py-plume,4.2*z)/(1+footprint) : 0;
+      const streak=fibres(px,py,.43*z,ax,ay);
+      const contrast=((.08+.57*core)*plume+.49*(1-core)*streak)/(1+.22*footprint)+.35*core*edge;
       const radiance=(values[a+1]*wa+values[b+1]*wb+values[c+1]*wc+values[d+1]*wd)/alpha;
       const value=255*daylight*clamp(radiance+.2*contrast,.36,1.06), pixel=4*(y*width+x);
       data[pixel]=value*(.94+.06*warmth);
       data[pixel+1]=value*(.965-.05*warmth);
       data[pixel+2]=value*(1-.17*warmth);
-      data[pixel+3]=255*alpha*(1+1.2*contrast*(1-alpha));
+      data[pixel+3]=255*opacity*(1+1.2*contrast*(1-opacity));
     }
   }
 }
