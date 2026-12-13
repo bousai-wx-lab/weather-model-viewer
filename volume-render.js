@@ -1,7 +1,7 @@
-import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-space-v14';
-import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-flow-v18';
+import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cirrus-wisps-v20';
+import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cirrus-wisps-v20';
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
-import { gradientDirections } from './volume-clouds.js?v=jet-cirrus-v19';
+import { gradientDirections } from './volume-clouds.js?v=cirrus-wisps-v20';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
 
 const windPulseSeconds = 600;
@@ -833,7 +833,7 @@ function createRenderer(gl,notify) {
         gl.depthMask(false);
         for (const attr of attrs) gl.disableVertexAttribArray(attr);
         if (!refiningClouds) scheduler.begin(null,image.width*image.height);
-        field.draw(view,image,style,top,light,program,atmosphereTextures[1]);
+        field.draw(view,image,style,top,light,program,atmosphereTextures[1],atmosphereTextures[5]);
         if (!refiningClouds) scheduler.end();
         gl.bindFramebuffer(gl.FRAMEBUFFER,null);
         gl.viewport(0,0,width,height);

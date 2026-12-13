@@ -866,6 +866,9 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
   const width=Math.ceil((field.nx-1)/strideX)+1,height=Math.ceil((field.ny-1)/strideY)+1;
   const cells=width*height;
   const motifs=new Uint8Array(8*cells);
+  // The double-angle axis cannot distinguish upstream from downstream.
+  // Keep the actual direction and vertical extent of the dominant jet cirrus.
+  const cirrus=new Uint8Array(4*cells);
   const volume=new Uint8Array(width*height*altitudeBins*4);
   const shape=new Uint8Array(volume.length).fill(128);
   const bounds=new Uint8Array(volume.length);
@@ -904,10 +907,23 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
           .map(v=>Math.round(255*weight*clamp(v,0,1))),4*cells+4*(y*width+x));
       }
       const cell=y*width+x, signature=[0,0,0,0];
-      let bestPattern=0,sum=0;
+      cirrus[4*cell]=cirrus[4*cell+1]=128;
+      let bestPattern=0,sum=0,bestJet=0;
       for (const part of parts) {
-        if (part.inferredTau) continue;
         const weight=part.cover*(part.top-part.base);
+        if (part.jet>0 && !part.wave && weight*part.jet>bestJet) {
+          const {u,v}=column.profile[part.level];
+          const speed=Math.hypot(u,v);
+          // Premultiply bounds too, so a neighbouring clear cell fades the
+          // fibres without pulling their altitude towards sea level.
+          const gain=part.jet*clamp(part.cover/.25,0,1);
+          cirrus[4*cell]=128+Math.round(127*gain*u/speed);
+          cirrus[4*cell+1]=128+Math.round(127*gain*v/speed);
+          cirrus[4*cell+2]=Math.round(255*gain*clamp(part.base/24000,0,1));
+          cirrus[4*cell+3]=Math.round(255*gain*clamp(part.top/24000,0,1));
+          bestJet=weight*part.jet;
+        }
+        if (part.inferredTau) continue;
         sum+=weight;
         if (part.band===2 && part.cover>=.45 && part.topT<=-35) shield[cell]=1;
         if (part.type===Cb && part.lift>.12 && part.rainRate>=1) cores[cell]=1;
@@ -994,7 +1010,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
     if (j>0) contourRow(guide,grid[4],grid[5],j-1,aspect);
     if (j===grid[5]-1) contourRow(guide,grid[4],grid[5],j,aspect);
   }
-  return {grid,amount,guide,styleGrid,weather,motifs,patterns,systems,volume,shape,bounds,volumeTop,volumeTypes,
+  return {grid,amount,guide,styleGrid,weather,motifs,cirrus,patterns,systems,volume,shape,bounds,volumeTop,volumeTypes,
     hasTotal:validCells>0};
 }
 

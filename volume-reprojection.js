@@ -21,8 +21,9 @@ const fragment=`
 precision highp float;
 precision highp sampler2D;
 varying vec2 screen;
-uniform sampler2D ground, amount;
-uniform vec2 amountSize, origin;
+uniform sampler2D ground, amount, cloudSpace;
+uniform vec2 amountSize, origin, profileEdge;
+uniform vec4 profileUV;
 uniform float pixelAngle;
 uniform vec2 meridian, lens;
 uniform vec3 eye, rightAxis, upAxis, forwardAxis;
@@ -68,12 +69,22 @@ vec4 field3(vec3 p) {
 
 // Fixed frames keep fine striations anchored as a band curls. A change
 // of tangent blends two fields instead of rotating distant coordinates.
-float strand(vec2 p,float z,float sector) {
+float strand(vec2 p,float z,float sector,vec2 wind,float fringe) {
   float angle=mod(sector,8.)*.392699082;
   vec2 axis=vec2(cos(angle),sin(angle));
   vec2 q=vec2(dot(axis,p),dot(vec2(-axis.y,axis.x),p));
   vec4 line=field3(vec3(q*vec2(.029,.173),z*.68));
-  return line.w+.46*line.y;
+  float body=line.w+.46*line.y;
+  if (fringe<=.001) return body;
+  // A gently deflected, longer fibre inside the original streak. As the
+  // signal falls downstream, narrow the core and fade the remaining tip.
+  float along=dot(axis,wind);
+  float bend=.34*line.w+.12*line.y;
+  vec4 fibre=field3(vec3(q*vec2(.011,.296)+vec2(0.,bend),z*.36));
+  float tip=smoothstep(-.25,.29,-(.74*fibre.x+.26*line.x)*along);
+  float core=smoothstep(-.20+.24*tip,.28+.13*tip,fibre.w+.16*fibre.y);
+  float wisp=(core-.41)*(.75-.27*tip)+.15*fibre.w;
+  return mix(body,.51*body+wisp*(1.+.70*line.w),fringe);
 }
 
 vec4 lookup(vec2 d,float height) {
@@ -197,20 +208,43 @@ vec4 integrate() {
         edge+=fine*.59*eddy.z;
         if (footprint<.64) {
           vec4 curl=field3(vec3(m0*(q+.26*eddy.xy)*.97,zeta*5.29+eddy.w*.26));
-          float fringe=1.-smoothstep(.11,.64,footprint);
-          detail+=fringe*.22*curl.w;
-          edge+=fringe*.31*curl.z;
+          float finest=1.-smoothstep(.11,.64,footprint);
+          detail+=finest*.22*curl.w;
+          edge+=finest*.31*curl.z;
         }
       }
       float textureWeight=smoothstep(.0008,.019,tau);
       vec2 axis=(255.*guide.ga-128.)/127.;
+      vec2 wind=vec2(0.);
+      float fringe=0.;
+      if (z>4. && sampleData.g<.24) {
+        vec2 uv=clamp(profileUV.xy+d*profileUV.zw,profileEdge,1.-profileEdge);
+        vec4 ice=texture2D(cloudSpace,(uv+vec2(2.,4.))/vec2(4.,5.));
+        vec2 velocity=(255.*ice.rg-128.)/127.;
+        float support=max(.01,length(velocity));
+        wind=velocity/support;
+        vec2 layer=24.*ice.ba/support;
+        float outside=max(layer.x-z,z-layer.y);
+        float edgeWeight=1.-smoothstep(.46,.89,total)*(1.-min(1.,length(axis)));
+        fringe=smoothstep(4.,5.,z)*smoothstep(.08,.81,support)*(1.-smoothstep(.0,.48,outside))
+          *(1.-smoothstep(.04,.24,sampleData.g))*edgeWeight;
+        vec2 tangent=vec2(wind.x*wind.x-wind.y*wind.y,2.*wind.x*wind.y);
+        axis=mix(axis,tangent,.79*fringe);
+      }
       float amountAlong=min(1.,length(axis))*(1.-.67*sampleData.g)*coarse;
       float streak=0.;
       if (amountAlong>.01) {
         float sector=atan(axis.y,axis.x)*1.273239545;
         float j=floor(sector);
-        vec2 flow=p+plume.xy*1.43+lobe.xy*.92;
-        streak=amountAlong*mix(strand(flow,z,j),strand(flow,z,j+1.),smoothstep(0.,1.,fract(sector)));
+        vec2 flow=p+plume.xy*(1.43-.59*fringe)+lobe.xy*(.92-.67*fringe);
+        if (fringe>.001) {
+          // Deflect a group of threads together before splitting its ends.
+          vec4 tuft=field3(vec3(m1*p*.017,z*.19));
+          flow+=vec2(-wind.y,wind.x)*(6.4*tuft.w*fringe);
+          // Distance only fades contrast, never the position of a strand.
+          fringe*=middle*(.56+.44*smoothstep(-.38,.12,tuft.x+.45*tuft.w));
+        }
+        streak=amountAlong*mix(strand(flow,z,j,wind,fringe),strand(flow,z,j+1.,wind,fringe),smoothstep(0.,1.,fract(sector)));
       }
       float granules=.15+1.18*sampleData.g;
       tau*=max(.05,1.+textureWeight*(2.28*granules*detail+1.44*streak));
@@ -251,7 +285,7 @@ export function cloudProjection(gl,triangle) {
     gl.deleteProgram(program); return null;
   }
   const position=gl.getAttribLocation(program,'position');
-  const names=['kernel','amount','amountSize','origin','pixelAngle','ground','meridian','lens','eye','rightAxis','upAxis','forwardAxis','area','region','localArea',
+  const names=['kernel','amount','amountSize','cloudSpace','profileUV','profileEdge','origin','pixelAngle','ground','meridian','lens','eye','rightAxis','upAxis','forwardAxis','area','region','localArea',
     'relief','top','rangeKm','strength','light','worldMap','regionMap','localMap','worldSize','regionSize','localSize'];
   const u=Object.fromEntries(names.map(n=>[n,gl.getUniformLocation(program,n)]));
   let layers=[], next, frame, reference, kernel;
@@ -340,7 +374,7 @@ export function cloudProjection(gl,triangle) {
     }
     return Boolean(next || layers.length<3 || !inside(layers[1],view,.21) || !inside(layers[2],view,.21));
   }
-  function draw(view,image,style,top,light,main,amount) {
+  function draw(view,image,style,top,light,main,amount,space) {
     gl.useProgram(program);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D,image.range);
@@ -361,6 +395,13 @@ export function cloudProjection(gl,triangle) {
     gl.bindTexture(gl.TEXTURE_2D,amount);
     gl.uniform1i(u.amount,5);
     gl.uniform2f(u.amountSize,reference.field.grid[4],reference.field.grid[5]);
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D,space);
+    gl.uniform1i(u.cloudSpace,7);
+    const [west,south,dx,dy,nx,ny]=reference.field.styleGrid;
+    gl.uniform2f(u.profileEdge,.5/nx,.5/ny);
+    gl.uniform4f(u.profileUV,(.5+(view.lon-west)/dx)/nx,(.5+(view.lat-south)/dy)/ny,
+      1/(dx*nx*rad),1/(dy*ny*rad));
     gl.uniform2f(u.origin,(view.lon-135)*91,(view.lat-36)*KM_LAT);
     gl.uniform1f(u.pixelAngle,2/(image.height*view.lens));
     const sy=Math.sin(view.yaw),cy=Math.cos(view.yaw),sp=Math.sin(view.pitch),cp=Math.cos(view.pitch);
