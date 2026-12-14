@@ -945,7 +945,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 #volume-graphics-info { margin-bottom: 10px; padding: 6px 8px; font-size: 12px; line-height: 1.55;
   color: #e6eef4; background: #21313d; border-left: 3px solid var(--accent); }
 #volume-close { position: absolute; inset: 8px 12px auto auto; width: 26px; height: 26px; }
-.volume-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) clamp(248px, 22vw, 288px); }
+.volume-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) 228px; }
 .volume-stage { position: relative; min-width: 0; min-height: 0; background: #0b131c; overflow: hidden; }
 #volume-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 #volume-names { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
@@ -969,7 +969,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  padding: 0 13px 14px;
+  padding: 0 10px 14px;
   background: #151e26;
   border-left: 1px solid #354654;
   font-size: 13px;
@@ -980,8 +980,8 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .volume-controls label { min-height: 26px; }
 .volume-controls small { color: var(--muted); line-height: 1.45; }
 .volume-controls .volume-control-row { justify-content: space-between; }
-.volume-control-row select { min-width: 0; max-width: 62%; min-height: 30px; padding-inline: 7px; }
-.volume-controls .volume-map-control select { max-width: 80%; }
+.volume-control-row select { min-width: 0; max-width: 72%; min-height: 30px; padding-inline: 6px; }
+.volume-controls .volume-map-control select { max-width: 82%; }
 .volume-height-readout { justify-content: space-between; color: #ccd8df; }
 #volume-agl { color: #f1f8fa; font-size: 20px; font-variant-numeric: tabular-nums; }
 #volume-eye-altitude { display: block; margin: 0 0 8px; }
@@ -998,12 +998,17 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 #volume-format > .volume-control-row { margin-bottom: 7px; }
 .volume-slider-group { margin: 4px 0 8px; }
 .volume-slider-group label {
-  display: grid; grid-template-columns: 6.1em minmax(0, 1fr) 3.5em; gap: 6px; margin: 1px 0;
+  display: grid; grid-template-columns: 5.4em minmax(0, 1fr) 3.25em; gap: 6px; margin: 1px 0;
 }
 .volume-slider-group input[type="range"] { min-width: 0; margin: 0; }
 .volume-slider-group output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 #volume-colors:not(:empty) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 9px; margin-bottom: 7px; }
-#volume-colors label { justify-content: space-between; gap: 4px; margin: 2px 0; }
+#volume-colors:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr); }
+#volume-colors label {
+  justify-content: flex-start; gap: 6px; min-height: 31px; margin: 2px 0; padding: 3px 5px;
+  border: 1px solid #37464f; border-radius: 6px; background: #1b2730;
+}
+#volume-colors input + span { min-width: 0; }
 #volume-colors input[type="color"] {
   flex: none; width: 29px; height: 23px; padding: 2px;
   border: 1px solid #526370; border-radius: 4px; background: #1b2730; cursor: pointer;

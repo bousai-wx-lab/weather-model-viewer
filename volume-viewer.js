@@ -9,7 +9,7 @@ import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
-  wind: ['風の流線', ['#63d8f4','#ff994c'], ['弱風','強風'], .95],
+  wind: ['風', ['#63d8f4','#ff994c'], ['弱風','強風'], .95],
   rain: ['降水', phases.colors, phases.labels, .92],
   clouds: ['雲', [], [], .88],
   wet: ['湿数', ['#c6dde8'], ['湿潤域'], .36],
@@ -452,7 +452,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     style.colors.forEach((value,i)=>{
       const label=document.createElement('label'), input=document.createElement('input');
       input.type='color'; input.value=value;
-      label.append(definitions[id][2][i],input);
+      const name=document.createElement('span');
+      name.textContent=definitions[id][2][i];
+      label.append(input,name);
       colors.append(label);
       input.onchange=()=>{
         style.colors[i]=input.value;
@@ -462,7 +464,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   for (const [id,[name,colors,,opacity]] of Object.entries(definitions)) {
     const label=document.createElement('label'), box=document.createElement('input');
-    box.type='checkbox'; box.checked=id==='wind'; box.value=id;
+    box.type='checkbox'; box.checked=['wind','rain','clouds'].includes(id); box.value=id;
     layers[id]={ on:box.checked, colors:[...colors], opacity, density:1 };
     label.append(box,name); get('layers').append(label);
     editor.add(new Option(name,id));
