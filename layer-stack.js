@@ -1,4 +1,4 @@
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, isMoistureTemperature, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=omega-ascent-red';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, SHOWALTER_LEVELS, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, isMoistureTemperature, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=cin-ssi';
 import {
   contourSettings, EDITABLE_LAYER_COLORS, hasHighlightedContours, highlightedContourLegend, isHighlightedContour,
 } from './overlays.js?v=upper-moisture';
@@ -31,8 +31,8 @@ const options = {
     ...windOptions,
   ],
   indices: [
-    ...['cape', 'lcl', 'lfc', 'el'].map((field) => ({ field, name: field.toUpperCase(), kind: 'raster', parcel: true })),
-    filled('ssi'), filled('pw'),
+    ...['cape', 'cin', 'lcl', 'lfc', 'el'].map((field) => ({ field, name: field.toUpperCase(), kind: 'raster', parcel: true })),
+    ...Object.keys(SHOWALTER_LEVELS).map(filled), filled('pw'),
   ],
   upper: [
     withContours('theta_e'), { ...withContours('height'), name: '等高度線' },

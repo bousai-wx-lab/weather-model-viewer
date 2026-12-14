@@ -39,14 +39,14 @@
     },
     {
       "path": "app.js",
-      "bytes": 93777,
-      "sha256": "9c5147d6e5622668ba5fde7eb0d985c4b953bfff26905b94d855655a8ea9b94b",
+      "bytes": 93731,
+      "sha256": "7ef4bf6593228797fd8f6c549859e06904aa708124abcc21a6d4a35762ffdd2b",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
-      "bytes": 62566,
-      "sha256": "d25fe9d0cbbcafbf75c6a17d48849e9715a829a98a02ad4406f56dacb220aa30",
+      "bytes": 62561,
+      "sha256": "46021be538b9fe8d2e7b29db56c3522b8bb1204e4d36e6877399bf968b1338f9",
       "mime_type": "text/javascript"
     },
     {
@@ -105,32 +105,32 @@
     },
     {
       "path": "index-grid.js",
-      "bytes": 3353,
-      "sha256": "fb09daadd02a977a0e23ff9e42af228f4a479c77c73416a84d116047c62075ed",
+      "bytes": 3501,
+      "sha256": "37f98259c9bf67ef229979f9b4fc3e654b768f04dfbb44f89ecc8ce5611e0010",
       "mime_type": "text/javascript"
     },
     {
       "path": "index.html",
-      "bytes": 90305,
-      "sha256": "cc83817046bbd3f7322457d967a0c256931decd0ed9e9b8055f7aae2d17b845c",
+      "bytes": 90678,
+      "sha256": "f1531a35795a56935ebe4f80be9c39cd250c0ada57bb7571a5be24d3993a7743",
       "mime_type": "text/html"
     },
     {
       "path": "layer-stack.js",
-      "bytes": 50061,
-      "sha256": "10dfcdf04802a88293a496dba6f307b650419d83bafd968207c0c211d40f9ad5",
+      "bytes": 50108,
+      "sha256": "284f5cec764f074af9712a6d2429b61b19f50a6dcf696bed6c5418d7a1bb1adb",
       "mime_type": "text/javascript"
     },
     {
       "path": "layers.js",
-      "bytes": 36482,
-      "sha256": "580ab97901c5a23a5bfaf35f7ded86e630b337e1ae4ac0c3a9f017e7a2fb398a",
+      "bytes": 37083,
+      "sha256": "cffd7ee2cf91c3195f25f73cc499e61519f51abd2b7dbccb8a957cdc87d15a8d",
       "mime_type": "text/javascript"
     },
     {
       "path": "map.js",
-      "bytes": 41114,
-      "sha256": "fa52b74b2aedd51a46af495f392c4a88beaaf7aef074730c17f14bcb6bd15b72",
+      "bytes": 41105,
+      "sha256": "3a4d49ce31075b0c3152425b9defe91347aa39ac2bd6089e55df7d11b1754525",
       "mime_type": "text/javascript"
     },
     {
@@ -171,14 +171,14 @@
     },
     {
       "path": "point-profile.js",
-      "bytes": 77887,
-      "sha256": "714e9f7828de91208fee3ac783b62eab4c98e0e1c048fdadf220ddce29dcb49b",
+      "bytes": 78611,
+      "sha256": "c65e144b71ce189279efbfbbc16bf06c8ed0ddb85c0ca101037f684aa39dc913",
       "mime_type": "text/javascript"
     },
     {
       "path": "profile-thermodynamics.js",
-      "bytes": 14738,
-      "sha256": "7363df93784c4efc88e2f84db157e9d8cb0f75be6aa083edd9b8a6d269aadbd2",
+      "bytes": 15508,
+      "sha256": "620a0ee4a93b2ec5f4aea4e5536c9c7d9d6fb552d9ee75b219f9de23658eae88",
       "mime_type": "text/javascript"
     },
     {

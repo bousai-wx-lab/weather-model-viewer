@@ -180,6 +180,11 @@ const CAPE = {
   colors: ['#293449', '#395c88', '#388baf', '#43b39b', '#e0cf67', '#ec9749', '#d74e50', '#a73c83'],
   limits: [0, 100, 250, 500, 1000, 1500, 2500, 4000],
 };
+const CIN = {
+  unit: 'J/kg', scale: 1, digits: 0, extendsBelow: true, foregroundBoundaries: true,
+  colors: ['#592468', '#793581', '#9f4c92', '#bc689e', '#d390ae', '#dcc0c6', '#b9ccd8', '#7daabf'],
+  limits: [-500, -300, -200, -125, -75, -40, -15, 0],
+};
 const PARCEL_PRESSURE = {
   unit: 'hPa', scale: 10, digits: 0, extendsBelow: true, foregroundBoundaries: true,
   colors: ['#6c4593', '#4c63a6', '#498bb9', '#68b7b2', '#c3cf85', '#e7bc69', '#dc8350', '#b84445'],
@@ -190,6 +195,7 @@ export const PARCEL_PRESSURES = [1000, 975, 950];
 for (const parcel of [...Object.keys(INDEX_PARCELS), ...PARCEL_PRESSURES.map((p) => 'p' + p)]) {
   const launch = INDEX_PARCELS[parcel] ?? parcel.slice(1) + ' hPa';
   ELEMENTS['cape_' + parcel] = { ...CAPE, name: capeNames[parcel] ?? launch + ' CAPE' };
+  ELEMENTS['cin_' + parcel] = { ...CIN, name: 'CIN（' + launch + '）', noConvectionLabel: 'LFCなし' };
   for (const [field, limits] of [
     ['lcl', [500, 600, 700, 750, 800, 850, 900, 950]],
     ['lfc', [400, 500, 600, 650, 700, 800, 900, 950]],
@@ -198,11 +204,14 @@ for (const parcel of [...Object.keys(INDEX_PARCELS), ...PARCEL_PRESSURES.map((p)
     ELEMENTS[field + '_' + parcel] = { ...PARCEL_PRESSURE, limits, name: field.toUpperCase() + '（' + launch + '）' };
   }
 }
-ELEMENTS.ssi = {
-  unit: '℃', name: 'SSI', extendsBelow: true, foregroundBoundaries: true,
-  colors: ['#a5447a', '#ce5356', '#e59657', '#e5c776', '#afc7b7', '#76a9ca', '#5579ad', '#454d86'],
-  limits: [-10, -7, -4, -2, 0, 2, 4, 8],
-};
+export const SHOWALTER_LEVELS = { ssi: [850, 500], ssi925: [925, 700] };
+for (const [field, [launch, target]] of Object.entries(SHOWALTER_LEVELS)) {
+  ELEMENTS[field] = {
+    unit: '℃', name: 'SSI（' + launch + '-' + target + '）', extendsBelow: true, foregroundBoundaries: true,
+    colors: ['#a5447a', '#ce5356', '#e59657', '#e5c776', '#afc7b7', '#76a9ca', '#5579ad', '#454d86'],
+    limits: [-10, -7, -4, -2, 0, 2, 4, 8],
+  };
+}
 ELEMENTS.wet_area = { name: '湿域', unit: '℃', scale: 1 };
 export const WET_AREA_LIMIT = 3;
 ELEMENTS.curvature_vorticity = { ...ELEMENTS.vorticity, name: '曲率渦度' };
@@ -571,7 +580,7 @@ export function reading(element, fields, cell, level) {
     const label = ELEMENTS[element].labels[sample - 1];
     return label ? { label, value: sample } : { label: '判定不能', value: null };
   }
-  if (sample === NO_CONVECTION_LEVEL) return { label: 'なし', value: null };
+  if (sample === NO_CONVECTION_LEVEL) return { label: ELEMENTS[element].noConvectionLabel ?? 'なし', value: null };
   if (sample === OUTSIDE_INDEX_DOMAIN) return { label: '算出範囲外', value: null };
   if ((element === 'snow' || element === 'snow_upper') && sample === NO_SNOW) return { label: '-', value: null };
   const { scale, digits = 1, unit } = ELEMENTS[element];

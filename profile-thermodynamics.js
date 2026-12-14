@@ -220,6 +220,23 @@ function buoyancyLayer(points, lclPressure) {
   return { cape, lfc, el };
 }
 
+function inhibitionEnergy(points, lfc) {
+  if (!lfc) return null;
+  let cin = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    const lower = points[i - 1];
+    if (lower.pressure <= lfc.pressure) break;
+    const upper = points[i].pressure < lfc.pressure ? lfc : points[i];
+    const negative = Math.min(0, lower.delta) + Math.min(0, upper.delta);
+    if (negative === 0) continue;
+    // Only the negative part of a segment that crosses zero contributes.
+    const fraction = -negative / (Math.abs(lower.delta) + Math.abs(upper.delta));
+    const depth = Math.log(lower.pressure / upper.pressure);
+    cin += RD * negative / 2 * depth * fraction;
+  }
+  return cin;
+}
+
 // The first LFC and last EL bound the positive-buoyancy layers of the surface parcel.
 export function surfaceParcel(start, levels, environmentStart = start, includeChart = true) {
   const lcl = condensationLevel(start.pressure, start.temperature, start.dewpoint);
@@ -251,10 +268,11 @@ export function surfaceParcel(start, levels, environmentStart = start, includeCh
     return { pressure, parcelVirtual: virtual, environmentVirtual: reference, delta: virtual - reference };
   });
   const { cape, lfc, el } = buoyancyLayer(sampled, lcl.pressure);
+  const cin = inhibitionEnergy(sampled, lfc);
   const complete = environment.length > 1 && top <= 100;
   const incomplete = !complete || (lfc !== null && el === null);
   const energy = lfc !== null || complete ? cape : null;
-  if (!includeChart) return { lcl, lfc, el: complete ? el : null, cape: incomplete ? null : energy };
+  if (!includeChart) return { lcl, lfc, el: complete ? el : null, cape: incomplete ? null : energy, cin };
   const heights = [environmentStart, ...levels.filter((level) => level.pressure < start.pressure)];
   const mark = (pressure) => pressure === null ? null : { pressure, height: soundingHeight(heights, pressure) };
   const levelOfFreeConvection = mark(lfc?.pressure ?? null);
@@ -267,19 +285,19 @@ export function surfaceParcel(start, levels, environmentStart = start, includeCh
   }
   return {
     ...start, trace, virtualProfile: sampled, lcl: mark(lcl.pressure), lfc: levelOfFreeConvection, el: mark(el),
-    cape: energy, incomplete,
+    cape: energy, cin, incomplete,
     dryApproximation,
   };
 }
 
-export function showalterParcel(levels, surfacePressure) {
-  if (Number.isFinite(surfacePressure) && surfacePressure < 850) return null;
-  const start = levels.find(({ pressure }) => pressure === 850);
-  const end = levels.find(({ pressure }) => pressure === 500);
+export function showalterParcel(levels, surfacePressure, launch = 850, target = 500) {
+  if (Number.isFinite(surfacePressure) && surfacePressure < launch) return null;
+  const start = levels.find(({ pressure }) => pressure === launch);
+  const end = levels.find(({ pressure }) => pressure === target);
   if (!start || !Number.isFinite(end?.temperature)) return null;
   const lcl = condensationLevel(start.pressure, start.temperature, start.dewpoint);
   if (!lcl) return null;
-  const trace = parcelTrace(start, 500, lcl);
+  const trace = parcelTrace(start, target, lcl);
   return { trace, index: end.temperature - trace.at(-1).temperature, environment: end.temperature };
 }
 

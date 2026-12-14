@@ -1,12 +1,13 @@
-import { MISSING, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, cellIndex } from './layers.js?v=gsm-native-times';
+import { MISSING, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, SHOWALTER_LEVELS, cellIndex } from './layers.js?v=cin-ssi';
 import { boundaryLayerStarts, condensationLevel, dewPoint, pressureAtElevation, showalterParcel,
-  surfaceParcel } from './profile-thermodynamics.js?v=index-map';
+  surfaceParcel } from './profile-thermodynamics.js?v=cin-ssi';
 
 export function calculateIndexGrid({
   grid, groundGrid, ground, elevation, air, levels, parcel, kind, firstRow = 0, lastRow = grid[5],
 }) {
   const [west, south, dx, dy, width] = grid;
-  const fields = (kind === 'ssi' || kind === 'lcl' ? [kind] : ['cape', 'lfc', 'el'])
+  const showalter = SHOWALTER_LEVELS[kind];
+  const fields = (showalter || kind === 'lcl' ? [kind] : ['cape', 'cin', 'lfc', 'el'])
     .map((name) => [name, new Float32Array(width * (lastRow - firstRow)).fill(MISSING)]);
   const output = Object.fromEntries(fields);
   const profile = levels.map((pressure) => ({
@@ -31,9 +32,9 @@ export function calculateIndexGrid({
       const temperature = temperatures[i];
       return { pressure, temperature, dewpoint: dewPoint(temperature, humidities?.[i]) };
     });
-    if (kind === 'ssi') {
-      const value = showalterParcel(levelsAtCell, pressure)?.index;
-      if (Number.isFinite(value)) output.ssi[at] = value * 10;
+    if (showalter) {
+      const value = showalterParcel(levelsAtCell, pressure, ...showalter)?.index;
+      if (Number.isFinite(value)) output[kind][at] = value * 10;
       continue;
     }
     const surface = { pressure, temperature: t, dewpoint: dewPoint(t, ground.relative_humidity_2m?.[s]) };
@@ -49,9 +50,10 @@ export function calculateIndexGrid({
     const environmentStart = parcel === 'ml' || parcel === 'fcst' ? surface : start;
     const result = surfaceParcel(start, levelsAtCell, environmentStart, false);
     if (Number.isFinite(result?.cape)) output.cape[at] = result.cape;
+    if (Number.isFinite(result?.cin)) output.cin[at] = result.cin;
     if (Number.isFinite(result?.lfc?.pressure)) output.lfc[at] = result.lfc.pressure * 10;
     if (Number.isFinite(result?.el)) output.el[at] = result.el * 10;
-    if (result?.cape === 0 && !result.lfc) output.lfc[at] = output.el[at] = NO_CONVECTION_LEVEL;
+    if (result?.cape === 0 && !result.lfc) output.cin[at] = output.lfc[at] = output.el[at] = NO_CONVECTION_LEVEL;
   }
   return output;
 }

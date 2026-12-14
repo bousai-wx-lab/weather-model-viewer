@@ -1,7 +1,7 @@
-import { MISSING, colorFor, elementScale, equivalentPotentialTemperature, fieldAt, reading, snowGrid, windDirection } from './layers.js?v=gsm-native-times';
+import { MISSING, SHOWALTER_LEVELS, colorFor, elementScale, equivalentPotentialTemperature, fieldAt, reading, snowGrid, windDirection } from './layers.js?v=cin-ssi';
 import { addWindBarb } from './overlays.js?v=gsm-native-times';
 import { boundaryLayerStarts, dewPoint, pressureAtElevation, showalterParcel, soundingCurves, soundingProjection,
-  surfaceParcel, virtualTemperatureCelsius, wetBulb } from './profile-thermodynamics.js?v=cross-section-wind';
+  surfaceParcel, virtualTemperatureCelsius, wetBulb } from './profile-thermodynamics.js?v=cin-ssi';
 
 const HOUR = 3600000;
 const groundBand = { name: 'ground', domain: 'surface', levels: [0, 0] };
@@ -13,7 +13,10 @@ const upperBands = [[500, 1000], [300, 499], [100, 299]]
   .map((levels) => ({ name: 'upper' + levels[0], domain: 'upper', levels }));
 const parcelColor = '#f7fafc';
 const editColor = '#b5ff62';
-const showalterColor = '#ffb76c';
+const showalterColors = { ssi: '#ffb76c', ssi925: '#f49bc4' };
+const showalterLayers = Object.entries(SHOWALTER_LEVELS).map(([field, [launch, target]]) => ({
+  field, launch, target, name: elementScale(field).name, color: showalterColors[field],
+}));
 const lfcColor = '#ffe580';
 const parcelMarkers = [['LCL', 'lcl', '#a6f17d'], ['LFC', 'lfc', lfcColor], ['EL', 'el', '#f99de1']];
 const virtualCurves = [
@@ -1084,7 +1087,10 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       .map(([key, start]) => [key, { start, environmentStart: actualAtStart(key), cape: surfaceParcel(start, environment, actualAtStart(key)) }]));
     return {
       environment, levels, usableLevels, results,
-      ssi: showalterParcel(levels, fieldAt(fields.surface_pressure, hour)),
+      showalter: showalterLayers.map((layer) => ({
+        ...layer, parcel: showalterParcel(levels, layer.field === 'ssi' ? fieldAt(fields.surface_pressure, hour) : pressureLimit,
+          layer.launch, layer.target),
+      })),
     };
   }
 
@@ -1227,7 +1233,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     return number(mark.pressure, 0) + ' hPa' + height;
   }
 
-  function appendParcelMetrics(note, { start, cape, ssi, results, edited }) {
+  function appendParcelMetrics(note, { start, cape, showalter, results, edited }) {
     const metrics = document.createElement('span');
     metrics.className = 'profile-parcel-metrics';
     const capeText = (result) => result?.cape == null ? '—' :
@@ -1237,7 +1243,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       ...Object.entries(capeLabels).map(([key, label]) => [label, capeText(results.get(key)?.cape), parcelColor, !edited && key === parcelChoice]),
       ...(specifiedLevel ? [[parcelChoice.slice(2) + ' hPa CAPE', capeText(results.get(parcelChoice)?.cape), parcelColor, !edited]] : []),
       ...(edited ? [['EDIT CAPE', capeText(cape), editColor, true]] : []),
-      ['SSI', ssi ? number(ssi.index, 1) + ' ℃' : '—', showalterColor, false],
+      ['CIN', Number.isFinite(cape?.cin) ? number(cape.cin, 0) + ' J/kg' : '—', edited ? editColor : parcelColor, true],
+      ...showalter.map(({ name, color, parcel }) => [name, parcel ? number(parcel.index, 1) + ' ℃' : '—', color, false]),
       ...parcelMarkers.map(([label, key, color]) => [label, markValue(cape?.[key]), color, false]),
     ]) {
       const value = document.createElement('strong');
@@ -1268,7 +1275,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       const [lon, lat] = session.marine.cell.coordinates;
       details.push('SFCの海上格子 ' + lat.toFixed(3) + '°N ' + lon.toFixed(3) + '°E');
     }
-    if (session.parcelLoading) details.push('CAPE用の高層データを取得中');
+    if (session.parcelLoading) details.push('指数計算用の高層データを取得中');
     else if (cape?.lfc && !cape.el) details.push('ELはデータ範囲外');
     const hiddenLevels = parcelMarkers.filter(([, key]) => cape?.[key]?.pressure < Number(levelLimit.value))
       .map(([label]) => label);
@@ -1280,7 +1287,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     note.append(caption);
   }
 
-  function paintParcels(ctx, card, x, y, { start, cape, ssi, edited }, addHit) {
+  function paintParcels(ctx, card, x, y, { start, cape, showalter, edited }, addHit) {
     const { left, right, top, bottom } = card.box;
     const pathColor = edited ? editColor : parcelColor;
     card.parcelHandles = [];
@@ -1288,17 +1295,20 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     ctx.lineWidth = 1.65;
     ctx.setLineDash([4, 3]);
     if (cape) line(ctx, cape.trace.map(({ temperature, pressure }) => [x(temperature, pressure), y(pressure)]), pathColor);
-    ctx.setLineDash([5, 3, 1, 3]);
-    if (ssi) line(ctx, ssi.trace.map(({ temperature, pressure }) => [x(temperature, pressure), y(pressure)]), showalterColor);
     ctx.setLineDash([]);
-    if (ssi) {
-      const at = y(500);
-      const lifted = x(ssi.trace.at(-1).temperature, 500);
-      const environment = x(ssi.environment, 500);
+    for (const { parcel, target, color, name } of showalter) {
+      if (!parcel) continue;
+      ctx.lineWidth = 1.65;
+      ctx.setLineDash([5, 3, 1, 3]);
+      line(ctx, parcel.trace.map(({ temperature, pressure }) => [x(temperature, pressure), y(pressure)]), color);
+      ctx.setLineDash([]);
+      const at = y(target);
+      const lifted = x(parcel.trace.at(-1).temperature, target);
+      const environment = x(parcel.environment, target);
       ctx.lineWidth = 1;
-      line(ctx, [[environment, at], [lifted, at]], showalterColor);
-      for (const end of [environment, lifted]) line(ctx, [[end, at - 3], [end, at + 4]], showalterColor);
-      addHit(lifted, at, 'SSI ' + number(ssi.index, 1) + ' ℃ · 850→500 hPa');
+      line(ctx, [[environment, at], [lifted, at]], color);
+      for (const end of [environment, lifted]) line(ctx, [[end, at - 3], [end, at + 4]], color);
+      addHit(lifted, at, name + ' ' + number(parcel.index, 1) + ' ℃');
     }
     if (start) {
       const at = y(start.pressure);
@@ -1397,7 +1407,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
         const offset = temperatureOffset(start.pressure);
         values.push(...[start.temperature, start.dewpoint].filter(Number.isFinite).map((value) => value + offset));
       }
-      for (const parcel of [parcels.cape, parcels.ssi]) {
+      for (const parcel of [parcels.cape, ...parcels.showalter.map(({ parcel }) => parcel)]) {
         for (const { temperature, pressure } of parcel?.trace ?? []) {
           if (pressure >= pressureTop && Number.isFinite(temperature)) values.push(temperature + temperatureOffset(pressure));
         }
@@ -1528,7 +1538,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
         ...related.map((curve) => [curve.name, curve.color, false, curve.strokeWidth]),
         [parcels.edited ? 'EDITパーセル' : '選択パーセル', parcels.edited ? editColor : parcelColor, true, 1.65],
         ...(showVirtual ? virtualCurves.map(({ label, color: stroke }) => [label, stroke, true, 1.8]) : []),
-        ['SSI 850→500 hPa', showalterColor, true, 1.65],
+        ...parcels.showalter.map(({ name, color }) => [name, color, true, 1.65]),
         ...soundingCurves().map((curve) => [curve.label, curve.color, Boolean(curve.dashes.length)]),
       ]) {
         const label = document.createElement('span');

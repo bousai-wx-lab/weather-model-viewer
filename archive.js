@@ -1,4 +1,4 @@
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, upperMoistureInputs } from './layers.js?v=upper-moisture';
+import { MISSING, SHOWALTER_LEVELS, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, upperMoistureInputs } from './layers.js?v=cin-ssi';
 import { calculateUpperSnow } from './upper-snow.js?v=surface-icing';
 import { EXTERNAL_MODELS, amountHours, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=partial-gfs';
 
@@ -852,24 +852,23 @@ async function readIndexInputs(key, run, end, kind, parcel) {
   }
 
   const isobaric = parcel?.startsWith('p');
+  const showalter = SHOWALTER_LEVELS[kind];
   const groundNames = ['temperature_2m', 'pressure_msl'];
-  if (kind !== 'ssi' && !isobaric) groundNames.push('relative_humidity_2m');
+  if (!showalter && !isobaric) groundNames.push('relative_humidity_2m');
   const airVariables = upper.archive.meta.variables;
   const temperature = (p) => 'temperature_' + p + 'hPa';
   const humidity = (p) => 'relative_humidity_' + p + 'hPa';
   const hasLevel = (p) => airVariables.has(temperature(p)) && (p < 300 || airVariables.has(humidity(p)));
   const launchPressure = isobaric ? Number(parcel.slice(1)) : null;
-  let required = LEVELS;
-  if (kind === 'ssi') required = [850, 500];
+  let required = showalter ?? LEVELS;
   if (kind === 'lcl') {
     required = isobaric ? [launchPressure] : parcel === 'sfc' ? [] : LEVELS.filter((p) => p >= 300);
   }
-  const levels = kind === 'ssi' || (kind === 'lcl' && (isobaric || parcel === 'sfc')) ? required
+  const levels = showalter || (kind === 'lcl' && (isobaric || parcel === 'sfc')) ? required
     : analysisLevels(upper.archive.spec).filter((p) => hasLevel(p) && (kind !== 'lcl' || p >= 300));
   const upperNames = levels.flatMap((p) => [temperature(p), ...(
-    kind === 'ssi' ? p === 850 ? [humidity(p)] : []
-      : airVariables.has(humidity(p)) ? [humidity(p)] : [])]);
-  const needsHumidity = (p) => kind === 'ssi' ? p === 850 : p >= 300;
+    (showalter ? p === showalter[0] : airVariables.has(humidity(p))) ? [humidity(p)] : [])]);
+  const needsHumidity = (p) => showalter ? p === showalter[0] : p >= 300;
   const missing = [...new Set([...required, ...(isobaric ? [launchPressure] : [])])]
     .filter((p) => !airVariables.has(temperature(p)) || (needsHumidity(p) && !airVariables.has(humidity(p))));
   if (missing.length || groundNames.some((name) => !surface.archive.meta.variables.has(name))) {
@@ -906,7 +905,7 @@ async function readAirGrid(key, upper, names, end) {
 function calculateIndexRows(inputs, kind, parcel, firstRow, lastRow, signal) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const calculator = new Worker(new URL('./index-grid.js?v=gsm-native-times', import.meta.url), { type: 'module' });
+    const calculator = new Worker(new URL('./index-grid.js?v=cin-ssi', import.meta.url), { type: 'module' });
     function finish(callback, value) {
       calculator.terminate();
       signal.removeEventListener('abort', abort);
@@ -947,7 +946,7 @@ async function calculateIndex(inputs, kind, parcel, signal) {
 
 export async function indexFrame(key, run, end, element, signal) {
   const [field, parcel] = element.split('_');
-  const kind = ['cape', 'lfc', 'el'].includes(field) ? 'convection' : field;
+  const kind = ['cape', 'cin', 'lfc', 'el'].includes(field) ? 'convection' : field;
   const frame = [key, run, end].join('/');
   const resultKey = [frame, kind, parcel].join('/');
   let fields = indexFieldsCache.get(resultKey);
