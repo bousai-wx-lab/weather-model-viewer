@@ -99,8 +99,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 86859,
-      "sha256": "9d5716cc77546dedbf5062b44e266ed7471336f7241adbd2e67e370f1ac7c9ec",
+      "bytes": 86856,
+      "sha256": "1f51d4112c1c64fd6ca54d6ec0214c3311330175ad4d07877ba06285b866819b",
       "mime_type": "text/html"
     },
     {
@@ -237,8 +237,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 66009,
-      "sha256": "5d4ffd40caa324a671152602f409e2d45971a6dcd3af4276fd45892ce2abbca8",
+      "bytes": 66685,
+      "sha256": "4b331f9cdbd5c4da7cb9265db96a2b05ae2f85869c9c948f228411d83a6a9f0e",
       "mime_type": "text/css"
     },
     {
