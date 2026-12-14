@@ -1,30 +1,23 @@
-import { patternNames } from './volume-cloud-patterns.js?v=cloud-streets-v21';
-import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel, surfaceLcl } from './volume-clouds.js?v=cloud-streets-v21';
+import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-streets-v21';
 import { canvasGraphics } from './volume-canvas.js?v=cloud-streets-v21';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
-import { cellIndex, elementScale, gridSample, windDirection } from './layers.js?v=gsm-native-times';
-import { atHeight, cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
+import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
+import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
 import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-streets-v21';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
   wind: ['風の流線', ['#63d8f4','#ff994c'], ['弱風','強風'], .95],
-  rain: ['降水粒子（推定）', phases.colors, phases.labels, .92],
+  rain: ['降水', phases.colors, phases.labels, .92],
+  clouds: ['雲', [], [], .88],
   wet: ['湿数', ['#c6dde8'], ['湿潤域'], .36],
-  clouds: ['推定雲（十種雲形）', [], [], .88],
-  freezing: ['フリージングレベル', ['#ff979e'], ['0 ℃面'], .24],
 };
-const modes = { wind: 'LINES', rain: 'POINTS', wet: 'TRIANGLES', clouds: 'TRIANGLES', freezing: 'TRIANGLES' };
+const modes = { wind: 'LINES', rain: 'POINTS', wet: 'TRIANGLES', clouds: 'TRIANGLES' };
 const initialView = { yaw: 0, pitch: .18, radius: 6, mode: 'eye', lens: 1.65 };
 const tokyoBayView = { lon: 139.86, lat: 35.56, yaw: .84, pitch: .19, height: 500 };
 const deg = 180 / Math.PI;
-function horizontalWind(u,v) {
-  const speed=Math.hypot(u,v);
-  const compass=['北','北北東','北東','東北東','東','東南東','南東','南南東','南','南南西','南西','西南西','西','西北西','北西','北北西'];
-  return (speed<.3 ? '静穏' : compass[Math.round(windDirection(u,v)/22.5)%16]+'の風')+' '+speed.toFixed(1)+' m/s';
-}
 const format = n => Math.round(n).toLocaleString('ja-JP');
 
 export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt, geographicNames, loadStations) {
@@ -32,7 +25,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const pressureInterval=get('pressure-interval'), pressureColor=get('pressure-color');
   let pressureStep=Number(pressureInterval.defaultValue), pressureLineColor;
   const canvas = get('canvas'), time = get('time'), editor = get('edit');
-  const layers = {};
+  const layers = {freezing: {on: false, opacity: 0}};
   const pointers = new Map();
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let context, graphics, data, grid, view, controller, locationRequest;
@@ -372,7 +365,6 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         entry('地表から1 km以内の雲底は地上パーセルのLCL。飽和時は霧を含みます。');
       }
     }
-    if (layers.freezing.on) entry('気温 0 ℃の面');
     for (const [id,style] of Object.entries(layers)) {
       if (id!=='clouds' && grid && style.on && !counts[id]) entry(id==='rain' && !data.ground.precipitation ? 'この時刻の降水量データなし' : definitions[id][0]+'：表示範囲に該当データなし');
     }
@@ -440,10 +432,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   function showStyle() {
     const id=editor.value, style=layers[id], colors=get('colors');
     const density=get('density');
-    density.min=(id==='freezing' || id==='wet') ? 50 : 25;
-    density.max=(id==='freezing' || id==='wet') ? 150 : 200;
-    density.step=(id==='freezing' || id==='wet') ? 50 : 5;
-    get('density-label').textContent=(id==='freezing' || id==='wet') ? '面の細かさ' : '密度';
+    density.min=(id==='wet') ? 50 : 25;
+    density.max=(id==='wet') ? 150 : 200;
+    density.step=(id==='wet') ? 50 : 5;
+    get('density-label').textContent=(id==='wet') ? '面の細かさ' : '密度';
     get('opacity').value=Math.round(style.opacity*100);
     get('density').value=Math.round(style.density*100);
     for (const key of ['opacity','density']) get(key+'-out').value=get(key).value+'%';
@@ -545,57 +537,14 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     get('height').setAttribute('aria-valuetext',format(get('height').valueAsNumber)+' m');
     const point=[view.lon,view.lat];
     const name=city && cityPoint?.every((n,i)=>Math.abs(n-point[i])<.0001) ?
-      city.prefecture+' '+city.municipality : view.lat.toFixed(2)+'°N '+view.lon.toFixed(2)+'°E';
-    const layer=layers.wind.on && layers.wind.scope!=='all' && layers.wind.scope;
-    get('location').textContent=(view.mode==='orbit' ? '中心地点 · ' : '視点 · ')+name+'　'+format(agl)+' m上空';
-    const c=data && columnAt(data,point);
+      city.prefecture+city.municipality : view.lat.toFixed(2)+'°N '+view.lon.toFixed(2)+'°E';
     const ground=surfaceHeight(point), z=ground+agl;
-    const readings=[];
-    if (c) {
-      readings.push('海抜 '+format(z)+' m');
-      const t=atHeight(c,z,'temperature'), u=atHeight(c,z,'u'), v=atHeight(c,z,'v');
-      if (Number.isFinite(t)) readings.push(t.toFixed(1)+' ℃');
-      const wind=grid?.wind((view.lon-grid.lon)*grid.kx,(view.lat-grid.lat)*KM_LAT,z);
-      if (wind) {
-        const w=wind[2];
-        readings.push(horizontalWind(wind[0],wind[1]),Math.abs(w*100)<.05 ? '鉛直 0.0 cm/s' : (w>0?'上昇 ':'下降 ')+Math.abs(w*100).toFixed(1)+' cm/s');
-      } else if (Number.isFinite(u+v)) readings.push(horizontalWind(u,v)+' · 鉛直流欠測');
-      if (layers.wet.on) {
-        const wet=atHeight(c,z,'wet');
-        if (Number.isFinite(wet)) readings.push('湿数 '+wet.toFixed(1)+' ℃');
-      }
-      if (layers.clouds.on && data.cloudField) {
-        const map=data.overview;
-        const cell=map && cellIndex(map.grid,point);
-        if (cell && map.amount[4*cell.index+3]) readings.push('全雲量 '+map.amount[4*cell.index]+' %');
-        if (cell && map.amount[4*cell.index+3] && map.amount[4*cell.index]===0) {
-          const moist=c.profile.slice(1).filter(level=>Number.isFinite(level.wet))
-            .reduce((best,level)=>!best || level.wet<best.wet ? level : best,null);
-          if (moist && moist.wet<=4) readings.push('湿潤の兆候 '+moist.pressure+' hPa・湿数 '+moist.wet.toFixed(1)+' ℃');
-        }
-        const tile=map && cellIndex(map.styleGrid,point);
-        if (tile && cell && map.amount[4*cell.index+3] && map.patterns[tile.index] &&
-            map.amount[4*cell.index]>0)
-          readings.push('雲パターン候補 '+patternNames[map.patterns[tile.index]]);
-        if (tile && cell && map.amount[4*cell.index+3] && map.amount[4*cell.index]>0 && map.systems[tile.index])
-          readings.push('雲域の形状候補 '+patternNames[map.systems[tile.index]]);
-        if (c.rain>0 && data.rainHours>0)
-          readings.push('地上降水 '+Number(c.rain.toFixed(2))+' mm／'+data.rainHours+'時間');
-        const level=surfaceLcl(c);
-        if (Number.isFinite(level)) readings.push('地上パーセルLCL 地上 '+format(level-c.height)+' m');
-      }
-      if (z>c.top) readings.push('上層データ範囲外');
-    }
-    if (layer && grid) {
-      const local=grid.layerWind((view.lon-grid.lon)*grid.kx,(view.lat-grid.lat)*KM_LAT,layer);
-      const title=layer==='10m' ? '地上10 m' : layer+' hPa';
-      readings.push(title+'　'+(local ? horizontalWind(local.u,local.v)+'（海抜 '+format(local.z)+' m）' : 'データ範囲外'));
-    }
-    get('reading').textContent=readings.join(' · ');
+    const altitude=Number.isFinite(z) ? format(z)+'m' : '—';
+    get('location').textContent=name+'　地表から'+format(agl)+'m上空　海抜'+altitude;
     if (grid) {
       const x=(view.lon-grid.lon)*grid.kx, y=(view.lat-grid.lat)*KM_LAT;
       const cross=view.radius*.011, probe=[];
-      if (view.mode==='orbit' && c && Number.isFinite(z)) for (const p of [[x,y,ground],[x,y,z],[x-cross,y,z],[x+cross,y,z],[x,y-cross,z],[x,y+cross,z]]) {
+      if (view.mode==='orbit' && Number.isFinite(z) && data && columnAt(data,point)) for (const p of [[x,y,ground],[x,y,z],[x-cross,y,z],[x+cross,y,z],[x,y-cross,z],[x,y+cross,z]]) {
         probe.push(...p,1,.84,.54,0,0,0,0,0);
       }
       graphics.upload('probe',probe,'LINES');
@@ -1001,8 +950,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   const retry=get('retry'), graphicsInfo=get('graphics-info');
   function modelLabel() {
-    get('model').textContent=context.label+(data?.interpolated?' · 上層は時間補間':'')+
-      (graphics?.software?' · CPU':' · WebGL');
+    get('model').textContent=context.label+(data?.interpolated?' · 上層は時間補間':'');
     retry.hidden=graphicsInfo.hidden=!graphics?.software;
     retry.disabled=!data;
   }

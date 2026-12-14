@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=webgl-retry-v16">
-  <script src="app.js?v=cloud-streets-v21" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=3d-info-layout">
+  <script src="app.js?v=3d-info-layout" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -394,7 +394,7 @@
       <div class="volume-stage">
         <canvas id="volume-canvas" tabindex="0" aria-label="気象の立体地図。ホイールで前後に進み、ドラッグで移動、Shift＋ドラッグで見回せます。"></canvas>
         <div id="volume-names" aria-label="地図上の地名"></div>
-        <div class="volume-site"><strong id="volume-location"></strong><span id="volume-reading"></span></div>
+        <div class="volume-site"><strong id="volume-location"></strong></div>
         <div id="volume-message" role="status" hidden></div>
         <div class="volume-nav">
           <button id="volume-in" aria-label="拡大">＋</button><button id="volume-out" aria-label="縮小">−</button>
@@ -405,9 +405,9 @@
       </div>
       <aside class="volume-controls" aria-label="3D表示の設定">
         <div id="volume-graphics-info" role="status" hidden></div>
-        <small>ホイールで前進・後退 · ドラッグで移動 · Shift＋ドラッグで見回し</small>
         <div class="volume-height-readout">地表からの高さ <span id="volume-agl">—</span></div>
         <small id="volume-eye-altitude"></small>
+        <label>高さの倍率 <select id="volume-relief" aria-label="高さの倍率"><option value="1">実寸（1倍）</option><option value="2">2倍</option><option value="5">5倍</option><option value="10" selected>10倍</option><option value="20">20倍</option><option value="50">50倍</option></select></label>
         <label id="volume-height-setting" for="volume-height" hidden>空中視点の高さを設定</label>
         <input type="range" id="volume-height" min="2" max="20000" value="1500" step="1" aria-label="空中視点の地表からの高さを設定（m）">
         <div id="volume-look"><button id="volume-zenith">真上</button><button id="volume-horizon">水平</button><button id="volume-nadir">真下</button></div>
@@ -440,19 +440,21 @@
         <small id="volume-ground-info"></small>
         <label><input type="checkbox" id="volume-solar" checked> 太陽・日照</label>
         <small id="volume-sun-info"></small>
-        <label>高さの倍率 <select id="volume-relief" aria-label="高さの倍率"><option value="1">実寸（1倍）</option><option value="2">2倍</option><option value="5">5倍</option><option value="10" selected>10倍</option><option value="20">20倍</option><option value="50">50倍</option></select></label>
-        <div id="volume-key"></div>
+        <details id="volume-legend"><summary>凡例と表示の説明</summary>
+          <div id="volume-key"></div>
+        </details>
         <details><summary>操作・データの読み方</summary>
           <p>ホイールで向きを保ったまま、視線に沿って前進・後退します。「真下」を押して前進すると、地表近くまでまっすぐ降りられます。地面をドラッグすると、地表からの高さを保ちながら、つかんだ地点が指やポインターに付いてきます。Shift＋ドラッグで見回せます。タッチは1本指で移動、2本指で拡大・縮小します。矢印キーまたはW・A・S・Dでも移動できます。地面をダブルクリックすると、その地点の同じ対地高度へ移動します。</p>
           <p>「全域」でモデル全体を真上から見渡せます。「＋」「−」やピンチで拡大・縮小できます。</p>
           <p>全層では、地上10 mと上空の各気圧面・層間から粒を出します。上空では粒の位置と経過時間に応じて東西風・南北風・鉛直風を補間します。次の予報があるときは、その時刻までの風の変化も使います。線の色はその区間の風速です。粒は風が強い区間ほど速く進み、上昇で赤、下降で青、ほぼ水平で緑になります。各粒は出発の位相をずらして経路を繰り返します。</p>
-          <p>地上10 mと気圧面を選ぶと、選択時刻の水平風を2D地図と比較できます。白い粒は面に沿った水平風です。左上の数値は表示地点の値です。</p>
-          <p>湿潤域はモデルの気温と相対湿度から求めた湿数の指定値、赤い面は気温0 ℃です。</p>
+          <p>地上10 mと気圧面を選ぶと、選択時刻の水平風を2D地図と比較できます。白い粒は面に沿った水平風です。</p>
+          <p>湿数では、モデルの気温と相対湿度から求めた湿数が指定値以下の領域を表示します。</p>
           <p>地形には国土地理院の標高を使い、未提供域はモデル標高で補います。等圧線は海面更正気圧です。街区まで拡大すると建物の外形と高さを立体表示します。高さには推定値を含み、建物の周囲の風は予報モデルの解像度です。</p>
           <p>「地表・視点」で県境とアメダス地点を切り替えられます。アメダス地点は<a href="https://www.jma.go.jp/bosai/amedas/const/amedastable.json">気象庁の地点一覧</a>の座標をもとに、地表に黄色い丸で示します。近くでは地点名も表示します。</p>
           <p>太陽の方位と高度は中心地点・予報日時から計算し、実時間と同じ速さで進みます。夜間も地図を読める明るさを保ちます。</p>
           <p>降水粒子は推定です。地上降水のある格子で厚さが最大の湿潤層（湿数3 ℃以下）の中ほどから地表までを描きます。上空では、溶けた粒が0 ℃以下の層を通るときに、判定に応じて着氷性の雨や凍雨の色を使います。地面に達する粒の色は、同じ格子の2D地図の地上の降水相に合わせます。</p>
         </details>
+        <small>ホイールで前進・後退 · ドラッグで移動 · Shift＋ドラッグで見回し</small>
       </aside>
     </div>
   </dialog>
@@ -783,7 +785,7 @@
     <p>「降水・降雪」のアニメーションは、湿数3℃以下の最も厚い層の中央付近から降らせる模式表示です。雫や雪の結晶は、その高度より上の気温分布に「降水相」と同じ判定を適用して描きます。レイヤーを選ぶとマークの大きさ・密度・落下速度を調整できます。「フリージングレベル」は気温0℃の太い赤点線です。</p>
     <h3>3D Viewer（立体表示）</h3>
     <p>「Tools」の「3D Viewer」は、操作中の地図のモデル・初期値・予報時刻を引き継ぎます。地点ピンがあればその地点を対地1,500 mから、ピンがなければ東京湾から東京を対地500 mで見渡します。高さの倍率は既定で10倍です。ドラッグで地表をつかんで移動し、Shift＋ドラッグで見回せます。ホイールで向きを保ったまま、視線に沿って前進・後退します。</p>
-    <p>「推定雲」は広域では全雲量を基準に、上・中・下層の雲量と高度ごとの湿数で立体的な濃淡を推定します。周辺格子との上昇流の差、風の鉛直変化、降水量を合わせて十種雲形を描き分けます。地表から1 km以内の雲底には地上パーセルの持ち上げ凝結高度（LCL）を使い、地上が飽和した低い雲層は霧として表現します。局地的な上昇域では雲頂や側面に膨らみを作り、高度別の風の差で形を傾けます。格子内の雲片の形と位置は模式的です。近くの形を見るには、視点を雲の高さに合わせて「雲の表示距離」を短くします。指定距離より遠い雲は視界から外れます。「湿数」は従来どおり、指定した露点差以下の空間を表示します。</p>
+    <p>「雲」は広域では全雲量を基準に、上・中・下層の雲量と高度ごとの湿数で立体的な濃淡を推定します。周辺格子との上昇流の差、風の鉛直変化、降水量を合わせて十種雲形を描き分けます。地表から1 km以内の雲底には地上パーセルの持ち上げ凝結高度（LCL）を使い、地上が飽和した低い雲層は霧として表現します。局地的な上昇域では雲頂や側面に膨らみを作り、高度別の風の差で形を傾けます。格子内の雲片の形と位置は模式的です。近くの形を見るには、視点を雲の高さに合わせて「雲の表示距離」を短くします。指定距離より遠い雲は視界から外れます。「湿数」は従来どおり、指定した露点差以下の空間を表示します。</p>
     <p>流線の色と、流線上を風下へ進む明るい部分の速さは、その区間の風速に応じます。「移動する粒を表示」をオフにしても流線の明部は動き、「流線の速さ」を0%にすると止まります。地上10 mや気圧面を選ぶと、選んだ面の水平風を2Dの地図と比較できます。降水の粒は落下中の高度に応じた相を色で示し、着地直前は2Dの地図と同じ地上の降水相を使います。</p>
     <h3>モデルの配信と出典</h3>
     <p>ECMWF IFSは地上約9 km（Open-Meteo）、上層0.1°（ECMWF Open Data）です。降水量は90時間先まで1時間ごと、144時間先まで3時間ごと、以降の配信がある初期値では6時間ごとです。上層は144時間先まで3時間値、以降は6時間値を1時間刻みに内挿します。</p>
