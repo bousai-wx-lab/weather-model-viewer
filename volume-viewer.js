@@ -950,7 +950,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   const retry=get('retry'), graphicsInfo=get('graphics-info');
   function modelLabel() {
-    get('model').textContent=context.label+(data?.interpolated?' · 上層は時間補間':'');
+    get('model').textContent=context.label;
     retry.hidden=graphicsInfo.hidden=!graphics?.software;
     retry.disabled=!data;
   }
