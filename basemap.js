@@ -247,20 +247,25 @@ function readLayer(bytes, tile, paths) {
     const geometry = feature.get(4);
     if (!(geometry instanceof Uint8Array)) continue;
     if (name === 'WA' && feature.get(3) === 3) {
-      const water = new Path2D();
-      decodeGeometry(geometry, water, extent, project);
-      paths.water.addPath(water);
-      if (featureCode(feature.get(2), keys, values) === 5101) paths.sea.addPath(water);
+      const sea = featureCode(feature.get(2), keys, values) === 5101;
+      if (paths.water) {
+        const water = new Path2D();
+        decodeGeometry(geometry, water, extent, project);
+        paths.water.addPath(water);
+        if (sea) paths.sea.addPath(water);
+      } else if (sea && paths.sea) {
+        decodeGeometry(geometry, paths.sea, extent, project);
+      }
       hasGeometry = true;
     }
-    if (name === 'Cstline' && feature.get(3) === 2) {
+    if (name === 'Cstline' && paths.coast && feature.get(3) === 2) {
       const code = featureCode(feature.get(2), keys, values);
       if (code !== 5101 && code !== 5103) continue;
       decodeGeometry(geometry, paths.coast, extent, project);
       paths.hasCoast = true;
       hasGeometry = true;
     }
-    if (name === 'AdmBdry' && feature.get(3) === 2 && featureCode(feature.get(2), keys, values) === 1211) {
+    if (name === 'AdmBdry' && paths.boundaries && feature.get(3) === 2 && featureCode(feature.get(2), keys, values) === 1211) {
       decodeGeometry(geometry, paths.boundaries, extent, project);
     }
   }
@@ -279,6 +284,23 @@ export function decodeBasemap(buffer, tile) {
 const vectorArchive = new MapArchive();
 const coastalTiles = new Map();
 let geographicContext;
+
+class GeographicLines {
+  lines = [];
+  moveTo(lon, lat) { this.lines.push([[lon, lat]]); }
+  lineTo(lon, lat) { this.lines.at(-1).push([lon, lat]); }
+  closePath() { this.lines.at(-1).push(this.lines.at(-1)[0]); }
+}
+
+export async function readCoastTile(tile) {
+  const buffer = await vectorArchive.tile(tile);
+  if (!buffer) return null;
+  const paths = tile.z >= 14 ? { coast: new GeographicLines() } : { sea: new GeographicLines() };
+  for (const [key, layer] of new Protobuf(new Uint8Array(buffer)).fields()) {
+    if (key === 3) readLayer(layer, tile, paths);
+  }
+  return (paths.coast ?? paths.sea).lines.filter(line => line.length > 1);
+}
 
 export function containsGeographicPoint(path, [lon, lat]) {
   geographicContext ??= document.createElement('canvas').getContext('2d');

@@ -2,6 +2,7 @@ import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volu
 import { canvasGraphics } from './volume-canvas.js?v=3d-ground-options';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=3d-ground-options';
+import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=3d-coast-wind-scale';
@@ -29,6 +30,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const canvas = get('canvas'), time = get('time'), editor = get('edit');
   const borders=createGroundLineOverlay(get('prefectures-canvas'),renderedHeight);
   const coastline=createGroundLineOverlay(get('coast-canvas'));
+  const coastData=createVolumeCoast(()=>{
+    updateCoastDetail();
+    refresh();
+  });
   const groundLines=[['prefectures',borders],['coast',coastline]].map(([id,overlay])=>{
     const toggle=get(id), color=get(id+'-color'), width=get(id+'-width');
     const style=get(id+'-style'), output=get(id+'-width-out');
@@ -37,6 +42,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       style.hidden=!toggle.checked;
       if (!toggle.checked) overlay.hide();
       if (id==='prefectures') void updatePrefectures();
+      else if (toggle.checked) {
+        coastData.open(context.geometry.coast);
+        updateCoastDetail();
+      } else coastData.pause();
       refresh();
     };
     color.oninput=refresh;
@@ -301,14 +310,20 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
 
   const message = value => { get('message').textContent = value; get('message').hidden = !value; };
 
+  function updateCoastDetail() {
+    if (dialog.open && view && get('coast').checked)
+      coastData.update(view,canvas.clientWidth,canvas.clientHeight);
+  }
+
   function render() {
     if (dialog.open && graphics) {
       const refiningClouds=graphics.render(view,grid,layers,elapsed,scene?.bands,windClock,
         !reduceMotion.matches,data?.overview);
       if (refiningClouds) redraw=true;
       if (grid) for (const {toggle,color,width,id,overlay} of groundLines) {
-        const lines=id==='prefectures' ? prefectureLines : context.geometry.coast;
-        if (toggle.checked) overlay.draw(view,lines,color.value,width.valueAsNumber);
+        if (!toggle.checked) continue;
+        const lines=id==='prefectures' ? prefectureLines : coastData.lines(view,canvas.clientWidth,canvas.clientHeight);
+        overlay.draw(view,lines,color.value,width.valueAsNumber);
       }
       if (scene) places.draw(view);
     }
@@ -347,7 +362,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   document.addEventListener('visibilitychange',()=>{ last=0; refresh(); });
   reduceMotion.addEventListener('change',refresh);
-  new ResizeObserver(refresh).observe(canvas);
+  new ResizeObserver(()=>{
+    updateCoastDetail();
+    refresh();
+  }).observe(canvas);
 
   function legend() {
     const key = get('key');
@@ -746,6 +764,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     clearTimeout(settled);
     settled=setTimeout(()=>{
       if (!dialog.open) return;
+      updateCoastDetail();
       if (grid && eye && layers.wind.on && seededHeight!==get('height').valueAsNumber) {
         buildLayer('wind'); legend(); refresh();
       }
@@ -1139,6 +1158,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     clearTimeout(recenterTimer); recenterTimer=0;
     data=grid=null; graphics?.clear(true); context=null;
     windBatches.clear(); windColors.setLines([]);
+    coastData.pause();
     for (const {overlay} of groundLines) overlay.hide();
     if (graphics?.software) graphics=null;
   });
@@ -1151,7 +1171,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     get('init').textContent=next.formatTime(next.run)+' JST';
     time.replaceChildren(...next.frames.map(f=>new Option(next.formatTime(f.end)+' JST',f.end)));
     time.selectedIndex=next.index;
-    dialog.showModal(); home(); frame();
+    dialog.showModal();
+    if (get('coast').checked) coastData.open(next.geometry.coast);
+    home(); frame();
     if (get('prefectures').checked) void updatePrefectures();
     if (get('amedas').checked) void updateAmedas();
     clearInterval(solarTimer);

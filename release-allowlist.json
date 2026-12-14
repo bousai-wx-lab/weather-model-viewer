@@ -4,6 +4,7 @@
   "allowed_files": [
     ".github/workflows/privacy-gate.yml",
     ".nojekyll",
+    "3d-japan-coast.json",
     "3d-prefecture-borders.json",
     "404.html",
     "README.md",
@@ -48,6 +49,7 @@
     "upper-snow.js",
     "volume-buildings.js",
     "volume-canvas.js",
+    "volume-coast.js",
     "volume-cloud-cpu.js",
     "volume-cloud-patterns.js",
     "volume-cloud-space.js",
