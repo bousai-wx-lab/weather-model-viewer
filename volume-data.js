@@ -149,7 +149,8 @@ export function volumeGrid(fields, lon, lat, radius, ny=33) {
     const last=future.layerWind(x,y,layer);
     if (!last || seconds>fields.windSeconds) return null;
     const f=seconds/fields.windSeconds;
-    return {u:first.u+(last.u-first.u)*f,v:first.v+(last.v-first.v)*f,z:first.z+(last.z-first.z)*f};
+    return {u:first.u+(last.u-first.u)*f,v:first.v+(last.v-first.v)*f,z:first.z+(last.z-first.z)*f,
+      pressure:first.pressure+(last.pressure-first.pressure)*f};
   }
   return { rows, nx, ny, step, lon, lat, kx, column:(x,y)=>columnAt(fields,[lon+x/kx,lat+y/KM_LAT]),
     windBounds:[(fields.upperGrid[0]-lon)*kx,(fields.upperGrid[1]-lat)*KM_LAT,
@@ -174,7 +175,7 @@ function windField(fields,lon,lat,kx) {
     function vector(layer) {
       const u=sample(layer.u),v=sample(layer.v);
       const w=geometricWind(sample(layer.omega),sample(layer.t),layer.pressure);
-      return Number.isFinite(u+v+w) ? [u,v,w] : null;
+      return Number.isFinite(u+v+w) ? [u,v,w,layer.pressure] : null;
     }
     // Interpolate the pressure surfaces at this geographic point first. Their
     // height varies across a cell, particularly over sloping terrain.
@@ -188,7 +189,8 @@ function windField(fields,lon,lat,kx) {
         const lo=vector(lower),hi=vector(layer);
         if (!lo || !hi) return null;
         const f=(z-base)/(height-base);
-        return lo.map((v,i)=>v+(hi[i]-v)*f);
+        return [lo[0]+(hi[0]-lo[0])*f,lo[1]+(hi[1]-lo[1])*f,lo[2]+(hi[2]-lo[2])*f,
+          layer.pressure*(lower.pressure/layer.pressure)**(1-f)];
       }
       lower=layer;base=height;
     }
@@ -198,11 +200,12 @@ function windField(fields,lon,lat,kx) {
     const point=[lon+x/kx,lat+y/KM_LAT];
     const surface=gridSample(fields.surfaceGrid,point);
     const terrain=surface(fields.elevation);
-    let u,v,z;
+    let u,v,z,pressure=layer;
     if (layer==='10m') {
       u=surface(fields.ground.wind_u_component_10m);
       v=surface(fields.ground.wind_v_component_10m);
       z=terrain+10;
+      pressure=pressureAtElevation(surface(fields.ground.pressure_msl),surface(fields.ground.temperature_2m),z);
     } else {
       const upper=gridSample(fields.upperGrid,point), suffix='_'+layer+'hPa';
       u=upper(fields.air['wind_u_component'+suffix]);
@@ -210,7 +213,7 @@ function windField(fields,lon,lat,kx) {
       z=upper(fields.air['geopotential_height'+suffix])*fields.heightFactor;
       if (!(z>terrain)) return null;
     }
-    return Number.isFinite(u+v+z) ? {u,v,z} : null;
+    return Number.isFinite(u+v+z) ? {u,v,z,pressure} : null;
   }
   return {wind, layerWind, nativeStep:Math.min(dx*kx,dy*KM_LAT)};
 }
@@ -226,7 +229,7 @@ export function traceWind(grid,start,spacing,layer=null,fixed=false,maxSteps=96)
     const value=grid.layerWind(p[0],p[1],layer===true ? '10m' : layer,fixed ? 0 : t);
     if (!value) return null;
     p[2]=value.z;
-    return [value.u,value.v,0];
+    return [value.u,value.v,0,value.pressure];
   }
   function advance([x,y,z], wind, dt) {
     const zonalScale=grid.kx/kmLongitude(grid.lat+y/KM_LAT);
@@ -235,9 +238,9 @@ export function traceWind(grid,start,spacing,layer=null,fixed=false,maxSteps=96)
   for (let i=0;i<maxSteps;i++) {
     const wind=sample(point,time);
     if (!wind) break;
-    const speed=Math.hypot(...wind);
+    const speed=Math.hypot(wind[0],wind[1],wind[2]);
     if (speed<.01 && !Number.isFinite(horizon)) break;
-    path.push({point,speed,time,vertical:layer ? NaN : wind[2]});
+    path.push({point,speed,time,vertical:layer ? NaN : wind[2],pressure:wind[3]});
     const dt=Math.min(horizon-time, 300, 1000*Math.min(spacing,grid.nativeStep*.35)/Math.max(.01,speed), 75/Math.max(.001,Math.abs(wind[2])));
     if (dt<.001) break;
     const middle=sample(advance(point,wind,dt/2),time+dt/2);

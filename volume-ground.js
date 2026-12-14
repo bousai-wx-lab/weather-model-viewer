@@ -1,6 +1,130 @@
 import { RASTER_ROOT, RASTER_STYLES, visibleTiles, drawRasterTile, xIndex, yIndex } from './basemap.js?v=volume-ground-2';
 import { drawContour, pressureFeatures } from './overlays.js?v=contour-settings';
-import { clamp, KM_LAT } from './volume-data.js?v=volume-ground-2';
+import { camera } from './volume-ground-cpu.js?v=cloud-steady-v15';
+import { cameraPosition, clamp, earthRadius, KM_LAT } from './volume-data.js?v=volume-ground-2';
+
+const radians=Math.PI/180;
+const longitudeDelta=(a,b)=>((b-a+540)%360)-180;
+
+function coastPoint(lon,lat) {
+  const cosLat=Math.cos(lat*radians);
+  return {lon,lat,x:cosLat*Math.cos(lon*radians),y:cosLat*Math.sin(lon*radians),z:Math.sin(lat*radians)};
+}
+
+function coastlinePoints(rings) {
+  return rings.map(ring=>{
+    const points=[coastPoint(...ring[0])];
+    for (let i=1;i<ring.length;i++) {
+      const [lon,lat]=ring[i-1], [nextLon,nextLat]=ring[i];
+      if (Math.abs(lon)===180 && lon===nextLon) {
+        // The source closes land polygons at the antimeridian.
+        points.push(null,coastPoint(nextLon,nextLat));
+        continue;
+      }
+      const dx=longitudeDelta(lon,nextLon), dy=nextLat-lat;
+      // Short arcs keep the interpolation at the Earth's horizon accurate.
+      const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/.08));
+      for (let step=1;step<=steps;step++) {
+        points.push(coastPoint(lon+dx*step/steps,lat+dy*step/steps));
+      }
+    }
+    return points;
+  });
+}
+
+function coastlinePath(rings,view,width,height) {
+  const {point,altitude}=cameraPosition(view);
+  const eye=coastPoint(...point);
+  const horizon=earthRadius/(earthRadius+Math.max(0,altitude*view.exaggeration/1000));
+  const projection=camera(view,width,height);
+  const origin={lon:view.lon,lat:view.lat,kx:KM_LAT};
+  const project=(lon,lat)=>projection.transform(origin,(lon-origin.lon)*KM_LAT,(lat-origin.lat)*KM_LAT,0);
+  const margin=p=>p.x*eye.x+p.y*eye.y+p.z*eye.z-horizon;
+  const path=new Path2D();
+  const insideMargin=4;
+
+  function draw(a,b) {
+    if (a.depth<view.near && b.depth<view.near) return;
+    if (a.depth<view.near || b.depth<view.near) {
+      const t=(view.near-a.depth)/(b.depth-a.depth);
+      const edge={right:a.right+t*(b.right-a.right),up:a.up+t*(b.up-a.up),depth:view.near};
+      if (a.depth<view.near) a=edge;
+      else b=edge;
+    }
+    const start=projection.screen(a), end=projection.screen(b);
+    if (Math.max(start.x,end.x)<-insideMargin || Math.min(start.x,end.x)>width+insideMargin ||
+        Math.max(start.y,end.y)<-insideMargin || Math.min(start.y,end.y)>height+insideMargin) return;
+    path.moveTo(start.x,start.y);
+    path.lineTo(end.x,end.y);
+  }
+
+  for (const ring of rings) {
+    let previous,previousMargin,previousProjection;
+    for (const current of ring) {
+      if (!current) { previous=null; continue; }
+      const currentMargin=margin(current);
+      const currentProjection=currentMargin>=0 ? project(current.lon,current.lat) : null;
+      if (previous && (previousProjection || currentProjection)) {
+        if (previousProjection && currentProjection) draw(previousProjection,currentProjection);
+        else {
+          const t=previousMargin/(previousMargin-currentMargin);
+          const edge=project(previous.lon+t*longitudeDelta(previous.lon,current.lon),previous.lat+t*(current.lat-previous.lat));
+          draw(previousProjection ?? edge,currentProjection ?? edge);
+        }
+      }
+      previous=current;
+      previousMargin=currentMargin;
+      previousProjection=currentProjection;
+    }
+  }
+  return path;
+}
+
+export function createCoastlineOverlay(canvas) {
+  let source,rings,pose,path,painted;
+  return {
+    hide() {
+      canvas.hidden=true;
+      canvas.width=canvas.height=1;
+      painted=null;
+    },
+    draw(view,coast,color,lineWidth) {
+      if (!coast?.length) return;
+      canvas.hidden=false;
+      const width=canvas.clientWidth, height=canvas.clientHeight;
+      if (!width || !height) return;
+      const ratio=Math.min(devicePixelRatio || 1,2);
+      const nextPose=[width,height,view.lon,view.lat,view.yaw,view.pitch,view.distance,view.near,
+        view.lens,view.focusHeight,view.exaggeration].join('/');
+      if (coast!==source) {
+        source=coast;
+        rings=coastlinePoints(coast);
+        pose=null;
+      }
+      if (pose!==nextPose) {
+        path=coastlinePath(rings,view,width,height);
+        pose=nextPose;
+        painted=null;
+      }
+      const style=[color,lineWidth,ratio].join('/');
+      if (painted===style) return;
+      canvas.width=Math.round(width*ratio);
+      canvas.height=Math.round(height*ratio);
+      const ctx=canvas.getContext('2d');
+      ctx.setTransform(ratio,0,0,ratio,0,0);
+      ctx.lineCap='round';
+      const [r,g,b]=color.slice(1).match(/../g).map(channel=>parseInt(channel,16));
+      // A fine contrasting edge keeps the selected colour visible over dark land and white cloud.
+      ctx.strokeStyle=.2126*r+.7152*g+.0722*b<128 ? '#ffffff85' : '#101921a6';
+      ctx.lineWidth=lineWidth+1.5;
+      ctx.stroke(path);
+      ctx.strokeStyle=color;
+      ctx.lineWidth=lineWidth;
+      ctx.stroke(path);
+      painted=style;
+    },
+  };
+}
 
 export function groundMap(grid,size) {
   const width=(grid.nx-1)*grid.step, height=(grid.ny-1)*grid.step;

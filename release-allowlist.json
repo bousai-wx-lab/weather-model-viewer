@@ -61,7 +61,8 @@
     "volume-ray.js",
     "volume-render.js",
     "volume-reprojection.js",
-    "volume-viewer.js"
+    "volume-viewer.js",
+    "volume-wind-colors.js"
   ],
   "allowed_external_hosts": [
     "bousai-wx-lab.com",

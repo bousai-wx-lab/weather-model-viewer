@@ -1,15 +1,16 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-streets-v21';
-import { canvasGraphics } from './volume-canvas.js?v=3d-wind-motion';
+import { canvasGraphics } from './volume-canvas.js?v=3d-coast-wind-scale';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
-import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
+import { createCoastlineOverlay,createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=3d-coast-wind-scale';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
-import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=3d-wind-motion';
+import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=3d-coast-wind-scale';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=3d-coast-wind-scale';
+import { createWindColors } from './volume-wind-colors.js?v=3d-coast-wind-scale';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
-  wind: ['風', ['#63d8f4','#ff994c'], ['弱風','強風'], .95],
+  wind: ['風', [], [], .95],
   rain: ['降水', phases.colors, phases.labels, .92],
   clouds: ['雲', [], [], .88],
   wet: ['湿数', ['#c6dde8'], ['湿潤域'], .36],
@@ -26,6 +27,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const pressureInterval=get('pressure-interval'), pressureColor=get('pressure-color');
   let pressureStep=Number(pressureInterval.defaultValue), pressureLineColor;
   const canvas = get('canvas'), time = get('time'), editor = get('edit');
+  const showCoast=get('coast'), coastColor=get('coast-color'), coastWidth=get('coast-width');
+  const coastline=createCoastlineOverlay(get('coast-canvas'));
   const layers = {freezing: {on: false, opacity: 0}};
   const pointers = new Map();
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -36,6 +39,11 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const counts = {};
   const cloudTypes=new Set();
   const windStrata=new Set();
+  const windBatches=new Map();
+  const windColors=createWindColors(get,()=>{
+    if (grid && layers.wind.on) paintWind();
+    legend(); refresh();
+  });
   const selectedWindLayers=new Set(['10m']);
   let availableWindLayers=[];
   let seededHeight;
@@ -254,6 +262,18 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   get('buildings').onchange=buildings;
   get('solar').onchange=()=>{updateSun();refresh();};
   get('relief').onchange=()=>cameraChanged();
+  showCoast.onchange=()=>{
+    get('coast-style').hidden=!showCoast.checked;
+    if (!showCoast.checked) coastline.hide();
+    refresh();
+  };
+  coastColor.oninput=refresh;
+  coastWidth.oninput=()=>{
+    const value=coastWidth.value+' px';
+    get('coast-width-out').value=value;
+    coastWidth.setAttribute('aria-valuetext',value);
+    refresh();
+  };
 
   const message = value => { get('message').textContent = value; get('message').hidden = !value; };
 
@@ -262,6 +282,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       const refiningClouds=graphics.render(view,grid,layers,elapsed,scene?.bands,windClock,
         !reduceMotion.matches,data?.overview);
       if (refiningClouds) redraw=true;
+      if (grid && showCoast.checked) coastline.draw(view,context.geometry.coast,coastColor.value,coastWidth.valueAsNumber);
       if (scene) places.draw(view);
     }
   }
@@ -311,10 +332,11 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       return line;
     };
     if (layers.wind.on) {
-      entry('風速　0 ～ 45 m/s以上');
+      const scale=windColors.legend();
+      entry(scale.label);
       const ramp = entry('');
       ramp.className = 'volume-ramp';
-      ramp.style.background = 'linear-gradient(90deg,'+layers.wind.colors.join(',')+')';
+      ramp.style.background = scale.background;
       const compare=layers.wind.scope!=='all';
       if (data && !compare) entry(data.nextWind ? '追跡区間 '+context.formatTime(time.value)+' → '+context.formatTime(data.windEnd)+' JST' : '次の予報なし · 選択時刻の流線');
       if (compare) entry(layers.wind.scope.length ? '選択時刻の水平風 · 白い粒は進む向き' : '表示する風の層が選ばれていません');
@@ -416,17 +438,30 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       for (const label of data.overview?.volumeTypes ?? []) cloudTypes.add(label);
       return;
     }
-    if (id==='wind') { windStrata.clear(); seededHeight=get('height').valueAsNumber; }
+    if (id==='wind') {
+      windStrata.clear(); windBatches.clear();
+      seededHeight=get('height').valueAsNumber;
+    }
     for (const band of scene?.bands ?? []) {
       if (!band.weather) continue;
       const vertices=weatherGeometry(id,band.grid,layers[id],data.levels,get('threshold').valueAsNumber,band.inner,view.mode==='eye' ? view.focusHeight : NaN);
       const primary=id==='wind' ? vertices.lines : vertices;
       counts[id]+=primary.length/11;
-      graphics.upload(id,primary,modes[id],band.index);
       if (id==='wind') {
         for (const layer of vertices.seeded.keys()) windStrata.add(layer);
+        windBatches.set(band.index,Float32Array.from(vertices.lines));
         graphics.upload('windMotion',vertices.motion,'POINTS',band.index);
-      }
+      } else graphics.upload(id,primary,modes[id],band.index);
+    }
+    if (id==='wind') {
+      windColors.setLines([...windBatches.values()]);
+      paintWind();
+    }
+  }
+  function paintWind() {
+    for (const [band,vertices] of windBatches) {
+      windColors.colorLines(vertices);
+      graphics.upload('wind',vertices,modes.wind,band);
     }
   }
   function showStyle() {
@@ -443,6 +478,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     get('vertical-flow-control').hidden=id!=='wind' || layers.wind.scope!=='all';
     get('scope-control').hidden=id!=='wind';
     get('line-speed-control').hidden=id!=='wind';
+    get('wind-color-control').hidden=id!=='wind';
     get('plan').hidden=id!=='wind' || layers.wind.scope==='all' || !layers.wind.scope.length;
     colors.replaceChildren();
     style.colors.forEach((value,i)=>{
@@ -1037,6 +1073,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const request=new AbortController();
     controller=request;
     data=grid=null;
+    windStrata.clear(); windBatches.clear(); windColors.setLines([]);
     graphics?.clear();
     readout(); legend(); refresh();
     message('風・気温・湿度の鉛直分布を読み込み中…');
@@ -1072,6 +1109,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     last=0; cameraReadoutPending=false;
     clearTimeout(recenterTimer); recenterTimer=0;
     data=grid=null; graphics?.clear(true); context=null;
+    windBatches.clear(); windColors.setLines([]);
+    coastline.hide();
     if (graphics?.software) graphics=null;
   });
   return { open(next) {

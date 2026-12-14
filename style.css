@@ -948,6 +948,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .volume-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) 228px; }
 .volume-stage { position: relative; min-width: 0; min-height: 0; background: #0b131c; overflow: hidden; }
 #volume-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+#volume-coast-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #volume-names { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 #volume-names span { position: absolute; white-space: nowrap; line-height: 18px; font-weight: 650; color: #fff; text-shadow: -1px -1px 2px #11202b, 1px -1px 2px #11202b, -1px 1px 2px #11202b, 1px 1px 2px #11202b; }
 #volume-names span::before { content: ""; display: inline-block; vertical-align: middle; width: 4px; height: 4px; margin-right: 3px; border-radius: 50%; background: currentColor; box-shadow: 0 0 2px 1px #14212c; }
@@ -1021,6 +1022,14 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 }
 .volume-slider-group input[type="range"] { min-width: 0; margin: 0; }
 .volume-slider-group output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.volume-coast-style {
+  margin: 0 0 4px 6px; padding: 0 7px 1px; border-inline-start: 1px solid var(--control-rule);
+}
+.volume-coast-style .volume-slider-group { margin: 0; }
+.volume-coast-style input[type="color"] {
+  width: 26px; height: 20px; padding: 2px; border: 1px solid #495d6b;
+  border-radius: 4px; background: #17232c; cursor: pointer;
+}
 #volume-colors:not(:empty) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 6px; margin-bottom: 5px; }
 #volume-colors:has(> :nth-child(3)) { grid-template-columns: minmax(0,1fr); }
 #volume-colors label {
@@ -1032,7 +1041,35 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
   flex: none; width: 25px; height: 19px; padding: 2px;
   border: 1px solid #495d6b; border-radius: 4px; background: #17232c; cursor: pointer;
 }
-#volume-scope-control { margin: 3px 0 5px; padding: 0 7px; border: 1px solid #33424d; border-radius: 5px; }
+#volume-wind-palette { position: relative; height: 7px; margin: 6px 2px 3px; }
+#volume-wind-palette i {
+  position: absolute; top: -2px; width: 2px; height: 11px; translate: -50% 0;
+  background: #e3edf2; box-shadow: 0 0 2px #101921;
+}
+.volume-wind-scale {
+  display: flex; justify-content: space-between; gap: 4px;
+  color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums;
+}
+#volume-wind-gradient, #volume-scope-control { margin: 3px 0 5px; padding: 0 7px; border: 1px solid #33424d; border-radius: 5px; }
+#volume-wind-gradient[open] { padding-bottom: 6px; }
+#volume-wind-color-summary { float: inline-end; color: var(--muted); font-size: 11px; }
+.volume-wind-stop {
+  display: grid; grid-template-columns: minmax(0,1fr) 24px 22px;
+  align-items: center; gap: 4px; padding: 5px 0; border-top: 1px solid var(--control-rule);
+}
+.volume-wind-stop select { min-width: 0; min-height: 24px; padding-inline: 3px; grid-area: 1 / 1; }
+.volume-wind-stop input[type="color"] {
+  grid-area: 1 / 2; width: 24px; height: 22px; padding: 2px;
+  border: 1px solid #495d6b; border-radius: 4px; background: #17232c; cursor: pointer;
+}
+.volume-wind-stop button { grid-area: 1 / 3; padding: 0; min-height: 22px; }
+.volume-wind-stop input[type="number"] {
+  grid-area: 2 / 1; min-width: 0; width: 100%; max-width: 6em; min-height: 23px;
+  font: inherit; color: inherit; background: #141b22; border: 1px solid #3b4c59; border-radius: 4px; padding-inline: 4px;
+}
+.volume-wind-stop small { grid-area: 2 / 1 / 3 / -1; justify-self: end; max-width: 55%; text-align: end; }
+.volume-wind-stop-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 1px 0 5px; }
+.volume-wind-stop-actions button { font-size: 11px; min-height: 24px; padding-inline: 5px; }
 .volume-controls summary { min-height: 26px; padding-block: 4px; line-height: 1.45; cursor: pointer; }
 .volume-controls summary::marker { color: #8ca6b1; }
 .volume-controls summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

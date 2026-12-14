@@ -2,7 +2,7 @@ import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-stre
 import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-streets-v21';
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
 import { gradientDirections } from './volume-clouds.js?v=cloud-streets-v21';
-import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=ground-precipitation';
+import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=3d-coast-wind-scale';
 
 const windPulseSeconds = 600;
 
@@ -455,7 +455,6 @@ void main() {
 }`;
 
 const rgb = hex => [1,3,5].map(i => parseInt(hex.slice(i,i+2),16)/255);
-const mix = (a,b,f) => a.map((v,i) => v + (b[i]-v)*f);
 const basic = [0,0,0,0];
 function add(out, p, color, extra = basic, shape = 0) {
   out.push(...p, ...color, ...extra, shape);
@@ -993,7 +992,6 @@ export function weatherGeometry(id, grid, style, levels, threshold, inner, eyeHe
   const density=style.density;
   if (id === 'wind') {
     const motion=[], seeded=new Map();
-    const ink=v=>mix(colors[0],colors[1],clamp(v.speed/45,0,1));
     // Give every supplied pressure surface its own seeds at every zoom.
     // The additional eye-height seeds make nearby air visible even in a wide layer.
     const compare=Array.isArray(style.scope);
@@ -1037,7 +1035,7 @@ export function weatherGeometry(id, grid, style, levels, threshold, inner, eyeHe
         // Use equal intervals of travel time so the highlight follows the local wind speed.
         for (let i=1; i<path.length; i++) {
           const a=path[i-1], b=path[i];
-          for (const v of [a,b]) add(out,v.point,ink(v),[v.time/windPulseSeconds+offset,0,0,0]);
+          for (const v of [a,b]) add(out,v.point,[0,0,0],[v.time/windPulseSeconds+offset,v.speed,v.pressure,0]);
           const delta=b.point.map((value,k)=>value-a.point[k]);
           add(motion,a.point,constraint ? [0,0,1] : [a.vertical,b.vertical,0],[...delta,a.time/total+offset],(b.time-a.time)/total);
           motion.push(1/total);
