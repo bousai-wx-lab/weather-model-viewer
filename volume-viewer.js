@@ -5,7 +5,7 @@ import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureO
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-streets-v21';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=3d-wind-layers';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -19,6 +19,7 @@ const initialView = { yaw: 0, pitch: .18, radius: 6, mode: 'eye', lens: 1.65 };
 const tokyoBayView = { lon: 139.86, lat: 35.56, yaw: .84, pitch: .19, height: 500 };
 const deg = 180 / Math.PI;
 const format = n => Math.round(n).toLocaleString('ja-JP');
+const windLayerName = layer => layer === '10m' ? '地上10 m' : layer+' hPa';
 
 export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt, geographicNames, loadStations) {
   const get = id => dialog.querySelector('#volume-' + id);
@@ -35,6 +36,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const counts = {};
   const cloudTypes=new Set();
   const windStrata=new Set();
+  const selectedWindLayers=new Set(['10m']);
+  let availableWindLayers=[];
   let seededHeight;
   const minRadius=.12;
   const maxRadius=()=>Math.max(7500,6000*canvas.clientHeight/Math.max(1,canvas.clientWidth));
@@ -317,10 +320,11 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       ramp.style.background = 'linear-gradient(90deg,'+layers.wind.colors.join(',')+')';
       const compare=layers.wind.scope!=='all';
       if (data && !compare) entry(data.nextWind ? '追跡区間 '+context.formatTime(time.value)+' → '+context.formatTime(data.windEnd)+' JST' : '次の予報なし · 選択時刻の流線');
-      if (compare) entry('選択時刻の水平風 · 白い粒は進む向き');
+      if (compare) entry(layers.wind.scope.length ? '選択時刻の水平風 · 白い粒は進む向き' : '表示する風の層が選ばれていません');
       if (grid && windStrata.size) {
         const pressures=data.levels.filter(p=>windStrata.has(p));
-        const description=pressures.length===1 ? pressures[0]+' hPa' : pressures.length ? pressures.length+'気圧面（'+pressures[0]+'～'+pressures.at(-1)+' hPa）' : '';
+        const description=compare || pressures.length===1 ? pressures.map(windLayerName).join('・')
+          : pressures.length ? pressures.length+'気圧面（'+pressures[0]+'～'+pressures.at(-1)+' hPa）' : '';
         entry([windStrata.has('10m') ? '地上10 m' : '',description].filter(Boolean).join(' ＋ '));
       }
       if (!compare && layers.wind.markers) {
@@ -356,8 +360,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         entry('雲量・湿数・鉛直流・風から推定し、雲量や湿度が欠ける層は原則省略します。');
         if (cloudTypes.has(jetCirrusLabel))
           entry('MSMの300 hPa面より上は湿度データがないため、全雲量・上層雲量・気温・風からジェット気流に沿う巻雲の高度と濃さを推定します。');
-        if (layers.clouds.range) entry('視点から約'+layers.clouds.range+' km以内の雲だけを表示中。');
-        else entry(data.overview?.hasTotal ? '全雲量を基に、雲の高度を推定できる層だけを表示します。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
+        entry(data.overview?.hasTotal ? '全雲量を基に、雲の高度を推定できる層だけを表示します。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
         entry('雲の形は湿域の広さ、上昇流、高度ごとの風から推定します。格子内の細かな形や位置には不確かさがあります。');
         entry('層別雲量と湿数から高度ごとの濃さを配分します。湿数0〜1℃の層が最も濃く、1〜3℃では次第に透けます。');
         entry('薄い上層雲では、雲層の風と200〜300 hPaの強風がそろうほど、風に沿った長い筋を描きます。');
@@ -366,7 +369,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       }
     }
     for (const [id,style] of Object.entries(layers)) {
-      if (id!=='clouds' && grid && style.on && !counts[id]) entry(id==='rain' && !data.ground.precipitation ? 'この時刻の降水量データなし' : definitions[id][0]+'：表示範囲に該当データなし');
+      if (id!=='clouds' && grid && style.on && !counts[id] && (id!=='wind' || layers.wind.scope.length)) entry(id==='rain' && !data.ground.precipitation ? 'この時刻の降水量データなし' : definitions[id][0]+'：表示範囲に該当データなし');
     }
   }
   async function prepareGroundPhase() {
@@ -439,12 +442,11 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     get('opacity').value=Math.round(style.opacity*100);
     get('density').value=Math.round(style.density*100);
     for (const key of ['opacity','density']) get(key+'-out').value=get(key).value+'%';
-    get('cloud-range-control').hidden=id!=='clouds';
     get('wet-control').hidden=id!=='wet';
     get('marker-control').hidden=id!=='wind';
     get('scope-control').hidden=id!=='wind';
     get('line-speed-control').hidden=id!=='wind';
-    get('plan').hidden=id!=='wind' || layers.wind.scope==='all';
+    get('plan').hidden=id!=='wind' || layers.wind.scope==='all' || !layers.wind.scope.length;
     get('pace-control').hidden=id!=='wind';
     colors.replaceChildren();
     style.colors.forEach((value,i)=>{
@@ -478,11 +480,39 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       readout(); legend(); refresh();
     };
   }
-  layers.wind.scope='all';
-  get('scope').onchange=()=>{
-    const value=get('scope').value;
-    layers.wind.scope=/^\d+$/.test(value) ? Number(value) : value;
-    showStyle(); buildLayer('wind'); readout(); legend(); refresh();
+  function updateWindScope() {
+    const all=get('wind-all').checked;
+    const selected=availableWindLayers.filter(layer=>selectedWindLayers.has(layer));
+    layers.wind.scope=all ? 'all' : selected;
+    get('wind-levels').hidden=all;
+    get('scope-value').textContent=all ? '全層'
+      : selected.length===1 ? windLayerName(selected[0])
+      : selected.length ? selected.length+'層を選択' : '未選択';
+  }
+  function setWindLayers(levels) {
+    const available=['10m', ...levels];
+    if (available.length!==availableWindLayers.length ||
+        available.some((layer,i)=>layer!==availableWindLayers[i])) {
+      availableWindLayers=available;
+      get('wind-levels').replaceChildren(...available.map(layer=>{
+        const label=document.createElement('label'), box=document.createElement('input');
+        box.type='checkbox';
+        box.value=String(layer);
+        box.checked=selectedWindLayers.has(layer);
+        box.onchange=()=>{
+          if (box.checked) selectedWindLayers.add(layer);
+          else selectedWindLayers.delete(layer);
+        };
+        label.append(box,windLayerName(layer));
+        return label;
+      }));
+    }
+    updateWindScope();
+  }
+  setWindLayers([]);
+  get('scope-control').onchange=()=>{
+    updateWindScope();
+    showStyle(); buildLayer('wind'); legend(); refresh();
   };
   get('plan').onclick=()=>{
     if (!data) return;
@@ -508,10 +538,6 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     buildLayer('wind'); legend(); refresh();
   };
   editor.onchange=showStyle;
-  get('cloud-range').onchange=()=>{
-    layers.clouds.range=Number(get('cloud-range').value);
-    legend(); refresh();
-  };
   for (const key of ['opacity','density']) get(key).oninput=()=>{
     layers[editor.value][key]=get(key).valueAsNumber/100;
     get(key+'-out').value=get(key).value+'%';
@@ -1027,10 +1053,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       const later=next && await load(context.key,context.run,next.end,request.signal).catch(()=>null);
       if (request.signal.aborted) return;
       data={...fields,nextWind:later,windEnd:next?.end,windSeconds:later ? (Date.parse(next.end)-Date.parse(start))/1000 : undefined};
-      const select=get('scope');
-      select.replaceChildren(new Option('全層の空気粒子','all'),new Option('地上10 m','10m'),...fields.levels.map(p=>new Option(p+' hPa',p)));
-      if (typeof layers.wind.scope==='number' && !fields.levels.includes(layers.wind.scope)) layers.wind.scope='all';
-      select.value=String(layers.wind.scope);
+      setWindLayers(fields.levels);
       showStyle();
       windClock=0;
       lineClock=0;
@@ -1057,6 +1080,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   });
   return { open(next) {
     context=next; city=cityPoint=null;
+    setWindLayers([]);
+    showStyle();
     get('model').textContent=next.label;
     get('init').dateTime=next.run;
     get('init').textContent=next.formatTime(next.run)+' JST';

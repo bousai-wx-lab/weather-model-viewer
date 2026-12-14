@@ -995,15 +995,19 @@ export function weatherGeometry(id, grid, style, levels, threshold, inner, eyeHe
     const ink=v=>mix(colors[0],colors[1],clamp(v.speed/45,0,1));
     // Give every supplied pressure surface its own seeds at every zoom.
     // The additional eye-height seeds make nearby air visible even in a wide layer.
-    const compare=style.scope && style.scope!=='all';
-    const strata=compare ? [style.scope] : ['10m', ...levels];
+    const compare=Array.isArray(style.scope);
+    const strata=compare ? style.scope : ['10m', ...levels];
     if (!compare && !inner && Number.isFinite(eyeHeight)) strata.push('eye');
     const rx=(nx-1)*step/2, ry=(ny-1)*step/2;
     const [west,south,east,north]=grid.windBounds;
     const x0=Math.max(-rx,west), y0=Math.max(-ry,south), x1=Math.min(rx,east), y1=Math.min(ry,north);
     if (x1<=x0 || y1<=y0) return {lines:out,motion,seeded};
+    // Keep the density of a single comparison surface. Share a bounded
+    // seed budget when many surfaces are displayed together.
+    const comparisonBudget=(inner ? 280 : 840)/Math.max(1,strata.length);
+    const perSurface=compare ? Math.min(inner ? 140 : 420,comparisonBudget) : (inner ? 26 : 60);
     for (const stratum of strata) {
-      const budget=stratum==='eye' ? 48 : compare ? (inner ? 140 : 420) : (inner ? 26 : 60);
+      const budget=stratum==='eye' ? 48 : perSurface;
       const attempts=Math.max(inner ? 6 : 12,Math.ceil(budget*density));
       const cols=clamp(Math.round(Math.sqrt(attempts*(x1-x0)/(y1-y0))),1,attempts);
       const nrows=Math.ceil(attempts/cols);
