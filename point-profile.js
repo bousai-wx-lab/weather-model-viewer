@@ -17,6 +17,10 @@ const showalterColors = { ssi: '#ffb76c', ssi925: '#f49bc4' };
 const showalterLayers = Object.entries(SHOWALTER_LEVELS).map(([field, [launch, target]]) => ({
   field, launch, target, name: elementScale(field).name, color: showalterColors[field],
 }));
+const referenceIsotherms = [
+  { temperature: 0, label: '0 ℃', color: '#d1e3f7', dashes: [3, 3] },
+  { temperature: -10, label: '−10 ℃', color: '#8eb8ff', dashes: [7, 4] },
+];
 const lfcColor = '#ffe580';
 const parcelMarkers = [['LCL', 'lcl', '#a6f17d'], ['LFC', 'lfc', lfcColor], ['EL', 'el', '#f99de1']];
 const virtualCurves = [
@@ -1425,11 +1429,13 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     const groundText = ground ? spec.ground + ' ' + readingLabel(element, ground) : '';
     const diagram = freezingScale ? 'Sounding、' + card.format.selectedOptions[0].text : spec.name + 'の鉛直分布';
     card.chart.setAttribute('aria-label', diagram + '、FT' + session.hours[session.position] +
+      (freezingScale ? '。0 ℃と−10 ℃の等温線を表示' : '') +
       (showVirtual ? '。環境とパーセルの仮温度線を表示' : '') + '。数値は表を参照。');
     card.note.textContent = [groundText, current.some(Boolean) ? '' : 'この時刻の高層データはありません。',
       card.virtualLines.checked && !showVirtual ? '表示範囲に比較できる仮温度データがありません。' : ''].filter(Boolean).join(' · ');
-    const min = values.length ? Math.min(...values, ...(freezingScale ? [0] : [])) : 0;
-    const max = values.length ? Math.max(...values, ...(freezingScale ? [0] : [])) : 1;
+    if (freezingScale) values.push(...referenceIsotherms.map(({ temperature }) => temperature));
+    const min = values.length ? Math.min(...values) : 0;
+    const max = values.length ? Math.max(...values) : 1;
     const step = Math.max(10 ** -spec.digits, 10 ** Math.floor(Math.log10(Math.max((max - min) / 3, .1))));
     let start = element === 'humidity' ? 0 : Math.floor(min / step) * step;
     const topOffset = temperatureOffset(pressureTop);
@@ -1488,7 +1494,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     if (freezingScale) {
       const first = Math.ceil((bottomLeft - topOffset / card.zoom.scale - 1e-8) / 5) * 5;
       for (let temp = first; temp <= bottomLeft + visibleSpan + 1e-8; temp += 5) {
-        axis.push({ at: plot.x((temp + bottomOffset - start) / span), label: number(temp, 0), zero: temp === 0 });
+        const reference = referenceIsotherms.find(({ temperature }) => temperature === temp);
+        axis.push({ at: plot.x((temp + bottomOffset - start) / span), label: number(temp, 0), reference });
       }
     } else {
       for (let j = 0; j <= 4; j += 1) {
@@ -1496,14 +1503,14 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       }
     }
     clipPlot(ctx, card.box);
-    for (const { at, zero } of axis) {
-      if (!zero) line(ctx, [[at + skewPixels, top], [at, bottom]], '#34414d');
+    for (const { at, reference } of axis) {
+      if (!reference) line(ctx, [[at + skewPixels, top], [at, bottom]], '#34414d');
     }
     ctx.restore();
-    ctx.fillStyle = '#c3ced8';
     const verticalLabels = freezingScale && (right - left) * 5 / visibleSpan < 28;
-    for (const { at, label } of axis) {
+    for (const { at, label, reference } of axis) {
       if (at < left - .01 || at > right + .01) continue;
+      ctx.fillStyle = reference?.color ?? '#c3ced8';
       if (verticalLabels) {
         ctx.save();
         ctx.translate(at + 3, bottom + 5);
@@ -1512,6 +1519,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
         ctx.restore();
       } else ctx.fillText(label, at - ctx.measureText(label).width / 2, height - 17);
     }
+    ctx.fillStyle = '#c3ced8';
     ctx.fillText(spec.unit, width - 34, height - 3);
     const points = aloft.map(({ level }, j) => current[j] ? [x(current[j].value, level), y(level)] : null);
     const color = freezingScale ? '#ff626b' : '#8ae0df';
@@ -1539,6 +1547,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
         [parcels.edited ? 'EDITパーセル' : '選択パーセル', parcels.edited ? editColor : parcelColor, true, 1.65],
         ...(showVirtual ? virtualCurves.map(({ label, color: stroke }) => [label, stroke, true, 1.8]) : []),
         ...parcels.showalter.map(({ name, color }) => [name, color, true, 1.65]),
+        ...referenceIsotherms.map(({ label, color }) => [label, color, true]),
         ...soundingCurves().map((curve) => [curve.label, curve.color, Boolean(curve.dashes.length)]),
       ]) {
         const label = document.createElement('span');
@@ -1553,8 +1562,10 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
         ctx.setLineDash(dashes);
         for (const points of paths) line(ctx, points.map(([temperature, pressure]) => [x(temperature, pressure), y(pressure)]), referenceColor);
       }
-      ctx.setLineDash([3, 3]);
-      line(ctx, [[x(0, pressureTop), y(pressureTop)], [x(0, bottomPressure), y(bottomPressure)]], '#d1e3f7');
+      for (const { temperature, color: referenceColor, dashes } of referenceIsotherms) {
+        ctx.setLineDash(dashes);
+        line(ctx, [[x(temperature, pressureTop), y(pressureTop)], [x(temperature, bottomPressure), y(bottomPressure)]], referenceColor);
+      }
       ctx.setLineDash([]);
     }
     for (const { name, color: curveColor, strokeWidth: curveWidth, rows } of related) {

@@ -1,7 +1,7 @@
 import { WeatherMap } from './map.js?v=cin-ssi';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=cin-ssi';
-import { createPointProfile, municipalityAt } from './point-profile.js?v=cin-ssi';
+import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-isotherms';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, upperMoistureInputs, usesUpperSnow } from './layers.js?v=cin-ssi';
 import { mixedCadence } from './forecast-models.js';
