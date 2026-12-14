@@ -7,7 +7,7 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=3d-compact-panel">
+  <link rel="stylesheet" href="style.css?v=3d-view-controls">
   <script src="app.js?v=3d-wind-motion" type="module"></script>
 </head>
 <body>
@@ -396,10 +396,6 @@
         <div id="volume-names" aria-label="地図上の地名"></div>
         <div class="volume-site"><strong id="volume-location"></strong></div>
         <div id="volume-message" role="status" hidden></div>
-        <div class="volume-nav">
-          <button id="volume-in" aria-label="拡大">＋</button><button id="volume-out" aria-label="縮小">−</button>
-          <button id="volume-fit" title="モデルの全域を表示">全域</button><button id="volume-north" title="北を上に戻す">北↑</button><button id="volume-home">初期視点</button>
-        </div>
         <div id="volume-scale"></div>
         <div class="volume-credit"><a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a><span id="volume-building-credit" hidden> · <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></span></div>
       </div>
@@ -409,10 +405,16 @@
           <h3 id="volume-view-heading">視点</h3>
           <div class="volume-height-readout"><span>地表からの高さ</span><strong id="volume-agl">—</strong></div>
           <small id="volume-eye-altitude"></small>
-          <label class="volume-control-row">高さの倍率 <select id="volume-relief" aria-label="高さの倍率"><option value="1">実寸（1倍）</option><option value="2">2倍</option><option value="5">5倍</option><option value="10" selected>10倍</option><option value="20">20倍</option><option value="50">50倍</option></select></label>
           <label id="volume-height-setting" for="volume-height" hidden>空中視点の高さを設定</label>
           <input type="range" id="volume-height" min="2" max="20000" value="1500" step="1" aria-label="空中視点の地表からの高さを設定（m）">
-          <div id="volume-look"><button id="volume-zenith">真上</button><button id="volume-horizon">水平</button><button id="volume-nadir">真下</button></div>
+          <label class="volume-control-row">高さの倍率 <select id="volume-relief" aria-label="高さの倍率"><option value="1">実寸（1倍）</option><option value="2">2倍</option><option value="5">5倍</option><option value="10" selected>10倍</option><option value="20">20倍</option><option value="50">50倍</option></select></label>
+          <div id="volume-look" role="group" aria-label="視点の操作">
+            <button type="button" id="volume-zenith">真上</button><button type="button" id="volume-horizon">水平</button><button type="button" id="volume-nadir">真下</button>
+            <button type="button" id="volume-fit" title="モデルの全域を表示">全域</button><button type="button" id="volume-north" title="北を上に戻す">北↑</button><button type="button" id="volume-home" title="初期視点に戻す">初期視点</button>
+          </div>
+          <div id="volume-touch-zoom" role="group" aria-label="拡大・縮小">
+            <button type="button" id="volume-in" aria-label="拡大">＋</button><button type="button" id="volume-out" aria-label="縮小">−</button>
+          </div>
         </section>
         <section class="volume-control-section" aria-labelledby="volume-layer-heading">
           <h3 id="volume-layer-heading">表示する要素</h3>
@@ -440,7 +442,7 @@
           <label id="volume-wet-control" class="volume-control-row" hidden>湿数の上限 <span><input type="number" id="volume-threshold" value="3" min="0" max="30" step="0.5"> ℃</span></label>
         </section>
         <section class="volume-control-section" aria-labelledby="volume-ground-heading">
-          <h3 id="volume-ground-heading">地表</h3>
+          <h3 id="volume-ground-heading">地図・表示オプション</h3>
           <label class="volume-control-row volume-map-control">地図 <select id="volume-map"><option value="aerial">航空写真・衛星画像</option><option value="detail">詳細地図</option><option value="terrain">地形図（色別標高）</option><option value="shade">陰影起伏図</option><option value="simple">簡易地図</option></select></label>
           <label><input type="checkbox" id="volume-labels" checked> 地名・施設名</label>
           <label><input type="checkbox" id="volume-prefectures"> 県境（都道府県境）</label>
@@ -462,12 +464,12 @@
         </details>
         <details><summary>操作・データの読み方</summary>
           <p>ホイールで向きを保ったまま、視線に沿って前進・後退します。「真下」を押して前進すると、地表近くまでまっすぐ降りられます。地面をドラッグすると、地表からの高さを保ちながら、つかんだ地点が指やポインターに付いてきます。Shift＋ドラッグで見回せます。タッチは1本指で移動、2本指で拡大・縮小します。矢印キーまたはW・A・S・Dでも移動できます。地面をダブルクリックすると、その地点の同じ対地高度へ移動します。</p>
-          <p>「全域」でモデル全体を真上から見渡せます。「＋」「−」やピンチで拡大・縮小できます。</p>
+          <p>「全域」でモデル全体を真上から見渡せます。「北↑」で北を上にし、「初期視点」で最初の位置に戻ります。タッチ画面では「＋」「−」やピンチで拡大・縮小できます。</p>
           <p>全層では、地上10 mと上空の各気圧面・層間から粒を出します。上空では粒の位置と経過時間に応じて東西風・南北風・鉛直風を補間します。次の予報があるときは、その時刻までの風の変化も使います。線の色はその区間の風速です。粒は風が強い区間ほど速く進み、上昇で赤、下降で青、ほぼ水平で緑になります。各粒は出発の位相をずらして経路を繰り返します。</p>
           <p>「層を個別に選ぶ」では、地上10 mや複数の気圧面を重ねて表示できます。白い粒はその面に沿った水平風です。</p>
           <p>湿数では、モデルの気温と相対湿度から求めた湿数が指定値以下の領域を表示します。</p>
           <p>地形には国土地理院の標高を使い、未提供域はモデル標高で補います。等圧線は海面更正気圧です。街区まで拡大すると建物の外形と高さを立体表示します。高さには推定値を含み、建物の周囲の風は予報モデルの解像度です。</p>
-          <p>「地表・視点」で県境とアメダス地点を切り替えられます。アメダス地点は<a href="https://www.jma.go.jp/bosai/amedas/const/amedastable.json">気象庁の地点一覧</a>の座標をもとに、地表に黄色い丸で示します。近くでは地点名も表示します。</p>
+          <p>「地図・表示オプション」で県境とアメダス地点を切り替えられます。アメダス地点は<a href="https://www.jma.go.jp/bosai/amedas/const/amedastable.json">気象庁の地点一覧</a>の座標をもとに、地表に黄色い丸で示します。近くでは地点名も表示します。</p>
           <p>太陽の方位と高度は中心地点・予報日時から計算し、実時間と同じ速さで進みます。夜間も地図を読める明るさを保ちます。</p>
           <p>降水粒子は推定です。地上降水のある格子で厚さが最大の湿潤層（湿数3 ℃以下）の中ほどから地表までを描きます。上空では、溶けた粒が0 ℃以下の層を通るときに、判定に応じて着氷性の雨や凍雨の色を使います。地面に達する粒の色は、同じ格子の2D地図の地上の降水相に合わせます。</p>
         </details>
