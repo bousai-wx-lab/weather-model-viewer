@@ -14,6 +14,12 @@
       "mime_type": "application/octet-stream"
     },
     {
+      "path": "3d-prefecture-borders.json",
+      "bytes": 672939,
+      "sha256": "3e7bd69021bb2f04979d3567ffe0086549aae542dd5f4a628c7acd9c012bf277",
+      "mime_type": "application/json"
+    },
+    {
       "path": "404.html",
       "bytes": 306,
       "sha256": "a4e5e9d288bf214c4528bc843fd15a0c0b3d58db73817666185275f4f76960ab",
@@ -27,8 +33,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 93780,
-      "sha256": "cf1a38132aff0ab605ad4d493e826e61326c4a9b620b547c11ac96400fe50c0c",
+      "bytes": 93787,
+      "sha256": "edbd72749150d8cc08032c3dd552eed56d36401fc6db1cbcb7fee78cd7589584",
       "mime_type": "text/javascript"
     },
     {
@@ -99,8 +105,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 89882,
-      "sha256": "0b7e39a8fce38b2f8ac5fddb1f014d161c4019865e9175472f1ba55996484e0f",
+      "bytes": 90192,
+      "sha256": "ffe5e6fd5aadc3676dff19d32e0495f51762c86c8ac149a33933d5158b3294fe",
       "mime_type": "text/html"
     },
     {
@@ -171,8 +177,8 @@
     },
     {
       "path": "release-allowlist.json",
-      "bytes": 4561,
-      "sha256": "5c96a0a1f38428b1abf3944e3fd4a743f86b775965d1b504093d06f7a1c210b6",
+      "bytes": 4595,
+      "sha256": "592508362a933d5da096ef29b66567ec63a2485c3c042026a6fc93282a85f080",
       "mime_type": "application/json"
     },
     {
@@ -195,8 +201,8 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 7064,
-      "sha256": "e6d1fb76f9cb4d0b2c16b879b46e66aba2a91bab6168e734a07997b1035fa188",
+      "bytes": 7094,
+      "sha256": "b46a6d5ebcb740151cfe75d860369d601a41b1aebc00062522fb92adff12cadc",
       "mime_type": "text/x-python"
     },
     {
@@ -351,8 +357,8 @@
     },
     {
       "path": "volume-viewer.js",
-      "bytes": 49757,
-      "sha256": "f8fe6eb82543b0c6bf066c8c4ca54d088cbacfab3c4422ce5d377936bbe1c1e7",
+      "bytes": 51010,
+      "sha256": "6aeac4dbcb24cfdfdaf2637718661c320f574d881e3d20b26a1d18b8908c6879",
       "mime_type": "text/javascript"
     },
     {

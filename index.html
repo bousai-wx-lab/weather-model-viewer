@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=3d-ground-options">
-  <script src="app.js?v=3d-ground-options" type="module"></script>
+  <script src="app.js?v=3d-prefecture-boundaries" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -468,7 +468,8 @@
               <label>線の太さ <input type="range" id="volume-coast-width" min="1" max="5" step="0.5" value="1.5" aria-label="海岸線の太さ" aria-valuetext="1.5 px"><output id="volume-coast-width-out" for="volume-coast-width" aria-hidden="true">1.5 px</output></label>
             </div>
           </div>
-          <label><input type="checkbox" id="volume-prefectures" aria-controls="volume-prefectures-style"> 県境（都道府県境）</label>
+          <label><input type="checkbox" id="volume-prefectures" aria-controls="volume-prefectures-style" aria-describedby="volume-prefectures-status"> 県境（都道府県境）</label>
+          <small id="volume-prefectures-status" role="status" hidden></small>
           <div class="volume-ground-line-style" id="volume-prefectures-style" hidden>
             <label class="volume-control-row">線の色 <input type="color" id="volume-prefectures-color" value="#d5e7ec" aria-label="県境の色"></label>
             <div class="volume-slider-group">
@@ -499,7 +500,7 @@
           <p>湿数では、モデルの気温と相対湿度から求めた湿数が指定値以下の領域を表示します。</p>
           <p>地形には国土地理院の標高を使い、未提供域はモデル標高で補います。等圧線は海面更正気圧です。街区まで拡大すると建物の外形と高さを立体表示します。高さには推定値を含み、建物の周囲の風は予報モデルの解像度です。</p>
           <p>アメダス地点は<a href="https://www.jma.go.jp/bosai/amedas/const/amedastable.json">気象庁の地点一覧</a>の座標をもとに、地表に黄色い丸で示します。遠くでは丸を小さく描き、近くでは地点名も表示します。</p>
-          <p>「海岸線」と「県境」は雲の手前に表示し、それぞれ色と太さを調整できます。海岸線には広域表示用の<a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>のデータを使用しています。</p>
+          <p>「海岸線」と「県境」は雲の手前に表示し、それぞれ色と太さを調整できます。海岸線は<a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>の広域表示用データを使用しています。県境は<a href="https://maps.gsi.go.jp/development/vt.html">国土地理院最適化ベクトルタイル</a>の行政区画界線から抽出し、つなぎ合わせたものです。</p>
           <p>「太陽高度を再現」をオンにすると、予報日時に応じた太陽の位置と日照を表示します。太陽の方位と高度は中心地点を基準に、実時間と同じ速さで変わります。夜間も地図を読める明るさを保ちます。</p>
           <p>降水粒子は推定です。地上降水のある格子で厚さが最大の湿潤層（湿数3 ℃以下）の中ほどから地表までを描きます。上空では、溶けた粒が0 ℃以下の層を通るときに、判定に応じて着氷性の雨や凍雨の色を使います。地面に達する粒の色は、同じ格子の2D地図の地上の降水相に合わせます。</p>
         </details>

@@ -4,6 +4,7 @@
   "allowed_files": [
     ".github/workflows/privacy-gate.yml",
     ".nojekyll",
+    "3d-prefecture-borders.json",
     "404.html",
     "README.md",
     "app.js",

@@ -36,6 +36,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     toggle.onchange=()=>{
       style.hidden=!toggle.checked;
       if (!toggle.checked) overlay.hide();
+      if (id==='prefectures') void updatePrefectures();
       refresh();
     };
     color.oninput=refresh;
@@ -69,6 +70,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const maxRadius=()=>Math.max(7500,6000*canvas.clientHeight/Math.max(1,canvas.clientWidth));
   let scene, solarTimer, clockStart=0, gesture, grab;
   let stations;
+  let prefectureLines,prefectureRequest;
   const imagery=createGroundImagery();
   const sceneBuildingLimit=1.4;
   const places=createPlaceLabels(get('names'),get('labels'),geographicNames,surfaceHeight,point=>renderedHeight(point)+1);
@@ -162,6 +164,30 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const points=get('amedas').checked && stations
       ? amedasGeometry(band.grid,band.terrainHeight,stations) : [];
     graphics.upload('amedas',points,'POINTS',band.index);
+  }
+  async function updatePrefectures() {
+    const toggle=get('prefectures'), status=get('prefectures-status');
+    status.hidden=true;
+    if (!toggle.checked || prefectureLines) return;
+    status.hidden=false;
+    status.textContent='県境を読み込み中…';
+    const request=prefectureRequest ??= fetch('./3d-prefecture-borders.json?v=gsi-admbdry-z9',
+      {signal:AbortSignal.timeout(12000)}).then(async response=>{
+      if (!response.ok) throw new Error('県境データを取得できません');
+      const {lines}=await response.json();
+      if (!Array.isArray(lines) || !lines.length) throw new Error('県境データが空です');
+      return lines;
+    });
+    try {
+      prefectureLines=await request;
+      status.hidden=true;
+      refresh();
+    } catch {
+      status.textContent='県境を取得できません。切り替えると再試行します。';
+      status.hidden=!dialog.open || !toggle.checked;
+    } finally {
+      if (prefectureRequest===request) prefectureRequest=null;
+    }
   }
   async function updateAmedas() {
     const toggle=get('amedas'), status=get('amedas-status');
@@ -281,7 +307,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         !reduceMotion.matches,data?.overview);
       if (refiningClouds) redraw=true;
       if (grid) for (const {toggle,color,width,id,overlay} of groundLines) {
-        if (toggle.checked) overlay.draw(view,context.geometry[id],color.value,width.valueAsNumber);
+        const lines=id==='prefectures' ? prefectureLines : context.geometry.coast;
+        if (toggle.checked) overlay.draw(view,lines,color.value,width.valueAsNumber);
       }
       if (scene) places.draw(view);
     }
@@ -1125,6 +1152,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     time.replaceChildren(...next.frames.map(f=>new Option(next.formatTime(f.end)+' JST',f.end)));
     time.selectedIndex=next.index;
     dialog.showModal(); home(); frame();
+    if (get('prefectures').checked) void updatePrefectures();
     if (get('amedas').checked) void updateAmedas();
     clearInterval(solarTimer);
     solarTimer=setInterval(()=>{if (dialog.open && !document.hidden && get('solar').checked) {updateSun();refresh();}},5000);
