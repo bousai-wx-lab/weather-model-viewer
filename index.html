@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=3d-coast-wind-scale">
-  <script src="app.js?v=3d-coast-wind-scale" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=3d-ground-options">
+  <script src="app.js?v=3d-ground-options" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -393,7 +393,8 @@
     <div class="volume-body">
       <div class="volume-stage">
         <canvas id="volume-canvas" tabindex="0" aria-label="気象の立体地図。ホイールで前後に進み、ドラッグで移動、Shift＋ドラッグで見回せます。"></canvas>
-        <canvas id="volume-coast-canvas" aria-hidden="true" hidden></canvas>
+        <canvas class="volume-ground-lines" id="volume-prefectures-canvas" aria-hidden="true" hidden></canvas>
+        <canvas class="volume-ground-lines" id="volume-coast-canvas" aria-hidden="true" hidden></canvas>
         <div id="volume-names" aria-label="地図上の地名"></div>
         <div class="volume-site"><strong id="volume-location"></strong></div>
         <div id="volume-message" role="status" hidden></div>
@@ -460,14 +461,20 @@
           <h3 id="volume-ground-heading">オプション</h3>
           <label class="volume-control-row volume-map-control">地図 <select id="volume-map"><option value="aerial">航空写真・衛星画像</option><option value="detail">詳細地図</option><option value="terrain">地形図（色別標高）</option><option value="shade">陰影起伏図</option><option value="simple">簡易地図</option></select></label>
           <label><input type="checkbox" id="volume-labels" checked> 地名・施設名</label>
-          <label><input type="checkbox" id="volume-coast" aria-controls="volume-coast-style"> 海岸線</label>
-          <div class="volume-coast-style" id="volume-coast-style" hidden>
-            <label class="volume-control-row">線の色 <input type="color" id="volume-coast-color" value="#000000"></label>
+          <label><input type="checkbox" id="volume-coast" aria-controls="volume-coast-style" checked> 海岸線</label>
+          <div class="volume-ground-line-style" id="volume-coast-style">
+            <label class="volume-control-row">線の色 <input type="color" id="volume-coast-color" value="#000000" aria-label="海岸線の色"></label>
             <div class="volume-slider-group">
-              <label>線の太さ <input type="range" id="volume-coast-width" min="1" max="5" step="0.5" value="1.5" aria-valuetext="1.5 px"><output id="volume-coast-width-out" for="volume-coast-width" aria-hidden="true">1.5 px</output></label>
+              <label>線の太さ <input type="range" id="volume-coast-width" min="1" max="5" step="0.5" value="1.5" aria-label="海岸線の太さ" aria-valuetext="1.5 px"><output id="volume-coast-width-out" for="volume-coast-width" aria-hidden="true">1.5 px</output></label>
             </div>
           </div>
-          <label><input type="checkbox" id="volume-prefectures"> 県境（都道府県境）</label>
+          <label><input type="checkbox" id="volume-prefectures" aria-controls="volume-prefectures-style"> 県境（都道府県境）</label>
+          <div class="volume-ground-line-style" id="volume-prefectures-style" hidden>
+            <label class="volume-control-row">線の色 <input type="color" id="volume-prefectures-color" value="#d5e7ec" aria-label="県境の色"></label>
+            <div class="volume-slider-group">
+              <label>線の太さ <input type="range" id="volume-prefectures-width" min="1" max="5" step="0.5" value="1" aria-label="県境の太さ" aria-valuetext="1 px"><output id="volume-prefectures-width-out" for="volume-prefectures-width" aria-hidden="true">1 px</output></label>
+            </div>
+          </div>
           <label><input type="checkbox" id="volume-amedas" aria-describedby="volume-amedas-status"> アメダス地点</label>
           <small id="volume-amedas-status" role="status" hidden></small>
           <label><input type="checkbox" id="volume-pressure"> 等圧線</label>
@@ -491,8 +498,8 @@
           <p>「層を個別に選ぶ」では、地上10 mや複数の気圧面を重ねて表示できます。白い粒はその面に沿った水平風です。</p>
           <p>湿数では、モデルの気温と相対湿度から求めた湿数が指定値以下の領域を表示します。</p>
           <p>地形には国土地理院の標高を使い、未提供域はモデル標高で補います。等圧線は海面更正気圧です。街区まで拡大すると建物の外形と高さを立体表示します。高さには推定値を含み、建物の周囲の風は予報モデルの解像度です。</p>
-          <p>「オプション」で県境とアメダス地点を切り替えられます。アメダス地点は<a href="https://www.jma.go.jp/bosai/amedas/const/amedastable.json">気象庁の地点一覧</a>の座標をもとに、地表に黄色い丸で示します。近くでは地点名も表示します。</p>
-          <p>「海岸線」は雲の手前に表示し、色と太さを調整できます。広域表示用の<a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>のデータを使用しています。</p>
+          <p>アメダス地点は<a href="https://www.jma.go.jp/bosai/amedas/const/amedastable.json">気象庁の地点一覧</a>の座標をもとに、地表に黄色い丸で示します。遠くでは丸を小さく描き、近くでは地点名も表示します。</p>
+          <p>「海岸線」と「県境」は雲の手前に表示し、それぞれ色と太さを調整できます。海岸線には広域表示用の<a href="https://www.naturalearthdata.com/about/terms-of-use/">Natural Earth</a>のデータを使用しています。</p>
           <p>「太陽高度を再現」をオンにすると、予報日時に応じた太陽の位置と日照を表示します。太陽の方位と高度は中心地点を基準に、実時間と同じ速さで変わります。夜間も地図を読める明るさを保ちます。</p>
           <p>降水粒子は推定です。地上降水のある格子で厚さが最大の湿潤層（湿数3 ℃以下）の中ほどから地表までを描きます。上空では、溶けた粒が0 ℃以下の層を通るときに、判定に応じて着氷性の雨や凍雨の色を使います。地面に達する粒の色は、同じ格子の2D地図の地上の降水相に合わせます。</p>
         </details>

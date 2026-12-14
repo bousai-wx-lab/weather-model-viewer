@@ -27,8 +27,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 93782,
-      "sha256": "41a260378f4470743fb7290f7dcf671f721f73e5c1ef3309dc5dbf93a27f544b",
+      "bytes": 93780,
+      "sha256": "cf1a38132aff0ab605ad4d493e826e61326c4a9b620b547c11ac96400fe50c0c",
       "mime_type": "text/javascript"
     },
     {
@@ -99,8 +99,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 89030,
-      "sha256": "25c8bb6d584a78fab0ba2e65762a2c3970c02dddb6eb5409f0b8a5feb8dd2e58",
+      "bytes": 89882,
+      "sha256": "0b7e39a8fce38b2f8ac5fddb1f014d161c4019865e9175472f1ba55996484e0f",
       "mime_type": "text/html"
     },
     {
@@ -237,8 +237,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 68779,
-      "sha256": "ff64fbed2463f0baa45069b090888ff5f20f459976e50f3f5a36b2fa1047e95b",
+      "bytes": 68797,
+      "sha256": "717ef566e976fddb2a990246f0a61242734b72890a88927268ce90343ac56b05",
       "mime_type": "text/css"
     },
     {
@@ -261,8 +261,8 @@
     },
     {
       "path": "volume-canvas.js",
-      "bytes": 5563,
-      "sha256": "aabc06a92303cc77d41bae8134088bb600e1089de657aeb547eaf00f38c15a05",
+      "bytes": 5561,
+      "sha256": "72a660c3bc14e88fa976f5386e20ffa237fc4cf02d76e153d63cd50c14b3f123",
       "mime_type": "text/javascript"
     },
     {
@@ -321,8 +321,8 @@
     },
     {
       "path": "volume-ground.js",
-      "bytes": 13434,
-      "sha256": "bb19d27692e8636877154cd84bd9bc418d424c9865b12c0407e8fa029ebcf663",
+      "bytes": 13643,
+      "sha256": "e3364c460e83aded5c89080af38ec89a2990942f89e17dcd0304af80ea918fe4",
       "mime_type": "text/javascript"
     },
     {
@@ -339,8 +339,8 @@
     },
     {
       "path": "volume-render.js",
-      "bytes": 58412,
-      "sha256": "0b0517d16e85ef811ddbee1a83e7e5bb4058b2c3dea7c4bbae000e9b18ce192f",
+      "bytes": 58771,
+      "sha256": "40a8421b38d34b4340d716d1bb8f3eead11c698ff8cb31c661140b50dfe7741f",
       "mime_type": "text/javascript"
     },
     {
@@ -351,8 +351,8 @@
     },
     {
       "path": "volume-viewer.js",
-      "bytes": 49657,
-      "sha256": "091d6eadf656d80b84835613672894392af9cfcece9ebd445f7474f25dce42a9",
+      "bytes": 49757,
+      "sha256": "f8fe6eb82543b0c6bf066c8c4ca54d088cbacfab3c4422ce5d377936bbe1c1e7",
       "mime_type": "text/javascript"
     },
     {

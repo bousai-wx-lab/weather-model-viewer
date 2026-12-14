@@ -1,11 +1,11 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-streets-v21';
-import { canvasGraphics } from './volume-canvas.js?v=3d-coast-wind-scale';
+import { canvasGraphics } from './volume-canvas.js?v=3d-ground-options';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
-import { createCoastlineOverlay,createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=3d-coast-wind-scale';
+import { createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=3d-ground-options';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=3d-coast-wind-scale';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=3d-coast-wind-scale';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=3d-ground-options';
 import { createWindColors } from './volume-wind-colors.js?v=3d-coast-wind-scale';
 
 const phases = elementScale('precipitation_phase');
@@ -27,8 +27,26 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const pressureInterval=get('pressure-interval'), pressureColor=get('pressure-color');
   let pressureStep=Number(pressureInterval.defaultValue), pressureLineColor;
   const canvas = get('canvas'), time = get('time'), editor = get('edit');
-  const showCoast=get('coast'), coastColor=get('coast-color'), coastWidth=get('coast-width');
-  const coastline=createCoastlineOverlay(get('coast-canvas'));
+  const borders=createGroundLineOverlay(get('prefectures-canvas'),renderedHeight);
+  const coastline=createGroundLineOverlay(get('coast-canvas'));
+  const groundLines=[['prefectures',borders],['coast',coastline]].map(([id,overlay])=>{
+    const toggle=get(id), color=get(id+'-color'), width=get(id+'-width');
+    const style=get(id+'-style'), output=get(id+'-width-out');
+    style.hidden=!toggle.checked;
+    toggle.onchange=()=>{
+      style.hidden=!toggle.checked;
+      if (!toggle.checked) overlay.hide();
+      refresh();
+    };
+    color.oninput=refresh;
+    width.oninput=()=>{
+      const value=width.value+' px';
+      output.value=value;
+      width.setAttribute('aria-valuetext',value);
+      refresh();
+    };
+    return {toggle,color,width,id,overlay};
+  });
   const layers = {freezing: {on: false, opacity: 0}};
   const pointers = new Map();
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -126,8 +144,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   function paintGround(band) {
     const {map,image}=band;
     const showPressure=get('pressure').checked && band.weather;
-    const showPrefectures=get('prefectures').checked;
-    if (!showPressure && !showPrefectures) {
+    if (!showPressure) {
       graphics.setBasemap(image,band.index);
       return;
     }
@@ -137,14 +154,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     }
     const ctx=band.composite.getContext('2d');
     ctx.drawImage(image,0,0);
-    if (showPrefectures) {
-      band.prefectures ??=prefectureOverlay(map,context.geometry.prefectures);
-      ctx.drawImage(band.prefectures,0,0);
-    }
-    if (showPressure) {
-      band.pressure ??=pressureOverlay(map,data,pressureStep,pressureLineColor);
-      ctx.drawImage(band.pressure,0,0);
-    }
+    band.pressure ??=pressureOverlay(map,data,pressureStep,pressureLineColor);
+    ctx.drawImage(band.pressure,0,0);
     graphics.setBasemap(band.composite,band.index);
   }
   function uploadAmedas(band) {
@@ -231,7 +242,6 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   get('map').onchange=changeMap;
   const redrawGround=()=>{scene?.bands.forEach(paintGround);refresh();};
-  get('prefectures').onchange=redrawGround;
   get('pressure').onchange=()=>{
     get('pressure-settings').hidden=!get('pressure').checked;
     redrawGround();
@@ -262,18 +272,6 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   get('buildings').onchange=buildings;
   get('solar').onchange=()=>{updateSun();refresh();};
   get('relief').onchange=()=>cameraChanged();
-  showCoast.onchange=()=>{
-    get('coast-style').hidden=!showCoast.checked;
-    if (!showCoast.checked) coastline.hide();
-    refresh();
-  };
-  coastColor.oninput=refresh;
-  coastWidth.oninput=()=>{
-    const value=coastWidth.value+' px';
-    get('coast-width-out').value=value;
-    coastWidth.setAttribute('aria-valuetext',value);
-    refresh();
-  };
 
   const message = value => { get('message').textContent = value; get('message').hidden = !value; };
 
@@ -282,7 +280,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       const refiningClouds=graphics.render(view,grid,layers,elapsed,scene?.bands,windClock,
         !reduceMotion.matches,data?.overview);
       if (refiningClouds) redraw=true;
-      if (grid && showCoast.checked) coastline.draw(view,context.geometry.coast,coastColor.value,coastWidth.valueAsNumber);
+      if (grid) for (const {toggle,color,width,id,overlay} of groundLines) {
+        if (toggle.checked) overlay.draw(view,context.geometry[id],color.value,width.valueAsNumber);
+      }
       if (scene) places.draw(view);
     }
   }
@@ -631,6 +631,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     grid=volumeGrid(data,view.lon,view.lat,nearRadius);
     const target={controller:new AbortController(),bands:[]};
     scene=target;
+    borders.invalidateTerrain();
     function addBand(g,size,weather,inner,world=false) {
       const index=target.bands.length, map=groundMap(g,size);
       const fallback=baseImage(g,context.geometry,size);
@@ -650,6 +651,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         if (scene!==target || !dem) return;
         band.dem=dem; places.invalidate();
         uploadTerrain(graphics.software ? (index===0 ? 72 : 32) : (index===0 ? 144 : 64));
+        borders.invalidateTerrain();
         focusHeight();
         if (index===0) {uploadBuildings();readout();}
         else readCameraHeight();
@@ -1110,7 +1112,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     clearTimeout(recenterTimer); recenterTimer=0;
     data=grid=null; graphics?.clear(true); context=null;
     windBatches.clear(); windColors.setLines([]);
-    coastline.hide();
+    for (const {overlay} of groundLines) overlay.hide();
     if (graphics?.software) graphics=null;
   });
   return { open(next) {

@@ -6,40 +6,46 @@ import { cameraPosition, clamp, earthRadius, KM_LAT } from './volume-data.js?v=v
 const radians=Math.PI/180;
 const longitudeDelta=(a,b)=>((b-a+540)%360)-180;
 
-function coastPoint(lon,lat) {
+function linePoint(lon,lat) {
   const cosLat=Math.cos(lat*radians);
   return {lon,lat,x:cosLat*Math.cos(lon*radians),y:cosLat*Math.sin(lon*radians),z:Math.sin(lat*radians)};
 }
 
-function coastlinePoints(rings) {
-  return rings.map(ring=>{
-    const points=[coastPoint(...ring[0])];
-    for (let i=1;i<ring.length;i++) {
-      const [lon,lat]=ring[i-1], [nextLon,nextLat]=ring[i];
+function linePoints(lines) {
+  return lines.map(line=>{
+    const points=[linePoint(...line[0])];
+    for (let i=1;i<line.length;i++) {
+      const [lon,lat]=line[i-1], [nextLon,nextLat]=line[i];
       if (Math.abs(lon)===180 && lon===nextLon) {
         // The source closes land polygons at the antimeridian.
-        points.push(null,coastPoint(nextLon,nextLat));
+        points.push(null,linePoint(nextLon,nextLat));
         continue;
       }
       const dx=longitudeDelta(lon,nextLon), dy=nextLat-lat;
       // Short arcs keep the interpolation at the Earth's horizon accurate.
       const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/.08));
       for (let step=1;step<=steps;step++) {
-        points.push(coastPoint(lon+dx*step/steps,lat+dy*step/steps));
+        points.push(linePoint(lon+dx*step/steps,lat+dy*step/steps));
       }
     }
     return points;
   });
 }
 
-function coastlinePath(rings,view,width,height) {
+function linePath(lines,view,width,height,heightOf) {
   const {point,altitude}=cameraPosition(view);
-  const eye=coastPoint(...point);
-  const horizon=earthRadius/(earthRadius+Math.max(0,altitude*view.exaggeration/1000));
+  const eye=linePoint(...point), relief=view.exaggeration/1000;
+  const eyeCos=earthRadius/(earthRadius+Math.max(0,altitude*relief));
+  const eyeSin=Math.sqrt(1-eyeCos*eyeCos);
   const projection=camera(view,width,height);
   const origin={lon:view.lon,lat:view.lat,kx:KM_LAT};
-  const project=(lon,lat)=>projection.transform(origin,(lon-origin.lon)*KM_LAT,(lat-origin.lat)*KM_LAT,0);
-  const margin=p=>p.x*eye.x+p.y*eye.y+p.z*eye.z-horizon;
+  const project=(lon,lat,elevation)=>projection.transform(origin,(lon-origin.lon)*KM_LAT,(lat-origin.lat)*KM_LAT,elevation);
+  const margin=(p,elevation)=>{
+    // A ridge can reach above the sea-level horizon.
+    const cos=earthRadius/(earthRadius+Math.max(0,elevation*relief));
+    const horizon=eyeCos*cos-eyeSin*Math.sqrt(1-cos*cos);
+    return p.x*eye.x+p.y*eye.y+p.z*eye.z-horizon;
+  };
   const path=new Path2D();
   const insideMargin=4;
 
@@ -58,21 +64,24 @@ function coastlinePath(rings,view,width,height) {
     path.lineTo(end.x,end.y);
   }
 
-  for (const ring of rings) {
-    let previous,previousMargin,previousProjection;
-    for (const current of ring) {
+  for (const line of lines) {
+    let previous,previousHeight,previousMargin,previousProjection;
+    for (const current of line) {
       if (!current) { previous=null; continue; }
-      const currentMargin=margin(current);
-      const currentProjection=currentMargin>=0 ? project(current.lon,current.lat) : null;
+      const currentHeight=heightOf(current);
+      const currentMargin=margin(current,currentHeight);
+      const currentProjection=currentMargin>=0 ? project(current.lon,current.lat,currentHeight) : null;
       if (previous && (previousProjection || currentProjection)) {
         if (previousProjection && currentProjection) draw(previousProjection,currentProjection);
         else {
           const t=previousMargin/(previousMargin-currentMargin);
-          const edge=project(previous.lon+t*longitudeDelta(previous.lon,current.lon),previous.lat+t*(current.lat-previous.lat));
+          const edge=project(previous.lon+t*longitudeDelta(previous.lon,current.lon),
+            previous.lat+t*(current.lat-previous.lat),previousHeight+t*(currentHeight-previousHeight));
           draw(previousProjection ?? edge,currentProjection ?? edge);
         }
       }
       previous=current;
+      previousHeight=currentHeight;
       previousMargin=currentMargin;
       previousProjection=currentProjection;
     }
@@ -80,29 +89,42 @@ function coastlinePath(rings,view,width,height) {
   return path;
 }
 
-export function createCoastlineOverlay(canvas) {
-  let source,rings,pose,path,painted;
+export function createGroundLineOverlay(canvas,heightAt) {
+  let source,lines,pose,path,painted;
+  let heights=new WeakMap();
+  function heightOf(point) {
+    if (!heightAt) return 0;
+    if (!heights.has(point)) {
+      const value=heightAt([point.lon,point.lat]);
+      heights.set(point,Number.isFinite(value) ? value : 0);
+    }
+    return heights.get(point);
+  }
   return {
     hide() {
       canvas.hidden=true;
       canvas.width=canvas.height=1;
       painted=null;
     },
-    draw(view,coast,color,lineWidth) {
-      if (!coast?.length) return;
+    invalidateTerrain() {
+      heights=new WeakMap();
+      pose=null;
+    },
+    draw(view,geometry,color,lineWidth) {
+      if (!geometry?.length) return;
       canvas.hidden=false;
       const width=canvas.clientWidth, height=canvas.clientHeight;
       if (!width || !height) return;
       const ratio=Math.min(devicePixelRatio || 1,2);
       const nextPose=[width,height,view.lon,view.lat,view.yaw,view.pitch,view.distance,view.near,
         view.lens,view.focusHeight,view.exaggeration].join('/');
-      if (coast!==source) {
-        source=coast;
-        rings=coastlinePoints(coast);
+      if (geometry!==source) {
+        source=geometry;
+        lines=linePoints(geometry);
         pose=null;
       }
       if (pose!==nextPose) {
-        path=coastlinePath(rings,view,width,height);
+        path=linePath(lines,view,width,height,heightOf);
         pose=nextPose;
         painted=null;
       }
@@ -276,26 +298,6 @@ export async function loadElevation(map,signal) {
 }
 
 const pressureCache=new WeakMap();
-
-export function prefectureOverlay(map, boundaries) {
-  const image=document.createElement('canvas');
-  image.width=map.width; image.height=map.height;
-  const ctx=image.getContext('2d');
-  ctx.beginPath();
-  for (const line of boundaries) {
-    line.forEach((point,index)=>{
-      const [x,y]=map.pixel(point);
-      if (index===0) ctx.moveTo(x,y);
-      else ctx.lineTo(x,y);
-    });
-  }
-  ctx.lineJoin='round';
-  ctx.lineCap='round';
-  const width=Math.max(1.4,map.width/1024);
-  ctx.lineWidth=width*2.5; ctx.strokeStyle='#18252e'; ctx.stroke();
-  ctx.lineWidth=width; ctx.strokeStyle='#d5e7ec'; ctx.stroke();
-  return image;
-}
 
 export function pressureOverlay(map,fields,interval,color) {
   let cached=pressureCache.get(fields);

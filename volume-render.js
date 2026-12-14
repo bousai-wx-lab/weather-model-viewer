@@ -5,6 +5,7 @@ import { gradientDirections } from './volume-clouds.js?v=cloud-streets-v21';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=3d-coast-wind-scale';
 
 const windPulseSeconds = 600;
+const stationNear=120, stationFar=1400, stationShrink=.40;
 
 const vertex = `
 attribute vec3 position, color;
@@ -68,7 +69,9 @@ void main() {
     gl_PointSize = pixels*mix(.75,1.,distanceFade);
     elapsed = verticalWind;
   }
-  if (kind == 9.) gl_PointSize = pixels;
+  if (kind == 9.) {
+    gl_PointSize = pixels*(1.-${stationShrink.toFixed(2)}*smoothstep(${stationNear.toFixed(1)},${stationFar.toFixed(1)},gl_Position.w));
+  }
   if ((kind == 5. || kind == 8.) && solarLight > .5) {
     float daylight = smoothstep(-.12,.15,sun.z);
     ink *= .46 + .36*daylight + .27*daylight*max(0.,dot(normalize(extra.xyz),sun));
@@ -1228,11 +1231,15 @@ export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock, w
     for (let i = 0; i < sites?.length; i += 11) {
       const p = project(band, sites[i], sites[i + 1], sites[i + 2]);
       if (!p) continue;
-      dot(p, 3);
+      const f=clamp((p.depth-stationNear)/(stationFar-stationNear),0,1);
+      const scale=1-stationShrink*f*f*(3-2*f);
+      dot(p, 3*scale);
+      ctx.lineWidth=1.25*scale;
       ctx.stroke();
     }
   }
   const probe = buffers.get('0/probe');
+  ctx.lineWidth=1.25;
   ctx.strokeStyle = '#ffd68a';
   ctx.beginPath();
   for (let i = 0; i < probe?.length; i += 22) {
