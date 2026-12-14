@@ -1,11 +1,11 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-streets-v21';
-import { canvasGraphics } from './volume-canvas.js?v=cloud-streets-v21';
+import { canvasGraphics } from './volume-canvas.js?v=3d-wind-motion';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundImagery,groundMap,loadElevation,prefectureOverlay,pressureOverlay } from './volume-ground.js?v=contour-settings';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=camera-height';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=3d-wind-layers';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=3d-wind-motion';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -30,7 +30,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const pointers = new Map();
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let context, graphics, data, grid, view, controller, locationRequest;
-  let elapsed = 0, windClock = 0, lineClock = 0, last = 0, animation = 0, settled, city, cityPoint;
+  let elapsed = 0, windClock = 0, last = 0, animation = 0, settled, city, cityPoint;
   let redraw = false, cameraReadoutPending = false;
   let recenterTimer = 0;
   const counts = {};
@@ -260,14 +260,14 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   function render() {
     if (dialog.open && graphics) {
       const refiningClouds=graphics.render(view,grid,layers,elapsed,scene?.bands,windClock,
-        layers.wind.lineSpeed && !reduceMotion.matches ? lineClock : null,data?.overview);
+        !reduceMotion.matches,data?.overview);
       if (refiningClouds) redraw=true;
       if (scene) places.draw(view);
     }
   }
   function isAnimated() {
     return !reduceMotion.matches && (layers.rain.on ||
-      (layers.wind.on && (layers.wind.lineSpeed > 0 || layers.wind.markers)));
+      (layers.wind.on && layers.wind.lineSpeed > 0 && layers.wind.scope.length > 0));
   }
   function animate(now) {
     animation = 0;
@@ -282,8 +282,11 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       if (movingWeather) {
         const delta=last ? (now-last)/1000 : 0;
         elapsed+=delta;
-        windClock+=delta*windPace();
-        if (layers.wind.on) lineClock+=delta*Math.min(1800,automaticWindPace())*layers.wind.lineSpeed;
+        if (layers.wind.on) {
+          // Both wind effects advance on the model trajectory's clock.
+          const zoomPace=Math.round(clamp(view.radius*28,1,1800));
+          windClock+=delta*zoomPace*layers.wind.lineSpeed;
+        }
         last=now;
       } else last=0;
       render();
@@ -298,12 +301,6 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   reduceMotion.addEventListener('change',refresh);
   new ResizeObserver(refresh).observe(canvas);
 
-  function automaticWindPace() {
-    return Math.round(clamp((view?.radius ?? 6)*28,1,2400));
-  }
-  function windPace() {
-    return get('pace').value==='auto' ? automaticWindPace() : Number(get('pace').value);
-  }
   function legend() {
     const key = get('key');
     key.replaceChildren();
@@ -327,7 +324,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
           : pressures.length ? pressures.length+'気圧面（'+pressures[0]+'～'+pressures.at(-1)+' hPa）' : '';
         entry([windStrata.has('10m') ? '地上10 m' : '',description].filter(Boolean).join(' ＋ '));
       }
-      if (!compare && layers.wind.markers) {
+      if (!compare && layers.wind.verticalFlow) {
         const key=entry('');
         key.className='volume-phase-key';
         for (const [name,color] of [['上昇','#ff6352'],['ほぼ水平','#54df86'],['下降','#4899ff']]) {
@@ -443,11 +440,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     get('density').value=Math.round(style.density*100);
     for (const key of ['opacity','density']) get(key+'-out').value=get(key).value+'%';
     get('wet-control').hidden=id!=='wet';
-    get('marker-control').hidden=id!=='wind';
+    get('vertical-flow-control').hidden=id!=='wind' || layers.wind.scope!=='all';
     get('scope-control').hidden=id!=='wind';
     get('line-speed-control').hidden=id!=='wind';
     get('plan').hidden=id!=='wind' || layers.wind.scope==='all' || !layers.wind.scope.length;
-    get('pace-control').hidden=id!=='wind';
     colors.replaceChildren();
     style.colors.forEach((value,i)=>{
       const label=document.createElement('label'), input=document.createElement('input');
@@ -523,7 +519,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     view.pitch=Math.PI/2; view.yaw=0;
     cameraChanged(); rebuild();
   };
-  layers.wind.markers=get('markers').checked;
+  const verticalFlow=get('vertical-flow');
+  layers.wind.verticalFlow=verticalFlow.checked;
   const lineSpeed=get('line-speed');
   function updateLineSpeed() {
     layers.wind.lineSpeed=lineSpeed.valueAsNumber/100;
@@ -534,10 +531,9 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   lineSpeed.oninput=updateLineSpeed;
   updateLineSpeed();
-  get('markers').onchange=()=>{
-    layers.wind.markers=get('markers').checked;
-    get('pace').disabled=!layers.wind.markers;
-    buildLayer('wind'); legend(); refresh();
+  verticalFlow.onchange=()=>{
+    layers.wind.verticalFlow=verticalFlow.checked;
+    legend(); refresh();
   };
   editor.onchange=showStyle;
   for (const key of ['opacity','density']) get(key).oninput=()=>{
@@ -660,7 +656,6 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   function updateCameraReadout() {
     updateSun(); mapStatus();
-    get('pace').options[0].text='自動（'+format(windPace())+'倍）';
     scaleLabel();
     readout();
   }
@@ -1058,7 +1053,6 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       setWindLayers(fields.levels);
       showStyle();
       windClock=0;
-      lineClock=0;
       void prepareGroundPhase(); void prepareClouds();
       cameraChanged();
       if (graphics.software) rebuild();

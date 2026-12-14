@@ -1,6 +1,6 @@
 // Software rendering uses one camera and one resolution for every pose.
 import { clamp } from './volume-data.js?v=camera-height';
-import { drawCanvasWeather } from './volume-render.js?v=cloud-streets-v21';
+import { drawCanvasWeather } from './volume-render.js?v=3d-wind-motion';
 import { camera, paintMesh } from './volume-ground-cpu.js?v=cloud-steady-v15';
 import { paintClouds } from './volume-cloud-cpu.js?v=cloud-streets-v21';
 
@@ -91,7 +91,7 @@ export function canvasGraphics(canvas) {
     }
     ctx.drawImage(clouds,0,0,width,height);
   }
-  function render(view,grid,layers,clock,bands,windClock,lineClock,overview) {
+  function render(view,grid,layers,clock,bands,windClock,showWindHighlight,overview) {
     const w=Math.max(1,canvas.clientWidth), h=Math.max(1,canvas.clientHeight);
     if (surface.width!==w || surface.height!==h) {
       surface.width=w; surface.height=h;
@@ -117,7 +117,7 @@ export function canvasGraphics(canvas) {
       const index=Math.floor(p.y)*w+Math.floor(p.x);
       return p.depth<=scene.depth[index]*1.003 ? p : null;
     }
-    drawCanvasWeather(ctx,bands,layers,buffers,project,clock,windClock,lineClock);
+    drawCanvasWeather(ctx,bands,layers,buffers,project,clock,windClock,showWindHighlight);
     return false;
   }
   return {clear,upload,setBasemap,render,software:true};

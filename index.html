@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
   <link rel="stylesheet" href="style.css?v=3d-compact-panel">
-  <script src="app.js?v=3d-compact-panel" type="module"></script>
+  <script src="app.js?v=3d-wind-motion" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -436,8 +436,7 @@
             <div id="volume-wind-levels" role="group" aria-label="表示する風の層" hidden></div>
           </details>
           <button id="volume-plan" hidden>北を上にして面を俯瞰</button>
-          <label id="volume-marker-control"><input type="checkbox" id="volume-markers" checked> 移動する粒を表示</label>
-          <label id="volume-pace-control" class="volume-control-row">粒の速さ <select id="volume-pace"><option value="auto">自動</option><option value="1">実時間</option><option value="10">10倍</option><option value="100">100倍</option></select></label>
+          <label id="volume-vertical-flow-control"><input type="checkbox" id="volume-vertical-flow" checked> 鉛直流の情報を表示</label>
           <label id="volume-wet-control" class="volume-control-row" hidden>湿数の上限 <span><input type="number" id="volume-threshold" value="3" min="0" max="30" step="0.5"> ℃</span></label>
         </section>
         <section class="volume-control-section" aria-labelledby="volume-ground-heading">
@@ -804,7 +803,7 @@
     <h3>3D Viewer（立体表示）</h3>
     <p>「Tools」の「3D Viewer」は、操作中の地図のモデル・初期値・予報時刻を引き継ぎます。地点ピンがあればその地点を対地1,500 mから、ピンがなければ東京湾から東京を対地500 mで見渡します。高さの倍率は既定で10倍です。ドラッグで地表をつかんで移動し、Shift＋ドラッグで見回せます。ホイールで向きを保ったまま、視線に沿って前進・後退します。</p>
     <p>「雲」は広域では全雲量を基準に、上・中・下層の雲量と高度ごとの湿数で立体的な濃淡を推定します。周辺格子との上昇流の差、風の鉛直変化、降水量を合わせて十種雲形を描き分けます。地表から1 km以内の雲底には地上パーセルの持ち上げ凝結高度（LCL）を使い、地上が飽和した低い雲層は霧として表現します。局地的な上昇域では雲頂や側面に膨らみを作り、高度別の風の差で形を傾けます。格子内の雲片の形と位置は模式的です。「湿数」は従来どおり、指定した露点差以下の空間を表示します。</p>
-    <p>流線の色と、流線上を風下へ進む明るい部分の速さは、その区間の風速に応じます。「移動する粒を表示」をオフにしても流線の明部は動き、「流線の速さ」を0%にすると止まります。地上10 mや気圧面を選ぶと、選んだ面の水平風を2Dの地図と比較できます。降水の粒は落下中の高度に応じた相を色で示し、着地直前は2Dの地図と同じ地上の降水相を使います。</p>
+    <p>流線の色と、流線上を風下へ進む明るい部分の速さは、その区間の風速に応じます。流線の明るい部分と粒は、同じ風に沿って進み、「流線の速さ」で一緒に調整できます。0%は停止です。「鉛直流の情報を表示」は全層表示で、上昇・下降・ほぼ水平を粒の色で示します。地上10 mや気圧面を選ぶと、選んだ面の水平風を2Dの地図と比較できます。降水の粒は落下中の高度に応じた相を色で示し、着地直前は2Dの地図と同じ地上の降水相を使います。</p>
     <h3>モデルの配信と出典</h3>
     <p>ECMWF IFSは地上約9 km（Open-Meteo）、上層0.1°（ECMWF Open Data）です。降水量は90時間先まで1時間ごと、144時間先まで3時間ごと、以降の配信がある初期値では6時間ごとです。上層は144時間先まで3時間値、以降は6時間値を1時間刻みに内挿します。</p>
     <p>GFSは地上約13 km、上層0.25°です。海面更正気圧には0.25°のデータを使います。降水量は120時間先まで1時間ごと、以降は3時間ごと。上層は3時間値を1時間刻みに内挿します。</p>
