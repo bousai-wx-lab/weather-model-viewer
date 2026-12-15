@@ -136,6 +136,7 @@ export function volumeGrid(fields, lon, lat, radius, ny=33) {
   function inside(x,y) { return Math.abs(x)<=step*(nx-1)/2 && Math.abs(y)<=radius; }
   function wind(x,y,z,seconds=0) {
     if (!inside(x,y)) return null;
+    if (future && seconds===fields.windSeconds) return future.wind(x,y,z);
     const first=now.wind(x,y,z);
     if (!future || !seconds || !first) return first;
     const last=future.wind(x,y,z);
@@ -144,6 +145,7 @@ export function volumeGrid(fields, lon, lat, radius, ny=33) {
   }
   function layerWind(x,y,layer,seconds=0) {
     if (!inside(x,y)) return null;
+    if (future && seconds===fields.windSeconds) return future.layerWind(x,y,layer);
     const first=now.layerWind(x,y,layer);
     if (!future || !seconds || !first) return first;
     const last=future.layerWind(x,y,layer);
@@ -218,42 +220,35 @@ function windField(fields,lon,lat,kx) {
   return {wind, layerWind, nativeStep:Math.min(dx*kx,dy*KM_LAT)};
 }
 
-// Integrate in physical seconds. A comparison surface follows its model height
-// and the selected instant's horizontal vector, as on the plan-view map.
-export function traceWind(grid,start,spacing,layer=null,fixed=false,maxSteps=96,reach=Infinity,upstream=false) {
-  const path=[];
-  // A backward streamline samples only the selected wind field. Negative
-  // times are travel coordinates for animation, never forecast timestamps.
-  if (upstream) fixed=true;
-  const horizon=fixed ? Infinity : grid.duration ?? Infinity;
-  let point=start, time=0;
-  function sample(p,t) {
-    if (!layer) return grid.wind(...p,fixed ? 0 : t);
-    const value=grid.layerWind(p[0],p[1],layer===true ? '10m' : layer,fixed ? 0 : t);
-    if (!value) return null;
-    p[2]=value.z;
-    return [value.u,value.v,0,value.pressure];
+// Keep the integration state independent of the projected trail. A node is
+// shared by the end of one step and the start of the next, even after zoom.
+export function windNode(grid,layer,x,y,z,time,evolve) {
+  const seconds=evolve ? clamp(time,0,grid.duration) : 0;
+  let u,v,w=0,pressure;
+  if (layer) {
+    const field=grid.layerWind(x,y,layer,seconds);
+    if (!field) return null;
+    ({u,v,z,pressure}=field);
+  } else {
+    const field=grid.wind(x,y,z,seconds);
+    if (!field) return null;
+    [u,v,w,pressure]=field;
   }
-  function advance([x,y,z], wind, dt) {
-    const zonalScale=grid.kx/kmLongitude(grid.lat+y/KM_LAT);
-    return [x+wind[0]*dt*zonalScale/1000, y+wind[1]*dt/1000, z+wind[2]*dt];
-  }
-  for (let i=0;i<maxSteps;i++) {
-    const wind=sample(point,time);
-    if (!wind) break;
-    const speed=Math.hypot(wind[0],wind[1],wind[2]);
-    if (speed<.01 && !Number.isFinite(horizon)) break;
-    path.push({point,speed,time,vertical:layer ? NaN : wind[2],pressure:wind[3]});
-    const step=Math.min(horizon-time, upstream ? 900 : 300, 1000*Math.min(reach,spacing,grid.nativeStep*.35)/Math.max(.01,speed), 75/Math.max(.001,Math.abs(wind[2])));
-    if (step<.001) break;
-    const dt=upstream ? -step : step;
-    const middle=sample(advance(point,wind,dt/2),time+dt/2);
-    if (!middle) break;
-    point=advance(point,middle,dt);
-    reach-=step*Math.hypot(middle[0],middle[1],middle[2])/1000;
-    time+=dt;
-  }
-  return path;
+  const speed=Math.sqrt(u*u+v*v+w*w);
+  if (!Number.isFinite(speed+z)) return null;
+  return {x,y,z,time,u,v,w,pressure,speed};
+}
+
+// Second-order midpoint step, in model seconds. Never bridge missing cells,
+// a terrain intersection or the top of the column to reconnect a trail.
+export function windStep(grid,layer,a,interval,evolve) {
+  const dt=Math.sign(interval)*Math.min(Math.abs(interval),300,
+    350*grid.nativeStep/Math.max(.01,a.speed),75/Math.max(.001,Math.abs(a.w)));
+  const mid=windNode(grid,layer,a.x+a.u*dt*.0005*grid.kx/kmLongitude(grid.lat+a.y/KM_LAT),
+    a.y+a.v*dt*.0005,a.z+a.w*dt*.5,a.time+dt*.5,evolve);
+  if (!mid) return null;
+  return windNode(grid,layer,a.x+mid.u*dt*.001*grid.kx/kmLongitude(grid.lat+mid.y/KM_LAT),
+    a.y+mid.v*dt*.001,a.z+mid.w*dt,a.time+dt,evolve);
 }
 
 // Intersect a tetrahedron with the 0 °C isotherm. The same diagonal on

@@ -1,13 +1,13 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-profiles-v22';
-import { canvasGraphics } from './volume-canvas.js?v=wind-tails-v24';
+import { canvasGraphics } from './volume-canvas.js?v=air-motion-v25';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=3d-ground-options';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
-import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=wind-flow-v23';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-tails-v24';
-import { createWindColors, windStride } from './volume-wind-colors.js?v=wind-tails-v24';
+import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=air-motion-v25';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=air-motion-v25';
+import { createWindColors, windStride } from './volume-wind-colors.js?v=air-motion-v25';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -61,13 +61,13 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const pointers = new Map();
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let context, graphics, data, grid, view, controller, locationRequest;
-  let elapsed = 0, windClock = 0, last = 0, animation = 0, settled, city, cityPoint;
+  let elapsed = 0, last = 0, animation = 0, settled, city, cityPoint;
   let redraw = false, cameraReadoutPending = false;
   let recenterTimer = 0;
   const counts = {};
   const cloudTypes=new Set();
   const windStrata=new Set();
-  const windBatches=new Map();
+  let flow=null;
   const windColors=createWindColors(get,()=>{
     if (grid && layers.wind.on) paintWind();
     legend(); refresh();
@@ -317,7 +317,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
 
   function render() {
     if (dialog.open && graphics) {
-      const refiningClouds=graphics.render(view,grid,layers,elapsed,scene?.bands,windClock,data?.overview);
+      const refiningClouds=graphics.render(view,grid,layers,elapsed,scene?.bands,data?.overview);
       if (refiningClouds) redraw=true;
       if (grid) for (const {toggle,color,width,id,overlay} of groundLines) {
         if (!toggle.checked) continue;
@@ -344,10 +344,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       if (movingWeather) {
         const delta=last ? (now-last)/1000 : 0;
         elapsed+=delta;
-        if (layers.wind.on) {
-          // Both wind effects advance on the model trajectory's clock.
-          const zoomPace=Math.round(clamp(view.radius*28,1,1800));
-          windClock+=delta*zoomPace*layers.wind.lineSpeed;
+        if (flow && layers.wind.on && layers.wind.lineSpeed>0 && delta>0) {
+          // Don't teleport tracers after a long frame or an inactive tab.
+          flow.step(Math.min(delta,.08)*layers.wind.lineSpeed);
+          paintWind();
         }
         last=now;
       } else last=0;
@@ -382,8 +382,13 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       ramp.className = 'volume-ramp';
       ramp.style.background = scale.background;
       const compare=layers.wind.scope!=='all';
-      if (data && !compare) entry(data.nextWind ? '追跡区間 '+context.formatTime(time.value)+' → '+context.formatTime(data.windEnd)+' JST' : '次の予報なし · 選択時刻の流線');
-      if (data?.nextWind && !compare) entry('粒は予報の風で移動します。始点より風上では選択時刻の風を使います。');
+      if (data && !compare) {
+        if (layers.wind.evolve && data.nextWind) {
+          entry('風の変化 '+context.formatTime(time.value)+' → '+context.formatTime(data.windEnd)+' JST');
+          entry('次の予報時刻に達すると、その時刻の風で流れ続けます。');
+        } else entry('選択時刻の風に沿って粒が移動します。遠くの層は動きが見えるように時間を速めています。');
+      }
+      if (get('wind-color-mode').value==='vertical') entry('鉛直風速は上昇が正。水平風だけの面は灰色です。');
       if (compare) entry(layers.wind.scope.length ? '選択時刻の水平風 · 白い粒は進む向き' : '表示する風の層が選ばれていません');
       if (grid && windStrata.size) {
         entry('粒の後ろの尾は風が強いほど長く、弱いほど短くなります。');
@@ -496,15 +501,15 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       return;
     }
     if (id==='wind') {
-      windStrata.clear(); windBatches.clear();
+      windStrata.clear();
       windView=windCoverage();
       const domain=scene.bands.findLast(band=>band.weather).grid;
-      const vertices=windGeometry(domain,layers.wind,data.levels,windView);
-      counts.wind=vertices.lines.length/windStride;
-      for (const layer of vertices.seeded.keys()) windStrata.add(layer);
-      windBatches.set(0,Float32Array.from(vertices.lines));
-      graphics.upload('windMotion',vertices.motion,'POINTS',0);
-      windColors.setLines([...windBatches.values()]);
+      flow=windGeometry(domain,layers.wind,data.levels,windView,flow);
+      counts.wind=flow.motion.length/windStride;
+      for (const layer of flow.seeded.keys()) windStrata.add(layer);
+      // Keep percentile stops fixed during animation. Take one sample per
+      // particle so a fast jet doesn't count more just because it has a tail.
+      windColors.setLines([flow.motion.slice()]);
       paintWind();
       return;
     }
@@ -516,10 +521,11 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     }
   }
   function paintWind() {
-    for (const [band,vertices] of windBatches) {
-      windColors.colorLines(vertices);
-      graphics.upload('wind',vertices,modes.wind,band);
-    }
+    if (!flow) return;
+    const vertices=flow.lines;
+    windColors.colorLines(vertices);
+    graphics.upload('wind',vertices,modes.wind);
+    graphics.upload('windMotion',flow.motion,'POINTS');
   }
   function showStyle() {
     const id=editor.value, style=layers[id], colors=get('colors');
@@ -576,6 +582,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const selected=availableWindLayers.filter(layer=>selectedWindLayers.has(layer));
     layers.wind.scope=all ? 'all' : selected;
     get('wind-levels').hidden=all;
+    get('wind-evolve-control').hidden=!all || !data?.nextWind;
+    layers.wind.evolve=all && get('wind-evolve').checked;
     get('scope-value').textContent=all ? '全層'
       : selected.length===1 ? windLayerName(selected[0])
       : selected.length ? selected.length+'層を選択' : '未選択';
@@ -1131,7 +1139,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const request=new AbortController();
     controller=request;
     data=grid=null;
-    windStrata.clear(); windBatches.clear(); windColors.setLines([]);
+    windStrata.clear(); flow=null; windColors.setLines([]);
     graphics?.clear();
     readout(); legend(); refresh();
     message('風・気温・湿度の鉛直分布を読み込み中…');
@@ -1147,7 +1155,6 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       data={...fields,nextWind:later,windEnd:next?.end,windSeconds:later ? (Date.parse(next.end)-Date.parse(start))/1000 : undefined};
       setWindLayers(fields.levels);
       showStyle();
-      windClock=0;
       void prepareGroundPhase(); void prepareClouds();
       cameraChanged();
       if (graphics.software) rebuild();
@@ -1167,7 +1174,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     last=0; cameraReadoutPending=false;
     clearTimeout(recenterTimer); recenterTimer=0;
     data=grid=null; graphics?.clear(true); context=null;
-    windBatches.clear(); windColors.setLines([]);
+    flow=null; windColors.setLines([]);
     coastData.pause();
     for (const {overlay} of groundLines) overlay.hide();
     if (graphics?.software) graphics=null;

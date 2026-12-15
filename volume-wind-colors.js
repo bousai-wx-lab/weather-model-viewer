@@ -1,8 +1,9 @@
-// Position, colour, travel phase, speed, pressure, marker offset,
-// trail scale and two clock parameters shared with the moving point.
-export const windStride=13;
+// Position, colour, normalised age along the tail, speed, pressure,
+// vertical velocity and opacity. Same layout for trails and their tips.
+export const windStride=11;
 const modes={
   speed:{name:'風速',unit:'m/s',offset:7,step:.1,colors:[[0,'#63d8f4'],[45,'#ff994c']]},
+  vertical:{name:'鉛直風速',unit:'m/s',offset:9,step:.01,colors:[[-.3,'#4899ff'],[0,'#54df86'],[.3,'#ff6352']]},
   pressure:{name:'気圧',unit:'hPa',offset:8,step:1,colors:[[100,'#d79bff'],[500,'#f6b66b'],[850,'#66d3a7'],[1050,'#65c9ff']]},
   height:{name:'高度（海抜）',unit:'m',offset:2,step:1,colors:[[0,'#65c9ff'],[3000,'#66d3a7'],[7500,'#f6b66b'],[15000,'#d79bff']]},
 };
@@ -10,7 +11,7 @@ const types={value:'値',min:'最小値',max:'最大値',percent:'パーセン�
 const defaultStops=mode=>mode.colors.map(([value,color])=>({type:'value',value,color}));
 const rgb=color=>[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
 const hex=color=>'#'+color.map(channel=>Math.round(channel).toString(16).padStart(2,'0')).join('');
-const format=new Intl.NumberFormat('ja-JP',{maximumFractionDigits:1});
+const format=new Intl.NumberFormat('ja-JP',{maximumFractionDigits:2});
 
 // The endpoints of each retained line segment carry speed and pressure beside
 // the position and animation time. The geometry can be recoloured in place.
@@ -139,7 +140,7 @@ export function createWindColors(get,changed) {
         const relative=stop.type==='percent' || stop.type==='percentile';
         value.hidden=stop.type==='min' || stop.type==='max';
         value.step=relative ? '.1' : step;
-        value.min=relative || select.value!=='height' ? '0' : '';
+        value.min=relative || !['height','vertical'].includes(select.value) ? '0' : '';
         value.max=relative ? '100' : '';
         value.value=stop.value;
         value.setAttribute('aria-label',name+'の閾値（'+(relative ? '%' : unit)+'）');

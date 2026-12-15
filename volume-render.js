@@ -2,8 +2,8 @@ import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-prof
 import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-profiles-v22';
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
 import { gradientDirections } from './volume-clouds.js?v=cloud-profiles-v22';
-import { windStride } from './volume-wind-colors.js?v=wind-tails-v24';
-import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=wind-flow-v23';
+import { windStride } from './volume-wind-colors.js?v=air-motion-v25';
+import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, windNode, windStep } from './volume-data.js?v=air-motion-v25';
 
 const stationNear=120, stationFar=1400, stationShrink=.40;
 
@@ -11,7 +11,10 @@ const vertex = `
 attribute vec3 position, color;
 attribute vec4 extra;
 attribute float symbol;
-attribute vec3 auxiliary;
+attribute vec3 destination;
+attribute vec4 endInk;
+attribute vec2 corner;
+uniform vec2 windPixel;
 uniform vec4 camera; // yaw, pitch, view radius in km, vertical exaggeration
 uniform vec2 originDelta, radiansPerKm, meridian, lens, clip, extent;
 varying vec2 localPoint;
@@ -46,18 +49,6 @@ void main() {
   vec3 p = position;
   uv = vec2(.5) + position.xy / extent * vec2(1., -1.);
   glyph = symbol;
-  float verticalWind=0.;
-  float head=0.;
-  if (kind == 1. || kind == 6.) {
-    head=fract(clock*auxiliary.x-auxiliary.y);
-    glyph=smoothstep(0.,.055,min(head,1.-head));
-  }
-  if (kind == 6.) {
-    if (head < extra.w || head >= symbol) { gl_Position = vec4(2.,2.,2.,1.); return; }
-    float fraction=(head-extra.w)/(symbol-extra.w);
-    p += extra.xyz*fraction;
-    verticalWind=mix(color.x,color.y,fraction);
-  }
   if (kind == 4.) {
     float f = fract(p.z - clock * 160. / max(100., extra.y - extra.x));
     if (f < extra.z || f >= extra.w) { gl_Position = vec4(2.,2.,2.,1.); return; }
@@ -68,12 +59,22 @@ void main() {
   gl_PointSize = clamp(pixels*camera.z/max(gl_Position.w,camera.z*.25),1.,100.);
   distanceFade = clamp(2.15*camera.z/max(camera.z*.25,gl_Position.w),.12,1.);
   ink = color; elapsed = extra.x;
-  // Only the head wraps. The previous track end must never appear ahead.
-  if (kind == 1.) elapsed=(head-extra.x)*symbol;
+  if (kind == 14.) {
+    // A ribbon with a soft edge stays visible between pixel centres. Use
+    // clip coordinates directly so a near-plane crossing cannot flip it.
+    vec4 from=gl_Position, to=project(destination);
+    vec2 d=(to.xy*from.w-from.xy*to.w)/windPixel;
+    vec2 normal=vec2(-d.y,d.x)/max(.000001,length(d));
+    gl_Position=mix(from,to,corner.x);
+    gl_Position.xy+=normal*windPixel*corner.y*gl_Position.w;
+    uv=corner;
+    ink=mix(color,endInk.xyz,corner.x);
+    elapsed=mix(extra.x,endInk.w,corner.x);
+    distanceFade=clamp(2.15*camera.z/max(camera.z*.25,gl_Position.w),.12,1.);
+  }
   if (kind == 6.) {
-    // Fixed screen-space diameter keeps close passes from covering the map.
-    gl_PointSize = pixels*mix(.75,1.,distanceFade);
-    elapsed = verticalWind;
+    gl_PointSize = max(1.25,pixels*mix(.78,1.,distanceFade));
+    elapsed = color.x>.5 ? 0. : extra.w;
   }
   if (kind == 9.) {
     gl_PointSize = pixels*(1.-${stationShrink.toFixed(2)}*smoothstep(${stationNear.toFixed(1)},${stationFar.toFixed(1)},gl_Position.w));
@@ -439,13 +440,20 @@ void main() {
   vec3 pigment=ink;
   if (kind == 6.) {
     vec3 glow = elapsed > .01 ? vec3(1.,.388,.322) : elapsed < -.01 ? vec3(.282,.600,1.) : vec3(.329,.875,.525);
-    pigment=ink.z>.5 || verticalFlow<.5 ? vec3(.9,.94,1.) : glow;
+    pigment=ink.x>.5 || verticalFlow<.5 ? vec3(.9,.94,1.) : glow;
   }
-  if (kind == 1. || kind == 6.) a *= glyph*mix(.38,1.,distanceFade);
-  if (kind == 1.) {
+  if (kind == 1. || kind == 6. || kind == 14.) a *= glyph*mix(.68,1.,distanceFade);
+  if (kind == 1. || kind == 14.) {
     if (elapsed<0. || elapsed>=1.) discard;
-    a *= 1.-smoothstep(.08,1.,elapsed);
-    pigment = mix(pigment,vec3(1.),.22*(1.-smoothstep(0.,.20,elapsed)));
+    a *= 1.-smoothstep(.01,1.,elapsed);
+    pigment = mix(pigment,vec3(1.),.26*(1.-smoothstep(0.,.16,elapsed)));
+    if (kind == 14.) {
+      float side=abs(uv.y);
+      float core=1.-smoothstep(.16,.53,side);
+      float edge=.38*(1.-smoothstep(.42,1.,side));
+      pigment=mix(vec3(.025,.07,.13),pigment,core);
+      a*=mix(edge,1.,core);
+    }
   }
   if (kind == 2. || kind == 4. || kind == 6. || kind == 7.) {
     vec2 xy = gl_PointCoord * 2. - 1.;
@@ -556,7 +564,39 @@ function createRenderer(gl,notify) {
   const program=link();
   if (!program) return null;
   gl.useProgram(program);
-  const attrs = ['position','color','extra','symbol','auxiliary'].map(k => gl.getAttribLocation(program,k));
+  const attrs = ['position','color','extra','symbol'].map(k => gl.getAttribLocation(program,k));
+  const ribbonAttrs=[...attrs,...['destination','endInk','corner'].map(k=>gl.getAttribLocation(program,k))];
+  const pixelSize=gl.getUniformLocation(program,'windPixel');
+  const angle=gl.drawArraysInstanced ? null : gl.getExtension('ANGLE_instanced_arrays');
+  const instanced=gl.drawArraysInstanced || angle;
+  const corners=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,corners);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,-1,0,1,1,-1,1,1]),gl.STATIC_DRAW);
+  function drawRibbons(batch,opacity,width,height) {
+    const divisor=(index,n)=>angle ? angle.vertexAttribDivisorANGLE(index,n) : gl.vertexAttribDivisor(index,n);
+    gl.uniform1f(uniforms.kind,14);
+    gl.uniform1f(uniforms.alpha,opacity);
+    gl.uniform2f(pixelSize,2.8/width,2.8/height);
+    gl.bindBuffer(gl.ARRAY_BUFFER,batch.buffer);
+    const offsets=[0,3,6,10,windStride,windStride+3];
+    const sizes=[3,3,4,1,3,4];
+    for (let i=0;i<offsets.length;i++) {
+      const index=ribbonAttrs[i];
+      gl.enableVertexAttribArray(index);
+      gl.vertexAttribPointer(index,sizes[i],gl.FLOAT,false,windStride*8,offsets[i]*4);
+      divisor(index,1);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER,corners);
+    const corner=ribbonAttrs[6];
+    gl.enableVertexAttribArray(corner);
+    gl.vertexAttribPointer(corner,2,gl.FLOAT,false,0,0);
+    if (angle) angle.drawArraysInstancedANGLE(gl.TRIANGLE_STRIP,0,4,batch.count/2);
+    else gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,batch.count/2);
+    for (const index of ribbonAttrs) {
+      divisor(index,0);
+      gl.disableVertexAttribArray(index);
+    }
+  }
   const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','verticalFlow','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','bakeBox','bakeHeight','sunWorld','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','layerUV','amountUV','formUV','profileSize','cloudPixel']
     .map(k => [k,gl.getUniformLocation(program,k)]));
   let directionsTexture;
@@ -717,15 +757,22 @@ function createRenderer(gl,notify) {
   function upload(layer, vertices, mode, band=0) {
     if (layer==='terrain' || layer==='buildings') terrainRevision++;
     const name=band+'/'+layer;
-    const stride=layer==='windMotion' || layer==='wind' ? windStride : 11;
-    if (buffers.has(name)) disposeBatch(buffers.get(name));
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
-    gl.bufferData(gl.ARRAY_BUFFER,vertices instanceof Float32Array ? vertices : new Float32Array(vertices),gl.STATIC_DRAW);
-    const batch={buffer,stride,count:vertices.length/stride,mode:gl[mode]};
+    const dynamic=layer==='windMotion' || layer==='wind';
+    const data=vertices instanceof Float32Array ? vertices : new Float32Array(vertices);
+    const batch=buffers.get(name) ?? {buffer:gl.createBuffer(),mode:gl[mode]};
+    batch.stride=dynamic ? windStride : 11;
+    batch.count=data.length/batch.stride;
+    gl.bindBuffer(gl.ARRAY_BUFFER,batch.buffer);
+    if (dynamic) {
+      if (!batch.capacity || batch.capacity<data.byteLength) {
+        batch.capacity=Math.max(4,data.buffer.byteLength);
+        gl.bufferData(gl.ARRAY_BUFFER,batch.capacity,gl.DYNAMIC_DRAW);
+      }
+      if (data.length) gl.bufferSubData(gl.ARRAY_BUFFER,0,data);
+    } else gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
     buffers.set(name,batch);
   }
-  function render(view, grid, layers, clock, bands, windClock, overview) {
+  function render(view, grid, layers, clock, bands, overview) {
     if (scheduler.busy()) return true;
     const ratio = Math.min(devicePixelRatio || 1, 2);
     const width = Math.max(1,Math.round(canvas.clientWidth * ratio));
@@ -774,18 +821,12 @@ function createRenderer(gl,notify) {
     const draw = (name,kind,alpha,pixels=1) => {
       const batch = buffers.get(activeBand+'/'+name);
       if (!batch?.count || !alpha) return;
+      if (kind===1 && instanced) return drawRibbons(batch,alpha,canvas.clientWidth,canvas.clientHeight);
       gl.bindBuffer(gl.ARRAY_BUFFER,batch.buffer);
       [3,3,4,1].forEach((size,i) => {
         gl.enableVertexAttribArray(attrs[i]);
         gl.vertexAttribPointer(attrs[i],size,gl.FLOAT,false,batch.stride*4,[0,12,24,40][i]);
       });
-      if (batch.stride>11) {
-        gl.enableVertexAttribArray(attrs[4]);
-        gl.vertexAttribPointer(attrs[4],Math.min(3,batch.stride-11),gl.FLOAT,false,batch.stride*4,44);
-      } else {
-        gl.disableVertexAttribArray(attrs[4]);
-        gl.vertexAttrib1f(attrs[4],0);
-      }
       gl.uniform1f(uniforms.kind,kind);
       gl.uniform1f(uniforms.alpha,alpha);
       gl.uniform1f(uniforms.pixels,pixels * ratio);
@@ -912,12 +953,12 @@ function createRenderer(gl,notify) {
         if (style.opacity>0 && overview?.volumeTop>0) drawAtmosphere();
         continue;
       }
-      gl.uniform1f(uniforms.clock,layer==='wind' || layer==='windMotion' ? windClock : clock);
+      gl.uniform1f(uniforms.clock,clock);
       for (let i=bands.length-1;i>=0;i--) {
         if (!bands[i].weather) continue;
         selectBand(bands[i]);
         if (layer==='wind') draw(layer,1,style.opacity);
-        else if (layer==='windMotion') draw(layer,6,style.opacity,3);
+        else if (layer==='windMotion') draw(layer,6,style.opacity*.88,1.55);
         else if (layer==='rain') draw(layer,4,style.opacity,14);
         else draw(layer,3,style.opacity*(layer==='wet' ? .72 : 1));
       }
@@ -1014,101 +1055,265 @@ export function terrainMesh(grid,elevation,subdivisions) {
   return {vertices:terrain.subarray(0,at),heightAt};
 }
 
-// All map bands use the same geographic origin. Trace on the widest grid,
-// then draw in one pass without cutting paths at terrain resolution changes.
-export function windGeometry(grid, style, levels, view) {
-  const lines=[], motion=[], seeded=new Map();
+// One population in geographic space, shared by all terrain bands. Samples
+// behind a tip expire individually. The tip has no lifetime or wrap phase.
+export function windGeometry(grid, style, levels, view, previous=null) {
   const compare=Array.isArray(style.scope);
-  const fixed=compare || !grid.duration;
-  const strata=compare ? style.scope : ['10m', ...levels];
+  const evolve=!!(style.evolve && grid.duration && !compare);
+  const strata=compare ? style.scope : ['10m',...levels];
   if (!compare && view.mode==='eye') strata.push('eye');
   const [west,south,east,north]=grid.windBounds;
-  const limit=Math.min(grid.step*(grid.ny-1)/2,Math.max(-west,-south,east,north));
-  const perSurface=compare ? Math.min(210,480/Math.max(1,strata.length)) : 26;
-  const verticalScale=view.exaggeration/1000;
+  const limit=grid.step*(grid.ny-1)/2, scale=view.exaggeration/1000;
+  const budget=compare ? 7400/Math.max(1,strata.length) : 285;
+  const groups=new Map(), seeded=new Map();
+  const surfaceOnly=compare && strata.length===1 && strata[0]==='10m';
+  const pace=clamp(view.radius*5,1,surfaceOnly ? 4300 : 1800);
+  const carry=previous?.evolve===evolve && previous.compare===compare;
+  let time=carry ? previous.time : 0, count=0;
+  let elapsed=carry ? previous.elapsed : 0;
 
-  function append(x,y,z,layer,radius,offset) {
-    const spacing=radius/18;
-    const start=[x,y,z];
-    const forward=traceWind(grid,start,spacing,layer,fixed,96,radius*.80);
-    if (forward.length<2) return false;
-    // Follow the same vector at the join. The upstream part is an
-    // instantaneous streamline, not a forecast extrapolated into the past.
-    const back=traceWind(grid,start,spacing,layer,true,160,radius*.52,true);
-    back.reverse().pop();
-    const path=back.concat(forward);
-    const first=fixed ? path[0].time : 0;
-    const total=forward.at(-1).time-first;
-    // Equal exposure time at a given scale. Integrating actual travel time
-    // makes the tail shorter in light winds and longer through a jet.
-    // Limit the fade to the available path at model edges and in fast jets.
-    const exposure=Math.min(radius*11,forward.at(-1).time-path[0].time);
-    const trailScale=total/exposure;
-    for (let i=1; i<path.length; i++) {
-      const a=path[i-1], b=path[i];
-      const marker=a.time>=first ? motion.length : -1;
-      for (const v of [a,b]) {
-        add(lines,v.point,[0,0,0],[(v.time-first)/total,v.speed,v.pressure,marker],trailScale);
-        lines.push(1/total,offset);
+  function seed(g,x,y) {
+    let z=0;
+    if (g.eye) z=view.focusHeight+(g.rand()-.5)*Math.min(1000,g.radius*.9/scale);
+    else if (!g.layer) {
+      // Vary the release height within the local layer, not the wind vector.
+      const here=grid.layerWind(x,y,g.stratum);
+      if (!here) return null;
+      z=here.z;
+      const other=g.rand()>.5 ? g.above : g.below;
+      if (other) {
+        const next=grid.layerWind(x,y,other);
+        if (next) z+=(next.z-z)*g.rand()*.48;
       }
-      if (marker<0) continue;
-      const delta=b.point.map((value,k)=>value-a.point[k]);
-      add(motion,a.point,layer ? [0,0,1] : [a.vertical,b.vertical,0],[...delta,(a.time-first)/total],(b.time-first)/total);
-      motion.push(1/total,offset);
     }
-    return true;
+    const a=windNode(grid,g.layer,x,y,z,g.time,evolve);
+    return a && a.speed>.01 ? a : null;
+  }
+
+  function start(g,a,initial) {
+    const history=[a];
+    // Start with real upstream samples, including in reduced-motion mode.
+    // No synthetic past is used for newly entering particles.
+    if (initial) {
+      let node=a;
+      for (let k=0;k<6 && node;k++) {
+        node=windStep(grid,g.layer,node,-g.exposure/6,evolve);
+        if (node) history.push(node);
+      }
+    }
+    const b=windStep(grid,g.layer,a,g.interval*(.1+.9*g.rand()),evolve);
+    return {a,b,history,born:initial ? -Infinity : elapsed};
+  }
+
+  // Closed or converging winds trap tracers indefinitely. Only thin nearly
+  // parallel neighbours in crowded cells, leaving their shared flow in place.
+  // Stagger these checks across layers.
+  function balance(g) {
+    const {x0,x1,y0,y1,particles}=g;
+    const cols=Math.max(1,Math.round(Math.sqrt(particles.length*.25*(x1-x0)/(y1-y0))));
+    const rows=Math.max(1,Math.round(particles.length*.25/cols));
+    const cells=new Array(cols*rows), fills=[];
+    for (const p of particles) {
+      if (!p?.b || p.merge!=null) continue;
+      const a=p.a;
+      const x=Math.floor(cols*(a.x-x0)/(x1-x0)),y=Math.floor(rows*(a.y-y0)/(y1-y0));
+      if (x<0 || y<0 || x>=cols || y>=rows) continue;
+      const cell=cells[y*cols+x] ??= [];
+      if (cell.length>=7 && elapsed-p.born>2 && cell.some(b=>
+          a.u*b.u+a.v*b.v>.94*a.speed*b.speed &&
+          Math.abs(a.x-b.x)<.35*(x1-x0)/cols && Math.abs(a.y-b.y)<.35*(y1-y0)/rows &&
+          Math.abs(a.z-b.z)*scale<.02*g.radius)) {
+        p.merge=elapsed+g.rand()*.5;
+      } else cell.push(a);
+    }
+    for (let i=0;i<cells.length;i++) {
+      if (cells[i]?.length>1) continue;
+      const x=x0+(i%cols+g.rand())*(x1-x0)/cols;
+      const y=y0+(Math.floor(i/cols)+g.rand())*(y1-y0)/rows;
+      if (Math.max(Math.abs(x),Math.abs(y))>=g.inner) fills.push([x,y]);
+    }
+    g.fills=fills;
+    g.check=elapsed+.38+g.rand()*.14;
+  }
+
+  function enter(g) {
+    const {x0,x1,y0,y1,rand}=g;
+    if (g.fills?.length && rand()<.62) {
+      const index=Math.floor(rand()*g.fills.length);
+      const [x,y]=g.fills[index];
+      g.fills[index]=g.fills.at(-1);
+      g.fills.pop();
+      const a=seed(g,x,y);
+      if (a) return start(g,a,false);
+    }
+    // Sample incoming flux. At a model edge or in a closed circulation
+    // there may be no inflow, so gently fill a gap inside the valid field.
+    for (let i=0;i<8;i++) {
+      const edge=i<6 ? Math.floor(rand()*4) : -1;
+      const x=x0+(x1-x0)*(edge===0 ? .001 : edge===1 ? .999 : rand());
+      const y=y0+(y1-y0)*(edge===2 ? .001 : edge===3 ? .999 : rand());
+      if (Math.max(Math.abs(x),Math.abs(y))<g.inner) continue;
+      const a=seed(g,x,y);
+      if (!a) continue;
+      const flux=edge===0 ? a.u : edge===1 ? -a.u : edge===2 ? a.v : -a.v;
+      if (edge<0 || flux>a.speed*rand()) return start(g,a,false);
+    }
+    return null;
+  }
+
+  function retain(g,old) {
+    if (!old || g.radius/old.radius>3 || old.radius/g.radius>3) return;
+    const origin=previous.grid;
+    const dx=(origin.lon-grid.lon)*grid.kx, dy=(origin.lat-grid.lat)*KM_LAT;
+    // Each node appears at most once in history; the current anchor may
+    // be shared with its first entry. Reproject it only once.
+    // The initial order is geographic. Decimate across the whole layer
+    // when the density is reduced instead of dropping the southern half.
+    const stride=Math.max(1,old.particles.length/g.target);
+    for (let i=0;i<old.particles.length && g.particles.length<g.target;i+=stride) {
+      const p=old.particles[Math.floor(i)];
+      if (!p) continue;
+      const x=dx+p.a.x*grid.kx/origin.kx, y=dy+p.a.y;
+      const d=Math.max(Math.abs(x),Math.abs(y));
+      if (d>g.radius*1.25 || d<g.inner*.8) continue;
+      if (g.eye && Math.abs(p.a.z-view.focusHeight)*scale>g.radius) continue;
+      if (dx || dy) {
+        for (const node of new Set([p.a,p.b,...p.history])) {
+          if (!node) continue;
+          node.x=dx+node.x*grid.kx/origin.kx;
+          node.y+=dy;
+        }
+      }
+      g.particles.push(p);
+    }
   }
 
   for (const stratum of strata) {
-    const eye=stratum==='eye';
-    const layer=compare || stratum==='10m' ? stratum : null;
-    // A distant surface needs a wider footprint even when the viewer is at
-    // street level. Size it before sampling, independently of look direction.
+    const eye=stratum==='eye', layer=compare || stratum==='10m' ? stratum : null;
     const center=eye ? view.focusHeight : grid.layerWind(0,0,stratum)?.z;
-    // When a pressure surface intersects terrain at the centre, estimate
-    // its footprint only. Every seed still requires a valid local height.
     const nominal=Number.isFinite(stratum) ? 44330*(1-(stratum/1013.25)**.1903) : view.focusHeight;
-    const depth=Math.abs((center ?? nominal)-view.focusHeight)*verticalScale;
+    const depth=Math.abs((center ?? nominal)-view.focusHeight)*scale;
     const near=layer && view.mode==='eye' ? .006 : view.radius*1.30;
     const span=Math.hypot(near,depth*Math.max(1,view.aspect)*1.12/view.lens);
-    const seed=eye ? 1 : stratum==='10m' ? 2 : stratum;
+    const index=levels.indexOf(stratum);
+    const key=eye ? 1 : stratum==='10m' ? 2 : stratum;
     let inner=0, ring=0;
-    for (let radius=Math.min(span,limit);radius>inner;radius=Math.min(limit,radius*4)) {
-      const x0=Math.max(-radius,west), y0=Math.max(-radius,south);
-      const x1=Math.min(radius,east), y1=Math.min(radius,north);
-      if (x1<=x0 || y1<=y0) {inner=radius;continue;}
-      // Surround the central footprint with sparser seeds for shallow rays.
-      // The rings determine only the origins, never the ends of the lines.
-      const budget=eye ? 36 : perSurface*(inner ? .34 : 1);
-      // Keep each layer stable when neighbours leave the domain or are hidden.
-      const rand=randomSource(618937+Math.imul(seed,2654435761)+Math.imul(ring++,2246822519));
-      const attempts=Math.max(2,Math.ceil(budget*style.density));
-      const cols=clamp(Math.round(Math.sqrt(attempts*(x1-x0)/(y1-y0))),1,attempts);
-      const nrows=Math.ceil(attempts/cols);
-      for (let n=0; n<cols*nrows; n++) {
-        const x=x0+((n%cols+rand())/cols)*(x1-x0);
-        const y=y0+((Math.floor(n/cols)+rand())/nrows)*(y1-y0);
-        const side=rand(), jitter=rand(), offset=rand();
-        if (Math.max(Math.abs(x),Math.abs(y))<inner) continue;
-        let z;
-        if (eye) z=view.focusHeight+(jitter-.5)*Math.min(1000,radius*.9/verticalScale);
-        else if (layer) z=grid.layerWind(x,y,stratum)?.z;
-        else {
-          const profile=grid.column(x,y)?.profile;
-          const i=profile?.findIndex((v,index)=>index>0 && v.pressure===stratum) ?? -1;
-          if (i<1) continue;
-          const here=profile[i], above=profile[i+1], below=profile[i-1];
-          const other=above && !above.gapBelow && (i===1 || side>.5) ? above : i>1 && !here.gapBelow ? below : here;
-          z=n%2===0 ? here.height : here.height+jitter*.50*(other.height-here.height);
+    for (let radius=Math.min(span,limit);radius>inner;radius=Math.min(limit,radius*4),ring++) {
+      if (inner>=Math.max(-west,-south,east,north)) break;
+      const x0=Math.max(-radius,west),y0=Math.max(-radius,south);
+      const x1=Math.min(radius,east),y1=Math.min(radius,north);
+      if (x1<=x0 || y1<=y0) { inner=radius; continue; }
+      const id=stratum+'/'+ring;
+      const old=carry && previous.groups.get(id);
+      const rand=old?.rand ?? randomSource(618937+Math.imul(key,2654435761)+Math.imul(ring,2246822519));
+      const target=Math.ceil((eye ? 180 : budget*(inner ? .15/(1+.4*ring) : 1))*style.density);
+      const exposure=Math.min(surfaceOnly ? 8900 : 4500,Math.max(.1,radius*(surfaceOnly ? 7.5 : compare ? 5.2 : 3.6)));
+      // In the steady view, compress time at the scale of the visible
+      // footprint. A high jet seen from the ground would otherwise look
+      // motionless. Forecast playback always has one shared physical clock.
+      const rate=evolve ? pace : Math.min(surfaceOnly ? 4300 : 1800,clamp(pace,span*1.45,span*6));
+      const g={eye,layer,stratum,above:levels[index+1],below:levels[index-1],inner,radius,
+        x0,y0,x1,y1,target,rand,exposure,interval:exposure/6,particles:[],
+        rate,time:old?.time ?? time,check:elapsed+rand()*.5};
+      retain(g,old);
+      const needed=target-g.particles.length;
+      if (needed) {
+        const cols=clamp(Math.round(Math.sqrt(needed*(x1-x0)/(y1-y0))),1,needed);
+        const rows=Math.ceil(needed/cols);
+        for (let n=0;n<cols*rows && g.particles.length<target;n++) {
+          const x=x0+(n%cols+rand())/cols*(x1-x0);
+          const y=y0+(Math.floor(n/cols)+rand())/rows*(y1-y0);
+          if (Math.max(Math.abs(x),Math.abs(y))<inner) continue;
+          const a=seed(g,x,y);
+          if (a) g.particles.push(start(g,a,true));
         }
-        if (Number.isFinite(z) && append(x,y,z,layer,radius,offset))
-          seeded.set(stratum,(seeded.get(stratum) ?? 0)+1);
+      }
+      if (g.particles.length) {
+        groups.set(id,g);
+        count+=g.particles.length;
+        seeded.set(stratum,(seeded.get(stratum) ?? 0)+g.particles.length);
       }
       if (eye) break;
       inner=radius;
     }
   }
-  return {lines,motion,seeded};
+
+  previous=null;
+  const maxHistory=9;
+  const lines=new Float32Array(count*maxHistory*2*windStride);
+  const motion=new Float32Array(count*windStride);
+  let l=0,m=0;
+  function put(buffer,i,a,age,g,opacity,b=a,f=0) {
+    buffer[i]=a.x+(b.x-a.x)*f;
+    buffer[i+1]=a.y+(b.y-a.y)*f;
+    buffer[i+2]=a.z+(b.z-a.z)*f;
+    buffer[i+6]=age;
+    buffer[i+7]=a.speed+(b.speed-a.speed)*f;
+    buffer[i+8]=a.pressure+(b.pressure-a.pressure)*f;
+    buffer[i+9]=g.layer ? NaN : a.w+(b.w-a.w)*f;
+    buffer[i+10]=opacity;
+  }
+  function advance(g,p) {
+    const time=g.time;
+    const merge=p.merge==null ? 1 : 1-smoothWind((elapsed-p.merge)/1.4);
+    if (!merge) return false;
+    // The physical step bound is independent of screen refresh rate.
+    while (p.b && p.b.time<=time) {
+      p.a=p.b;
+      const {x,y}=p.a;
+      if (Math.max(Math.abs(x),Math.abs(y))>g.radius*1.25) return false;
+      if (p.a.time-p.history[0].time>=g.interval*.95) {
+        p.history.unshift(p.a);
+        if (p.history.length>maxHistory-1) p.history.pop();
+      }
+      p.b=windStep(grid,g.layer,p.a,g.interval,evolve);
+    }
+    const {a,b,history}=p;
+    const age=(time-a.time)/g.exposure;
+    if (!b && age>=1) return false;
+    const f=b ? (time-a.time)/(b.time-a.time) : 0;
+    // Continue moving across the margin into the next footprint. Only
+    // actual missing wind / terrain / domain limits stop the moving tip.
+    const distance=Math.max(Math.abs(b ? a.x+(b.x-a.x)*f : a.x),Math.abs(b ? a.y+(b.y-a.y)*f : a.y));
+    const opacity=merge*smoothWind((elapsed-p.born)/.65)*
+      (1-smoothWind((distance/g.radius-1)*4))*(b ? 1 : 1-smoothWind(age));
+    if (b) {
+      put(motion,m,a,0,g,opacity,b,f);
+      motion[m+3]=g.layer ? 1 : 0;
+      m+=windStride;
+    }
+    let last=a,head=true;
+    for (let j=history[0]===a ? 0 : -1;j<history.length;j++) {
+      const node=j<0 ? a : history[j];
+      if (head && node===a && f===0) continue;
+      if (head) put(lines,l,a,b ? 0 : age,g,opacity,b ?? a,f);
+      else put(lines,l,last,(time-last.time)/g.exposure,g,opacity);
+      const tail=(time-node.time)/g.exposure;
+      put(lines,l+windStride,node,tail,g,opacity);
+      l+=2*windStride;
+      if (tail>=1) break;
+      last=node; head=false;
+    }
+    return true;
+  }
+  function step(delta) {
+    if (delta===0) return;
+    time+=pace*delta;
+    elapsed+=delta;
+    l=m=0;
+    for (const g of groups.values()) {
+      g.time+=g.rate*delta;
+      if (elapsed>=g.check) balance(g);
+      for (let i=0;i<g.particles.length;i++) {
+        const p=g.particles[i];
+        if (!p || !advance(g,p)) g.particles[i]=enter(g);
+      }
+    }
+  }
+  // Draw the complete field before the first animated frame.
+  for (const g of groups.values()) for (const p of g.particles) advance(g,p);
+  return {grid,groups,evolve,compare,seeded,step,get time(){return time},get elapsed(){return elapsed},
+    get lines(){return lines.subarray(0,l)}, get motion(){return motion.subarray(0,m)}};
 }
 
 export function weatherGeometry(id, grid, style, levels, threshold) {
@@ -1198,32 +1403,12 @@ export function weatherGeometry(id, grid, style, levels, threshold) {
   return out;
 }
 
-// Keep whole trajectories (including their markers) when limiting CPU work.
-// Adjacent segments of the same trajectory share their endpoint time.
-const canvasTracks = new WeakMap();
 const segmentSize=2*windStride;
 function smoothWind(value) {
   const t=clamp(value,0,1);
   return t*t*(3-2*t);
 }
-function windTracks(lines, density) {
-  if (canvasTracks.has(lines)) return canvasTracks.get(lines);
-  const ranges = [];
-  // One wind buffer now covers all distances, including the upstream
-  // portions. Budget for the whole view instead of a single terrain band.
-  const stride = Math.max(1, Math.ceil(lines.length / (segmentSize * 16000 * density)));
-  let track = 0;
-  for (let start = 0; start < lines.length;) {
-    let end = start + segmentSize;
-    while (end < lines.length && lines[end + 6] === lines[end - windStride + 6]) end += segmentSize;
-    if (track++ % stride === 0) ranges.push([start, end]);
-    start = end;
-  }
-  canvasTracks.set(lines, ranges);
-  return ranges;
-}
-
-export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock, windClock) {
+export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock) {
   const {wind, rain} = layers;
   const fract = value => value - Math.floor(value);
   const channel = value => Math.round(value * 15) * 17;
@@ -1239,58 +1424,37 @@ export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock, w
     if (!band.weather) continue;
     const prefix = band.index + '/';
     const lines = buffers.get(prefix + 'wind');
-    if (wind.on && wind.opacity && lines?.length) {
+    if (wind.on && wind.opacity && lines) {
       const motion = buffers.get(prefix + 'windMotion');
-      const paths = new Map(), points=[];
+      const paths = new Map();
       ctx.globalAlpha = wind.opacity;
-      for (const [start, end] of windTracks(lines, wind.density)) {
-        const head=fract(windClock*lines[start+11]-lines[start+12]);
-        const fade=smoothWind(Math.min(head,1-head)/.055);
-        const scale=lines[start+10], tail=head-1/scale;
-        for (let i=start; i<end; i+=segmentSize) {
-          const k=i+windStride;
-          const t0=lines[i+6], t1=lines[k+6];
-          if (t0>head) break;
-          if (t1<=tail || t1<=t0) continue;
-          // Clip in travel time before projection. A short tail can fit
-          // entirely within one integration step.
-          const from=Math.max(0,(tail-t0)/(t1-t0)), to=Math.min(1,(head-t0)/(t1-t0));
-          const at=f=>project(band,
-            lines[i]+f*(lines[k]-lines[i]), lines[i+1]+f*(lines[k+1]-lines[i+1]),
-            lines[i+2]+f*(lines[k+2]-lines[i+2]));
-          const pieces=Math.ceil(8*(to-from)*(t1-t0)*scale);
-          let a=at(from);
-          for (let n=1; n<=pieces; n++) {
-            const f=from+(to-from)*n/pieces, b=at(f);
-            if (a && b) {
-              const mid=f-(to-from)*.5/pieces;
-              const age=(head-(t0+(t1-t0)*mid))*scale;
-              const alpha=fade*(1-smoothWind((age-.08)/.92));
-              const color=`rgba(${channel(lines[i+3])},${channel(lines[i+4])},${channel(lines[i+5])},${Math.round(15*alpha)/15})`;
-              if (!paths.has(color)) paths.set(color,new Path2D());
-              const path=paths.get(color);
-              path.moveTo(a.x,a.y);
-              path.lineTo(b.x,b.y);
-            }
-            a=b;
-          }
-          const j=lines[i+9];
-          if (!motion || j<0 || head>=t1) continue;
-          const p=at(to);
-          if (!p) continue;
-          const vertical=motion[j+3]*(1-to)+motion[j+4]*to;
-          const color=!wind.verticalFlow || motion[j+5] ? '#e6f0ff' : vertical>.01 ? '#ff6352' : vertical<-.01 ? '#4899ff' : '#54df86';
-          points.push({p,color,fade});
-        }
+      for (let i=0;i<lines.length;i+=segmentSize) {
+        const k=i+windStride;
+        const a=project(band,lines[i],lines[i+1],lines[i+2]);
+        if (!a) continue;
+        const b=project(band,lines[k],lines[k+1],lines[k+2]);
+        if (!b) continue;
+        const age=(lines[i+6]+lines[k+6])*.5;
+        const alpha=Math.round(15*lines[i+10]*(1-smoothWind((age-.01)/.99)));
+        if (age>=1 || alpha<=0) continue;
+        const color=`rgba(${channel(lines[i+3])},${channel(lines[i+4])},${channel(lines[i+5])},${alpha/15})`;
+        if (!paths.has(color)) paths.set(color,new Path2D());
+        const path=paths.get(color);
+        path.moveTo(a.x,a.y);
+        path.lineTo(b.x,b.y);
       }
-      for (const [color, path] of paths) {
-        ctx.strokeStyle = color;
+      for (const [color,path] of paths) {
+        ctx.strokeStyle=color;
         ctx.stroke(path);
       }
-      for (const {p,color,fade} of points) {
-        ctx.fillStyle=color;
-        ctx.globalAlpha=wind.opacity*fade;
-        dot(p,2);
+      for (let j=0;j<motion.length;j+=windStride) {
+        const p=project(band,motion[j],motion[j+1],motion[j+2]);
+        if (!p) continue;
+        const vertical=motion[j+9];
+        ctx.fillStyle=!wind.verticalFlow || motion[j+3] ? '#e6f0ff' :
+          vertical>.01 ? '#ff6352' : vertical<-.01 ? '#4899ff' : '#54df86';
+        ctx.globalAlpha=wind.opacity*motion[j+10]*.88;
+        dot(p,.82);
       }
     }
     const drops = buffers.get(prefix + 'rain');
