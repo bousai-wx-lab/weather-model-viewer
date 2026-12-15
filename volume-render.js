@@ -2,6 +2,7 @@ import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-prof
 import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-profiles-v22';
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
 import { gradientDirections } from './volume-clouds.js?v=cloud-profiles-v22';
+import { windStride } from './volume-wind-colors.js?v=wind-tails-v24';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=wind-flow-v23';
 
 const stationNear=120, stationFar=1400, stationShrink=.40;
@@ -46,10 +47,14 @@ void main() {
   uv = vec2(.5) + position.xy / extent * vec2(1., -1.);
   glyph = symbol;
   float verticalWind=0.;
+  float head=0.;
+  if (kind == 1. || kind == 6.) {
+    head=fract(clock*auxiliary.x-auxiliary.y);
+    glyph=smoothstep(0.,.055,min(head,1.-head));
+  }
   if (kind == 6.) {
-    float f = fract(clock*auxiliary.x - extra.w);
-    if (f >= symbol) { gl_Position = vec4(2.,2.,2.,1.); return; }
-    float fraction=f/symbol;
+    if (head < extra.w || head >= symbol) { gl_Position = vec4(2.,2.,2.,1.); return; }
+    float fraction=(head-extra.w)/(symbol-extra.w);
     p += extra.xyz*fraction;
     verticalWind=mix(color.x,color.y,fraction);
   }
@@ -63,6 +68,8 @@ void main() {
   gl_PointSize = clamp(pixels*camera.z/max(gl_Position.w,camera.z*.25),1.,100.);
   distanceFade = clamp(2.15*camera.z/max(camera.z*.25,gl_Position.w),.12,1.);
   ink = color; elapsed = extra.x;
+  // Only the head wraps. The previous track end must never appear ahead.
+  if (kind == 1.) elapsed=(head-extra.x)*symbol;
   if (kind == 6.) {
     // Fixed screen-space diameter keeps close passes from covering the map.
     gl_PointSize = pixels*mix(.75,1.,distanceFade);
@@ -116,7 +123,7 @@ precision highp sampler2D;
 uniform sampler2D basemap, outerBasemap;
 uniform vec4 outerUV;
 varying vec2 uv;
-uniform float kind, alpha, windPhase, verticalFlow;
+uniform float kind, alpha, verticalFlow;
 uniform vec2 innerCenter, innerExtent, profileSize, cloudPixel;
 varying vec2 localPoint;
 varying vec3 ink;
@@ -434,12 +441,11 @@ void main() {
     vec3 glow = elapsed > .01 ? vec3(1.,.388,.322) : elapsed < -.01 ? vec3(.282,.600,1.) : vec3(.329,.875,.525);
     pigment=ink.z>.5 || verticalFlow<.5 ? vec3(.9,.94,1.) : glow;
   }
-  if (kind == 1. || kind == 6.) a *= mix(.38,1.,distanceFade);
-  if (kind == 1. && windPhase >= 0.) {
-    float phase = fract(elapsed-windPhase*glyph);
-    float pulse = smoothstep(.04,.40,phase)*(1.-smoothstep(.40,.55,phase));
-    a *= mix(.64,1.,pulse);
-    pigment = mix(pigment,vec3(1.),.30*pulse);
+  if (kind == 1. || kind == 6.) a *= glyph*mix(.38,1.,distanceFade);
+  if (kind == 1.) {
+    if (elapsed<0. || elapsed>=1.) discard;
+    a *= 1.-smoothstep(.08,1.,elapsed);
+    pigment = mix(pigment,vec3(1.),.22*(1.-smoothstep(0.,.20,elapsed)));
   }
   if (kind == 2. || kind == 4. || kind == 6. || kind == 7.) {
     vec2 xy = gl_PointCoord * 2. - 1.;
@@ -551,7 +557,7 @@ function createRenderer(gl,notify) {
   if (!program) return null;
   gl.useProgram(program);
   const attrs = ['position','color','extra','symbol','auxiliary'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','verticalFlow','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','bakeBox','bakeHeight','sunWorld','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','layerUV','amountUV','formUV','profileSize','cloudPixel']
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','verticalFlow','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','bakeBox','bakeHeight','sunWorld','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','layerUV','amountUV','formUV','profileSize','cloudPixel']
     .map(k => [k,gl.getUniformLocation(program,k)]));
   let directionsTexture;
   function bindGradients() {
@@ -711,7 +717,7 @@ function createRenderer(gl,notify) {
   function upload(layer, vertices, mode, band=0) {
     if (layer==='terrain' || layer==='buildings') terrainRevision++;
     const name=band+'/'+layer;
-    const stride=layer==='windMotion' ? 12 : 11;
+    const stride=layer==='windMotion' || layer==='wind' ? windStride : 11;
     if (buffers.has(name)) disposeBatch(buffers.get(name));
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
@@ -719,7 +725,7 @@ function createRenderer(gl,notify) {
     const batch={buffer,stride,count:vertices.length/stride,mode:gl[mode]};
     buffers.set(name,batch);
   }
-  function render(view, grid, layers, clock, bands, windClock, showWindHighlight, overview) {
+  function render(view, grid, layers, clock, bands, windClock, overview) {
     if (scheduler.busy()) return true;
     const ratio = Math.min(devicePixelRatio || 1, 2);
     const width = Math.max(1,Math.round(canvas.clientWidth * ratio));
@@ -764,7 +770,6 @@ function createRenderer(gl,notify) {
         cutout ? edge*previous.step*(previous.ny-1)*.5 : 0);
     }
     gl.uniform1f(uniforms.clock,clock);
-    gl.uniform1f(uniforms.windPhase,showWindHighlight ? windClock : -1);
     gl.uniform1f(uniforms.verticalFlow,layers.wind.verticalFlow ? 1 : 0);
     const draw = (name,kind,alpha,pixels=1) => {
       const batch = buffers.get(activeBand+'/'+name);
@@ -907,7 +912,7 @@ function createRenderer(gl,notify) {
         if (style.opacity>0 && overview?.volumeTop>0) drawAtmosphere();
         continue;
       }
-      gl.uniform1f(uniforms.clock,layer==='windMotion' ? windClock : clock);
+      gl.uniform1f(uniforms.clock,layer==='wind' || layer==='windMotion' ? windClock : clock);
       for (let i=bands.length-1;i>=0;i--) {
         if (!bands[i].weather) continue;
         selectBand(bands[i]);
@@ -1034,16 +1039,22 @@ export function windGeometry(grid, style, levels, view) {
     const path=back.concat(forward);
     const first=fixed ? path[0].time : 0;
     const total=forward.at(-1).time-first;
-    // Widen the spacing of highlights at a distance without changing speed.
-    const rate=1/clamp(260*radius/Math.max(3,forward[0].speed),10,24000);
+    // Equal exposure time at a given scale. Integrating actual travel time
+    // makes the tail shorter in light winds and longer through a jet.
+    // Limit the fade to the available path at model edges and in fast jets.
+    const exposure=Math.min(radius*11,forward.at(-1).time-path[0].time);
+    const trailScale=total/exposure;
     for (let i=1; i<path.length; i++) {
       const a=path[i-1], b=path[i];
       const marker=a.time>=first ? motion.length : -1;
-      for (const v of [a,b]) add(lines,v.point,[0,0,0],[v.time*rate+offset,v.speed,v.pressure,marker],rate);
+      for (const v of [a,b]) {
+        add(lines,v.point,[0,0,0],[(v.time-first)/total,v.speed,v.pressure,marker],trailScale);
+        lines.push(1/total,offset);
+      }
       if (marker<0) continue;
       const delta=b.point.map((value,k)=>value-a.point[k]);
-      add(motion,a.point,layer ? [0,0,1] : [a.vertical,b.vertical,0],[...delta,(a.time-first)/total+offset],(b.time-a.time)/total);
-      motion.push(1/total);
+      add(motion,a.point,layer ? [0,0,1] : [a.vertical,b.vertical,0],[...delta,(a.time-first)/total],(b.time-first)/total);
+      motion.push(1/total,offset);
     }
     return true;
   }
@@ -1190,16 +1201,21 @@ export function weatherGeometry(id, grid, style, levels, threshold) {
 // Keep whole trajectories (including their markers) when limiting CPU work.
 // Adjacent segments of the same trajectory share their endpoint time.
 const canvasTracks = new WeakMap();
+const segmentSize=2*windStride;
+function smoothWind(value) {
+  const t=clamp(value,0,1);
+  return t*t*(3-2*t);
+}
 function windTracks(lines, density) {
   if (canvasTracks.has(lines)) return canvasTracks.get(lines);
   const ranges = [];
   // One wind buffer now covers all distances, including the upstream
   // portions. Budget for the whole view instead of a single terrain band.
-  const stride = Math.max(1, Math.ceil(lines.length / (22 * 16000 * density)));
+  const stride = Math.max(1, Math.ceil(lines.length / (segmentSize * 16000 * density)));
   let track = 0;
   for (let start = 0; start < lines.length;) {
-    let end = start + 22;
-    while (end < lines.length && lines[end + 6] === lines[end - 5]) end += 22;
+    let end = start + segmentSize;
+    while (end < lines.length && lines[end + 6] === lines[end - windStride + 6]) end += segmentSize;
     if (track++ % stride === 0) ranges.push([start, end]);
     start = end;
   }
@@ -1207,7 +1223,7 @@ function windTracks(lines, density) {
   return ranges;
 }
 
-export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock, windClock, showWindHighlight) {
+export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock, windClock) {
   const {wind, rain} = layers;
   const fract = value => value - Math.floor(value);
   const channel = value => Math.round(value * 15) * 17;
@@ -1225,40 +1241,56 @@ export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock, w
     const lines = buffers.get(prefix + 'wind');
     if (wind.on && wind.opacity && lines?.length) {
       const motion = buffers.get(prefix + 'windMotion');
-      const paths = new Map();
+      const paths = new Map(), points=[];
       ctx.globalAlpha = wind.opacity;
       for (const [start, end] of windTracks(lines, wind.density)) {
-        let a = project(band, lines[start], lines[start + 1], lines[start + 2]);
-        for (let i = start; i < end; i += 22) {
-          const b = project(band, lines[i + 11], lines[i + 12], lines[i + 13]);
-          if (a && b) {
-            const t = fract((lines[i + 6] + lines[i + 17]) * .5 - windClock * lines[i + 10]);
-            const highlight = Math.max(0, Math.min((t - .04) / .36, (.55 - t) / .15));
-            const pulse = showWindHighlight ? Math.round(3 * highlight) / 3 : 1;
-            // Batch similar colours so a single stroke covers many segments.
-            const color = `rgba(${channel(lines[i + 3])},${channel(lines[i + 4])},${channel(lines[i + 5])},${.64 + .36 * pulse})`;
-            if (!paths.has(color)) paths.set(color, new Path2D());
-            const path = paths.get(color);
-            path.moveTo(a.x, a.y);
-            path.lineTo(b.x, b.y);
+        const head=fract(windClock*lines[start+11]-lines[start+12]);
+        const fade=smoothWind(Math.min(head,1-head)/.055);
+        const scale=lines[start+10], tail=head-1/scale;
+        for (let i=start; i<end; i+=segmentSize) {
+          const k=i+windStride;
+          const t0=lines[i+6], t1=lines[k+6];
+          if (t0>head) break;
+          if (t1<=tail || t1<=t0) continue;
+          // Clip in travel time before projection. A short tail can fit
+          // entirely within one integration step.
+          const from=Math.max(0,(tail-t0)/(t1-t0)), to=Math.min(1,(head-t0)/(t1-t0));
+          const at=f=>project(band,
+            lines[i]+f*(lines[k]-lines[i]), lines[i+1]+f*(lines[k+1]-lines[i+1]),
+            lines[i+2]+f*(lines[k+2]-lines[i+2]));
+          const pieces=Math.ceil(8*(to-from)*(t1-t0)*scale);
+          let a=at(from);
+          for (let n=1; n<=pieces; n++) {
+            const f=from+(to-from)*n/pieces, b=at(f);
+            if (a && b) {
+              const mid=f-(to-from)*.5/pieces;
+              const age=(head-(t0+(t1-t0)*mid))*scale;
+              const alpha=fade*(1-smoothWind((age-.08)/.92));
+              const color=`rgba(${channel(lines[i+3])},${channel(lines[i+4])},${channel(lines[i+5])},${Math.round(15*alpha)/15})`;
+              if (!paths.has(color)) paths.set(color,new Path2D());
+              const path=paths.get(color);
+              path.moveTo(a.x,a.y);
+              path.lineTo(b.x,b.y);
+            }
+            a=b;
           }
-          a = b;
-          if (!motion?.length) continue;
-          const j = lines[i + 9];
-          if (j < 0) continue;
-          const f = fract(windClock * motion[j + 11] - motion[j + 9]) / motion[j + 10];
-          if (f >= 1) continue;
-          const p = project(band, motion[j] + f * motion[j + 6],
-            motion[j + 1] + f * motion[j + 7], motion[j + 2] + f * motion[j + 8]);
+          const j=lines[i+9];
+          if (!motion || j<0 || head>=t1) continue;
+          const p=at(to);
           if (!p) continue;
-          const vertical = motion[j + 3] * (1 - f) + motion[j + 4] * f;
-          ctx.fillStyle = !wind.verticalFlow || motion[j + 5] ? '#e6f0ff' : vertical > .01 ? '#ff6352' : vertical < -.01 ? '#4899ff' : '#54df86';
-          dot(p, 2);
+          const vertical=motion[j+3]*(1-to)+motion[j+4]*to;
+          const color=!wind.verticalFlow || motion[j+5] ? '#e6f0ff' : vertical>.01 ? '#ff6352' : vertical<-.01 ? '#4899ff' : '#54df86';
+          points.push({p,color,fade});
         }
       }
       for (const [color, path] of paths) {
         ctx.strokeStyle = color;
         ctx.stroke(path);
+      }
+      for (const {p,color,fade} of points) {
+        ctx.fillStyle=color;
+        ctx.globalAlpha=wind.opacity*fade;
+        dot(p,2);
       }
     }
     const drops = buffers.get(prefix + 'rain');

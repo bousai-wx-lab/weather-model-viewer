@@ -1,3 +1,6 @@
+// Position, colour, travel phase, speed, pressure, marker offset,
+// trail scale and two clock parameters shared with the moving point.
+export const windStride=13;
 const modes={
   speed:{name:'風速',unit:'m/s',offset:7,step:.1,colors:[[0,'#63d8f4'],[45,'#ff994c']]},
   pressure:{name:'気圧',unit:'hPa',offset:8,step:1,colors:[[100,'#d79bff'],[500,'#f6b66b'],[850,'#66d3a7'],[1050,'#65c9ff']]},
@@ -15,7 +18,7 @@ export function windDistribution(lines,offset,withPercentiles) {
   let min=Infinity,max=-Infinity;
   const samples=[];
   for (const vertices of lines) {
-    for (let i=offset;i<vertices.length;i+=11) {
+    for (let i=offset;i<vertices.length;i+=windStride) {
       const value=vertices[i];
       if (!Number.isFinite(value)) continue;
       min=Math.min(min,value);
@@ -47,7 +50,7 @@ export function windStops(stops,{min,max,samples}) {
 }
 
 export function colorWindLines(palette,offset,vertices) {
-  for (let i=0;i<vertices.length;i+=11) {
+  for (let i=0;i<vertices.length;i+=windStride) {
     const value=vertices[i+offset];
     if (!Number.isFinite(value)) {
       vertices[i+3]=.63; vertices[i+4]=.67; vertices[i+5]=.72;

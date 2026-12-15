@@ -1,13 +1,13 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-profiles-v22';
-import { canvasGraphics } from './volume-canvas.js?v=wind-flow-v23';
+import { canvasGraphics } from './volume-canvas.js?v=wind-tails-v24';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=3d-ground-options';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=wind-flow-v23';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-flow-v23';
-import { createWindColors } from './volume-wind-colors.js?v=3d-coast-wind-scale';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-tails-v24';
+import { createWindColors, windStride } from './volume-wind-colors.js?v=wind-tails-v24';
 
 const phases = elementScale('precipitation_phase');
 const definitions = {
@@ -317,8 +317,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
 
   function render() {
     if (dialog.open && graphics) {
-      const refiningClouds=graphics.render(view,grid,layers,elapsed,scene?.bands,windClock,
-        !reduceMotion.matches,data?.overview);
+      const refiningClouds=graphics.render(view,grid,layers,elapsed,scene?.bands,windClock,data?.overview);
       if (refiningClouds) redraw=true;
       if (grid) for (const {toggle,color,width,id,overlay} of groundLines) {
         if (!toggle.checked) continue;
@@ -384,9 +383,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       ramp.style.background = scale.background;
       const compare=layers.wind.scope!=='all';
       if (data && !compare) entry(data.nextWind ? '追跡区間 '+context.formatTime(time.value)+' → '+context.formatTime(data.windEnd)+' JST' : '次の予報なし · 選択時刻の流線');
-      if (data?.nextWind && !compare) entry('粒は予報の風で移動します。始点から風上へは選択時刻の風に沿って線を延ばしています。');
+      if (data?.nextWind && !compare) entry('粒は予報の風で移動します。始点より風上では選択時刻の風を使います。');
       if (compare) entry(layers.wind.scope.length ? '選択時刻の水平風 · 白い粒は進む向き' : '表示する風の層が選ばれていません');
       if (grid && windStrata.size) {
+        entry('粒の後ろの尾は風が強いほど長く、弱いほど短くなります。');
         const pressures=data.levels.filter(p=>windStrata.has(p));
         const description=compare || pressures.length===1 ? pressures.map(windLayerName).join('・')
           : pressures.length ? pressures.length+'気圧面（'+pressures[0]+'～'+pressures.at(-1)+' hPa）' : '';
@@ -500,7 +500,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       windView=windCoverage();
       const domain=scene.bands.findLast(band=>band.weather).grid;
       const vertices=windGeometry(domain,layers.wind,data.levels,windView);
-      counts.wind=vertices.lines.length/11;
+      counts.wind=vertices.lines.length/windStride;
       for (const layer of vertices.seeded.keys()) windStrata.add(layer);
       windBatches.set(0,Float32Array.from(vertices.lines));
       graphics.upload('windMotion',vertices.motion,'POINTS',0);
