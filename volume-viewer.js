@@ -1,12 +1,12 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-profiles-v22';
-import { canvasGraphics } from './volume-canvas.js?v=wind-palettes-v27';
+import { canvasGraphics } from './volume-canvas.js?v=wind-views-v28';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=3d-ground-options';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=wind-trails-v26';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-palettes-v27';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-views-v28';
 import { createWindColors, windStride } from './volume-wind-colors.js?v=wind-palettes-v27';
 
 const phases = elementScale('precipitation_phase');
@@ -342,16 +342,15 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         cameraReadoutPending=false;
         updateCameraReadout();
       }
-      if (movingWeather) {
-        const delta=last ? (now-last)/1000 : 0;
-        elapsed+=delta;
-        if (flow && layers.wind.on && layers.wind.lineSpeed>0 && delta>0) {
-          // Don't teleport tracers after a long frame or an inactive tab.
-          flow.step(Math.min(delta,.08)*layers.wind.lineSpeed);
-          paintWind();
-        }
-        last=now;
-      } else last=0;
+      const delta=movingWeather && last ? (now-last)/1000 : 0;
+      elapsed+=delta;
+      // Don't teleport tracers after a long frame or an inactive tab.
+      const step=Math.min(delta,.08)*layers.wind.lineSpeed;
+      if (flow && layers.wind.on && (step>0 || flow.clipped)) {
+        flow.step(step,view,canvas.clientWidth/Math.max(1,canvas.clientHeight));
+        paintWind();
+      }
+      last=movingWeather ? now : 0;
       render();
     }
     if (movingWeather || redraw) animation=requestAnimationFrame(animate);
@@ -387,7 +386,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         if (layers.wind.evolve && data.nextWind) {
           entry('風の変化 '+context.formatTime(time.value)+' → '+context.formatTime(data.windEnd)+' JST');
           entry('次の予報時刻に達すると、その時刻の風で流れ続けます。');
-        } else entry('選択時刻の風に沿って粒が移動します。遠くの層は動きが見えるように時間を速めています。');
+        } else entry('選択時刻の風に沿って粒が移動します。視点に合わせて全層を同じ時間倍率で動かします。');
       }
       if (get('wind-color-mode').value==='vertical') entry('鉛直風速は上昇が正。水平風だけの面は灰色です。');
       if (compare) {

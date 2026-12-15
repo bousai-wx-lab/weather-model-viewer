@@ -2,6 +2,7 @@ import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-prof
 import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-profiles-v22';
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
 import { gradientDirections } from './volume-clouds.js?v=cloud-profiles-v22';
+import { camera } from './volume-ground-cpu.js?v=cloud-steady-v15';
 import { windStride } from './volume-wind-colors.js?v=wind-palettes-v27';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, windNode, windStep } from './volume-data.js?v=wind-trails-v26';
 
@@ -1065,18 +1066,44 @@ export function terrainMesh(grid,elevation,subdivisions) {
   return {vertices:terrain.subarray(0,at),heightAt};
 }
 
+// A whole trail is outside only if every node is beyond the same frustum
+// plane. Include both ends of the interpolated tip and keep a ribbon margin.
+// Cache immutable nodes only for this camera, never screen-space particles.
+function windVisibility(grid,pose,aspect) {
+  const projection=camera(pose,aspect,1), scratch={}, stamp={};
+  const width=1.02*aspect/pose.lens,height=1.02/pose.lens;
+  function mask(node) {
+    if (node.stamp===stamp) return node.mask;
+    const {depth,right,up}=projection.transform(grid,node.x,node.y,node.z,scratch);
+    node.stamp=stamp;
+    node.mask=(depth<0 ? 1 : 0) | (right < -width*depth ? 2 : 0) | (right > width*depth ? 4 : 0)
+      | (up < -height*depth ? 8 : 0) | (up > height*depth ? 16 : 0);
+    return node.mask;
+  }
+  return (a,b,history)=>{
+    let sides=mask(a);
+    if (sides && b) sides&=mask(b);
+    for (let i=history.length-1;sides && i>=0;i--) sides&=mask(history[i]);
+    return !sides;
+  };
+}
+
 // One population in geographic space, shared by all terrain bands. Samples
 // behind a tip expire individually. The tip has no lifetime or wrap phase.
 export function windGeometry(grid, style, levels, view, previous=null) {
   const compare=Array.isArray(style.scope);
   const evolve=!!(style.evolve && grid.duration && !compare);
+  const immersed=!compare && view.mode==='eye';
   const strata=compare ? style.scope : ['10m',...levels];
-  if (!compare && view.mode==='eye') strata.push('eye');
+  if (immersed) strata.push('eye');
   const [west,south,east,north]=grid.windBounds;
   const limit=grid.step*(grid.ny-1)/2, scale=view.exaggeration/1000;
-  const budget=compare ? 7400/Math.max(1,strata.length) : 285;
+  const budget=compare ? 7400/Math.max(1,strata.length) :
+    immersed ? Math.min(285,5000/strata.length) : 285;
   const groups=new Map(), seeded=new Map();
   const surfaceOnly=compare && strata.length===1 && strata[0]==='10m';
+  // One model clock for all heights, including when a particle crosses
+  // into another layer. Only the scale of the view changes playback speed.
   const pace=clamp(view.radius*5,1,surfaceOnly ? 4300 : 1800);
   const carry=previous?.evolve===evolve && previous.compare===compare;
   let time=carry ? previous.time : 0, count=0;
@@ -1096,7 +1123,7 @@ export function windGeometry(grid, style, levels, view, previous=null) {
         if (next) z+=(next.z-z)*g.rand()*.48;
       }
     }
-    const a=windNode(grid,g.layer,x,y,z,g.time,evolve);
+    const a=windNode(grid,g.layer,x,y,z,time,evolve);
     return a && a.speed>.01 ? a : null;
   }
 
@@ -1212,7 +1239,7 @@ export function windGeometry(grid, style, levels, view, previous=null) {
       if (!p) continue;
       const x=dx+p.a.x*grid.kx/origin.kx, y=dy+p.a.y;
       const d=Math.max(Math.abs(x),Math.abs(y));
-      if (d>g.radius*1.25 || d<g.inner*.8) continue;
+      if (d>g.radius*1.25 || (!immersed && d<g.inner*.8)) continue;
       if (g.eye && Math.abs(p.a.z-view.focusHeight)*scale>g.radius) continue;
       if (dx || dy) {
         for (const node of new Set([p.a,p.b,p.back,...p.history])) {
@@ -1236,18 +1263,27 @@ export function windGeometry(grid, style, levels, view, previous=null) {
     }
   }
 
+  // Most model levels are near the ground. Aloft, share the existing
+  // budget between the two hemispheres as the eye passes each level.
+  const heights=strata.map(level=>level==='eye' ? view.focusHeight :
+    grid.layerWind(0,0,level)?.z ?? (level==='10m' ? view.focusHeight : 44330*(1-(level/1013.25)**.1903)));
+  const sky=heights.map(z=>smoothWind(.5+(z-view.focusHeight)/3000));
+  const above=sky.reduce((sum,v)=>sum+v,0);
+  const boost=immersed && above<strata.length/2 ? Math.min(2.2,strata.length/(2*above)) : 1;
+  const below=boost>1 ? (strata.length-above*boost)/(strata.length-above) : 1;
   const maxHistory=11;
-  for (const stratum of strata) {
+  for (const [i,stratum] of strata.entries()) {
     const eye=stratum==='eye', layer=compare || stratum==='10m' ? stratum : null;
-    const center=eye ? view.focusHeight : grid.layerWind(0,0,stratum)?.z;
-    const nominal=Number.isFinite(stratum) ? 44330*(1-(stratum/1013.25)**.1903) : view.focusHeight;
-    const depth=Math.abs((center ?? nominal)-view.focusHeight)*scale;
-    const near=layer && view.mode==='eye' ? .006 : view.radius*1.30;
+    const share=below+(boost-below)*sky[i];
+    const depth=Math.abs(heights[i]-view.focusHeight)*scale;
+    const near=layer && view.mode==='eye' ? .006 : view.radius*(immersed && !eye ? .55 : 1.30);
     const span=Math.hypot(near,depth*Math.max(1,view.aspect)*1.12/view.lens);
     const index=levels.indexOf(stratum);
     const key=eye ? 1 : stratum==='10m' ? 2 : stratum;
     let inner=0, ring=0;
-    for (let radius=Math.min(span,limit);radius>inner;radius=Math.min(limit,radius*4),ring++) {
+    // Keep the same volume when turning. Surround the column seen looking
+    // straight up/down with a populated belt for oblique lines of sight.
+    for (let radius=Math.min(span,limit);radius>inner;radius=Math.min(limit,radius*(immersed && !ring ? 2.8 : 4)),ring++) {
       if (inner>=Math.max(-west,-south,east,north)) break;
       const x0=Math.max(-radius,west),y0=Math.max(-radius,south);
       const x1=Math.min(radius,east),y1=Math.min(radius,north);
@@ -1255,16 +1291,14 @@ export function windGeometry(grid, style, levels, view, previous=null) {
       const id=stratum+'/'+ring;
       const old=carry && previous.groups.get(id);
       const rand=old?.rand ?? randomSource(618937+Math.imul(key,2654435761)+Math.imul(ring,2246822519));
-      const target=Math.ceil((eye ? 180 : budget*(inner ? .15/(1+.4*ring) : 1))*style.density);
+      const weight=!ring ? 1 : immersed && ring===1 ? 1.25 : .15/(1+.4*ring);
+      const target=Math.ceil((eye ? 180 : budget*share*weight)*style.density);
       const exposure=Math.min(surfaceOnly ? 8900 : 4500,Math.max(.1,radius*(surfaceOnly ? 7.5 : compare ? 5.2 : 3.6)));
-      // In the steady view, compress time at the scale of the visible
-      // footprint. A high jet seen from the ground would otherwise look
-      // motionless. Forecast playback always has one shared physical clock.
-      const rate=evolve ? pace : Math.min(surfaceOnly ? 4300 : 1800,clamp(pace,span*1.45,span*6));
       const g={eye,layer,stratum,above:levels[index+1],below:levels[index-1],inner,radius,
         x0,y0,x1,y1,target,rand,exposure,interval:exposure/6,particles:[],
-        length:exposure*(surfaceOnly ? .49 : 1),rate,time:old?.time ?? time,check:elapsed+rand()*.5};
+        length:exposure*(surfaceOnly ? .49 : 1),check:elapsed+rand()*.5};
       retain(g,old);
+      const fadeIn=immersed && g.particles.length>0 && !view.still && style.lineSpeed>0;
       const needed=target-g.particles.length;
       if (needed) {
         const cols=clamp(Math.round(Math.sqrt(needed*(x1-x0)/(y1-y0))),1,needed);
@@ -1274,7 +1308,7 @@ export function windGeometry(grid, style, levels, view, previous=null) {
           const y=y0+(Math.floor(n/cols)+rand())/rows*(y1-y0);
           if (Math.max(Math.abs(x),Math.abs(y))<inner) continue;
           const a=seed(g,x,y);
-          if (a) g.particles.push(start(g,a,true));
+          if (a) g.particles.push(start(g,a,!fadeIn));
         }
       }
       if (g.particles.length) {
@@ -1290,7 +1324,7 @@ export function windGeometry(grid, style, levels, view, previous=null) {
   previous=null;
   const lines=new Float32Array(count*maxHistory*2*windStride);
   const motion=new Float32Array(count*windStride);
-  let l=0,m=0;
+  let l=0,m=0,visible,previousPose;
   function put(buffer,i,a,age,g,opacity,b=a,f=0) {
     buffer[i]=a.x+(b.x-a.x)*f;
     buffer[i+1]=a.y+(b.y-a.y)*f;
@@ -1302,7 +1336,6 @@ export function windGeometry(grid, style, levels, view, previous=null) {
     buffer[i+10]=opacity;
   }
   function advance(g,p) {
-    const time=g.time;
     const merge=p.merge==null ? 1 : 1-smoothWind((elapsed-p.merge)/1.4);
     if (!merge) return false;
     // The physical step bound is independent of screen refresh rate.
@@ -1331,6 +1364,7 @@ export function windGeometry(grid, style, levels, view, previous=null) {
       m+=windStride;
     }
     if (p.back) extend(g,p,2);
+    if (visible && !visible(a,b,history)) return true;
     const tip=b ? a.trail+(b.trail-a.trail)*f : a.trail;
     const fade=b ? 0 : age;
     // At regional scale many levels overlap. Keep the coloured tips
@@ -1350,23 +1384,36 @@ export function windGeometry(grid, style, levels, view, previous=null) {
     }
     return true;
   }
-  function step(delta) {
-    if (delta===0) return;
-    time+=pace*delta;
+  function step(delta,pose,aspect=view.aspect) {
+    if (!delta && !visible) return;
+    // While turning or paused, leave clipping to the renderer. As soon
+    // as the pose settles, avoid colouring and uploading offscreen trails.
+    if (immersed) {
+      const key=delta && pose ? [pose.lon,pose.lat,pose.yaw,pose.pitch,pose.focusHeight,
+        pose.exaggeration,pose.distance,pose.lens,aspect].join('/') : null;
+      if (!key || key!==previousPose) visible=null;
+      else visible ??=windVisibility(grid,pose,aspect);
+      previousPose=key;
+    }
+    // A ground-level camera tilted skyward sees a much larger footprint.
+    // Ease the entire steady field together, never by particle or level.
+    const skyPace=immersed && !evolve && pose
+      ? 11*view.exaggeration/view.lens*smoothWind(.24-1.4*Math.sin(pose.pitch)) : 0;
+    time+=Math.max(pace,skyPace)*delta;
     elapsed+=delta;
     l=m=0;
     for (const g of groups.values()) {
-      g.time+=g.rate*delta;
-      if (elapsed>=g.check) balance(g);
+      if (delta && elapsed>=g.check) balance(g);
       for (let i=0;i<g.particles.length;i++) {
         const p=g.particles[i];
-        if (!p || !advance(g,p)) g.particles[i]=enter(g);
+        if (p && advance(g,p)) continue;
+        if (delta) g.particles[i]=enter(g);
       }
     }
   }
   // Draw the complete field before the first animated frame.
   for (const g of groups.values()) for (const p of g.particles) advance(g,p);
-  return {grid,groups,evolve,compare,seeded,step,get time(){return time},get elapsed(){return elapsed},
+  return {grid,groups,evolve,compare,seeded,step,get clipped(){return !!visible},get time(){return time},get elapsed(){return elapsed},
     get lines(){return lines.subarray(0,l)}, get motion(){return motion.subarray(0,m)}};
 }
 
