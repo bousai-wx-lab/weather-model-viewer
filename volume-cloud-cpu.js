@@ -96,6 +96,22 @@ function channel(bytes,i,right,up,x,y) {
     +(bytes[i+up]*(1-x)+bytes[i+up+right]*x)*y;
 }
 
+function layerRatio(overview,lon,lat,z,column,tx,ty) {
+  const {detail,cuts,styleGrid,fieldGrid}=overview;
+  const cols=styleGrid[4],rows=styleGrid[5];
+  const a=4*column,dx=column%cols+1<cols ? 4 : 0,dy=column+cols<cols*rows ? 4*cols : 0;
+  const w=channel(cuts,a+3,dx,dy,tx,ty);
+  if (!w) return 1;
+  const [west,south,sx,sy,nx,ny]=fieldGrid;
+  const x=clamp((lon-west)/sx,0,nx-1),y=clamp((lat-south)/sy,0,ny-1);
+  const i=Math.min(nx-2,Math.floor(x)),j=Math.min(ny-2,Math.floor(y));
+  const lo=.05*channel(cuts,a+1,dx,dy,tx,ty)*255/w-.5;
+  const hi=.05*channel(cuts,a+2,dx,dy,tx,ty)*255/w-.5;
+  const band=z<lo ? 0 : z<hi ? 1 : 2;
+  const scale=channel(detail,4*(j*nx+i)+band,4,4*nx,x-i,y-j)/128;
+  return 1+(scale-1)*w/255;
+}
+
 // Blend fixed geographic fibres using the double-angle tangent. Rotating
 // the coordinates themselves with each sample would break curved streaks.
 function fibres(x,y,z,ax,ay) {
@@ -249,7 +265,8 @@ export function paintClouds(image,view,style,overview,scene) {
           const roof=8*channel(streets,column*4+2,right,north,tx,ty)/Math.max(1,support)-.5;
           if (z<roof) texture+=core*1.9*fibres(px,py,.16*z,axisX,axisY);
         }
-        const sigma=density*cover*(.72+.28*cover)*Math.max(.02,1+1.52*texture);
+        const sigma=density*cover*(.72+.28*cover)*Math.max(.02,1+1.52*texture)*
+          layerRatio(overview,lon,lat,z,column,tx,ty);
         if (sigma<=0) continue;
         const sky=interpolate(light,p,q,p+nextRow,q+nextRow,tx,ty,tz)/density;
         const radial=(b+a*t)/radius;

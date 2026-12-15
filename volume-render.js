@@ -1,7 +1,7 @@
-import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-streets-v21';
-import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-streets-v21';
+import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-profiles-v22';
+import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-profiles-v22';
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
-import { gradientDirections } from './volume-clouds.js?v=cloud-streets-v21';
+import { gradientDirections } from './volume-clouds.js?v=cloud-profiles-v22';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=3d-coast-wind-scale';
 
 const windPulseSeconds = 600;
@@ -123,7 +123,7 @@ varying vec2 localPoint;
 varying vec3 ink;
 varying float elapsed, glyph, distanceFade;
 uniform sampler2D gradients, cloudAmount, overviewForm, overviewOptics, cloudWeather, overviewMotifs;
-uniform vec4 amountUV, formUV, worldUV;
+uniform vec4 amountUV, formUV, worldUV, layerUV;
 uniform float solarLight, bakeHeight;
 uniform vec4 bakeBox;
 uniform vec3 sunWorld;
@@ -200,6 +200,17 @@ vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   float sheet=smoothstep(.03,.84,-regime);
   float lift=air.r, wet=air.g, shear=air.b;
   float layerCover=clamp(bounds.r/bounds.a,0.,1.);
+  // During baking texture unit 1 holds the native Surface corrections.
+  // Blend across the local pressure boundaries in metres. Never move a
+  // band into a clear altitude, even if another layer is overcast.
+  vec2 texelGap=.5/profileSize;
+  vec3 cuts=texture2D(overviewMotifs,(vec2(0.,5.)+clamp(uv,texelGap,1.-texelGap))/vec2(4.,6.)).gba;
+  vec2 limits=12.75*cuts.xy/max(.001,cuts.z)-.5;
+  vec2 blend=smoothstep(limits-vec2(.14,.25),limits+vec2(.14,.25),vec2(z));
+  vec3 correction=texture2D(outerBasemap,layerUV.xy+uv*layerUV.zw).rgb*(255./128.);
+  float ratio=mix(1.,mix(mix(correction.x,correction.y,blend.x),correction.z,blend.y),cuts.z);
+  mass*=ratio;
+  layerCover=min(1.,layerCover*ratio);
   float cover=min(total,layerCover);
   float organised=clamp((255.*bounds.b/bounds.a-128.)/127.,-1.,1.);
   float ice=max(air.a,max(0.,organised));
@@ -262,7 +273,7 @@ vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   vec2 contour=(fractions.ga*255.-128.)/127.;
   float coherence=min(1.,length(contour));
   vec2 wind=shape.zw/(127.*bounds.a);
-  vec2 orient=wind*(1.-.62*coherence)+contour*(1.-.46*activeLift);
+  vec2 orient=wind*(1.-.35*coherence)+contour*(1.-.46*activeLift)*(.93-.6*min(1.,length(wind)));
   float stretch=min(1.,length(orient))*clamp(.67+.4*shear+.52*ice+rolls+motifs.z+.3*coherence,0.,1.);
   float shallow=(1.-smoothstep(2.,5.,z))*smoothstep(.17,.78,wet)*(1.-sheet);
   float cellular=clamp(.23+.62*activeLift+.36*broken+.46*activity+.48*shallow,0.,1.)
@@ -271,6 +282,8 @@ vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   // Resolve the smaller wind-aligned cells on each ray. Do not bake
   // narrow filaments into widely spaced samples of the regional volume.
   stretch*=1.-.87*puffs;
+  float envelope=streets*(1.-.65*activeLift);
+  stretch=mix(stretch,.74*min(1.,length(orient)),envelope);
   if (stretch>.005) {
     float sector=atan(orient.y,orient.x)*1.90985932;
     float j=floor(sector);
@@ -286,7 +299,8 @@ vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   textureValue+=motifs.x*(.17-abs(core)*1.18)+motifs.y*.31*core;
   float detail=.48*lobe.w+.6*eddy.w+.618*small;
   float frayed=cellular*broken*smoothstep(-.08,.24,local+.39*clusters);
-  float structure=textureValue+cellular*(.19+.21*activity+.115*broken)*detail;
+  float structure=(textureValue+cellular*(.19+.21*activity+.115*broken)*detail)
+    *(1.-.52*envelope)*(1.-.24*coherence);
   // Thin sheets have a continuous optical gradient. Only the cellular
   // fraction breaks into separate puffs, without cutting off a taper.
   float occupancy=cover+.12*(wet-.5)-.12*activeLift
@@ -321,6 +335,7 @@ vec4 shapedCloud(vec2 uv,vec2 amountCoord,float z) {
   // Only recover the portion of cover common to both factors.
   float fraction=mix(.36+.64*layerCover,max(.13,max(total,layerCover)),compensate);
   float sigma=mass/fraction*body*opacity*(1.+thin*(.82*patchy+.92*streets+.38*peak));
+  sigma*=1.+.76*envelope*wet+.22*thin*low*(1.-sheet);
   sigma/=1.+sigma*(.26-.14*activity);
   // Local optical slope under the sun, in the unstretched air.
   float overburden=max(0.,top-height)*min(depth,2.6)*occupied;
@@ -538,7 +553,7 @@ function createRenderer(gl,notify) {
   if (!program) return null;
   gl.useProgram(program);
   const attrs = ['position','color','extra','symbol','auxiliary'].map(k => gl.getAttribLocation(program,k));
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','verticalFlow','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','bakeBox','bakeHeight','sunWorld','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','amountUV','formUV','profileSize','cloudPixel']
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','windPhase','verticalFlow','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','bakeBox','bakeHeight','sunWorld','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','layerUV','amountUV','formUV','profileSize','cloudPixel']
     .map(k => [k,gl.getUniformLocation(program,k)]));
   let directionsTexture;
   function bindGradients() {
@@ -576,6 +591,7 @@ function createRenderer(gl,notify) {
       [5,'overviewOptics',gl.RGBA,atlas,overview.bounds],
       [6,'cloudWeather',gl.RGBA,atlas,overview.weather],
       [7,'overviewMotifs',gl.RGBA,[0,0,0,0,space.width,space.height],space.pixels],
+      [1,'outerBasemap',gl.RGBA,overview.fieldGrid,overview.detail],
     ]) {
       const texture=gl.createTexture(); atmosphereTextures.push(texture);
       if (unit===0) profileTexture=texture;
@@ -593,6 +609,9 @@ function createRenderer(gl,notify) {
     const [west,south,dx,dy,nx,ny]=styleGrid;
     gl.uniform4f(uniforms.worldUV,(west-.5*dx-135)*91,(south-.5*dy-36)*KM_LAT,dx*nx*91,dy*ny*KM_LAT);
     gl.uniform2f(uniforms.profileSize,styleGrid[4],styleGrid[5]);
+    const [x0,y0,sx,sy,w,h]=overview.fieldGrid;
+    gl.uniform4f(uniforms.layerUV,(.5+(west-.5*dx-x0)/sx)/w,(.5+(south-.5*dy-y0)/sy)/h,
+      dx*nx/(sx*w),dy*ny/(sy*h));
   }
   function geographicUV(uniform,[west,south,dx,dy,nx,ny]) {
     gl.uniform4f(uniform,(.5-west/dx)/nx,(.5-south/dy)/ny,1/(nx*dx),1/(ny*dy));
@@ -806,6 +825,8 @@ function createRenderer(gl,notify) {
       gl.disable(gl.DEPTH_TEST);
       refiningClouds=field.prepare(view,overview,scheduler,(reference,box)=>{
         bindGradients();
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D,atmosphereTextures[6]);
         for (let unit=3;unit<=7;unit++) {
           gl.activeTexture(gl.TEXTURE0+unit);
           gl.bindTexture(gl.TEXTURE_2D,atmosphereTextures[unit-2]);

@@ -90,26 +90,27 @@ float strand(vec2 p,float z,float sector,vec2 wind,float fringe) {
 
 // A group of turrets shares a slowly curving roll, with shorter gaps
 // along its axis. Keep the phase tied to geography through camera moves.
-float rollBand(vec2 p,float z,float sector,float coarse,float fine) {
+float rollBand(vec2 p,float z,float sector,float coarse,float deep) {
   float angle=mod(sector,8.)*.392699082;
   vec2 axis=vec2(cos(angle),sin(angle));
   vec2 q=vec2(dot(axis,p),dot(vec2(-axis.y,axis.x),p));
-  vec4 band=field3(vec3(q*vec2(.009,.054),z*.10));
-  if (coarse<=0.) return .66*band.w;
-  vec4 row=field3(vec3(q*vec2(.016,.116)+.21*band.xy,z*.13));
-  if (fine<=0.) return .66*band.w+.89*coarse*row.w;
-  vec4 cells=field3(vec3(q*vec2(.046,.212)+.36*row.yw,z*.22));
-  return .66*band.w+.89*coarse*row.w+.63*fine*cells.w;
+  // Keep both scales fixed geographically. A deeper layer favours
+  // wider rolls without sliding their phase as the inversion rises.
+  vec4 band=field3(vec3(q*vec2(.012,.045),z*.10));
+  float groups=(.44+.48*deep)*band.w;
+  if (coarse<=0.) return groups;
+  vec4 row=field3(vec3(q*vec2(.023,.105)+.31*band.xy,z*.13));
+  return groups+(.83-.36*deep)*coarse*row.w;
 }
 
 // Displace the fine texture by the same altitude-dependent shear as
 // the parent volume. Interpolate across atlas rows, including 7 -> 8.
-vec2 tilt(vec2 uv,float z) {
+vec4 localForm(vec2 uv,float z) {
   float k=clamp(64.*(sqrt(.0784+2.88*max(0.,(z+.5)/24.5))-.28)/1.44-.5,0.,63.);
   float a=floor(k),b=min(63.,a+1.);
   vec2 lo=(uv+vec2(mod(a,8.),floor(a/8.)))*.125;
   vec2 hi=(uv+vec2(mod(b,8.),floor(b/8.)))*.125;
-  return .02*(255.*mix(texture2D(cloudForm,lo).rg,texture2D(cloudForm,hi).rg,fract(k))-128.);
+  return 255.*mix(texture2D(cloudForm,lo),texture2D(cloudForm,hi),fract(k))-128.;
 }
 
 vec4 lookup(vec2 d,float height) {
@@ -139,6 +140,29 @@ vec4 lookup(vec2 d,float height) {
   return mix(result,distant,smoothstep(.36,.49,farEdge));
 }
 
+vec2 angularOffset(vec3 v,float u,float eq,float horizontal) {
+  float delta=horizontal-eq;
+  return vec2(atan(v.x,eq),atan(v.y-meridian.x*delta,u+meridian.y*delta));
+}
+
+// Bound the entire ray segment by a sphere about its midpoint. Use a
+// block only if its one-block halo contains this sphere in both angles.
+// At grazing angles keep the full march. Do not move the sample locations.
+float rayCeiling(vec3 mid,float halfSpan) {
+  float u=radius+mid.z;
+  float eq=meridian.y*u-meridian.x*mid.y;
+  float horizontal=length(vec2(mid.x,eq));
+  vec2 blockAngle=4./(area.zw*amountSize);
+  vec2 reach=vec2(horizontal,length(vec3(mid.xy,u)))*min(blockAngle,vec2(1.))*.8;
+  if (halfSpan>=min(reach.x,reach.y)) return top;
+  vec2 coord=area.xy+angularOffset(mid,u,eq,horizontal)*area.zw;
+  if (any(lessThan(coord,vec2(0.))) || any(greaterThanEqual(coord,vec2(1.)))) return top;
+  vec2 block=floor(coord*amountSize/4.);
+  if (any(greaterThanEqual(block*2.*profileEdge,vec2(1.)))) return top;
+  vec2 at=(vec2(0.,5.)+(2.*block+1.)*profileEdge)/vec2(4.,6.);
+  return 25.5*texture2D(cloudSpace,at).r+.02;
+}
+
 vec4 integrate() {
   vec2 slope=screen/lens;
   vec3 ray=forwardAxis+rightAxis*slope.x+upAxis*slope.y;
@@ -161,6 +185,7 @@ vec4 integrate() {
   if (stop<=start) return vec4(0.);
 
   float span=stop-start;
+  float ceiling=rayCeiling(eye+ray*(start+.5*span),.5*span);
   float bias=.87*smoothstep(2.,100.,span*metric)*(1.-smoothstep(2.,160.,start*metric));
   // From above, spend more of the same sample budget near shallow
   // layers. Keep the near-eye distribution inside and beside a cloud.
@@ -172,9 +197,26 @@ vec4 integrate() {
   float jitter=fract((seed.x+seed.y)*seed.z);
   vec3 colour=vec3(0.);
   float trans=1., last=start;
+  // Radial height cannot fall faster than distance along a unit ray.
+  // Invert the spacing curve to omit whole intervals above the local
+  // ceiling. Keep the original index, jitter and interval of every hit.
+  int skipped=0;
+#ifdef VOLUME_3D
+  if (ceiling<top) {
+    vec3 entry=eye+ray*start;
+    float free=length(entry+vec3(0.,0.,radius))-radius-ceiling*relief-.05;
+    float f=clamp(free/span,0.,1.);
+    float a=1.-bias;
+    skipped=int(float(STEPS)*2.*f/(a+sqrt(a*a+4.*bias*f)));
+    float prev=float(skipped)/float(STEPS);
+    last=start+span*prev*(1.-bias*(1.-prev));
+  }
+#endif
   // Accumulate actual path length, using denser samples in front of the eye.
   // At high altitude use the same march from the atmosphere entrance.
-  for (int i=1;i<=STEPS;i++) {
+  for (int jStep=1;jStep<=STEPS;jStep++) {
+    int i=jStep+skipped;
+    if (i>STEPS) break;
     float f=float(i)/float(STEPS);
     float next=start+span*f*(1.-bias*(1.-f));
     float interval=next-last;
@@ -188,11 +230,11 @@ vec4 integrate() {
     float norm=length(vec3(v.xy,u));
     float z=(dot(v,v)+2.*radius*v.z)/((radius+norm)*relief);
     if (z<-.5) break;
+    if (z>ceiling) continue;
     float eq=meridian.y*u-meridian.x*v.y;
     // Use the difference of latitudes directly to preserve local precision.
     float horizontal=length(vec2(v.x,eq));
-    float delta=horizontal-eq;
-    vec2 d=vec2(atan(v.x,eq),atan(v.y-meridian.x*delta,u+meridian.y*delta));
+    vec2 d=angularOffset(v,u,eq,horizontal);
     vec4 voxel=lookup(d,z);
     if (voxel.a<=.0001) continue;
     // Interpolating a neighbouring voxel must never seed a clear cell.
@@ -220,7 +262,8 @@ vec4 integrate() {
     if (extinction>.002 && footprint<7.) {
       vec2 p=origin+d*vec2(${(91/rad).toFixed(6)},${(KM_LAT/rad).toFixed(6)});
       vec2 uv=clamp(profileUV.xy+d*profileUV.zw,profileEdge,1.-profileEdge);
-      vec2 drift=tilt(uv,z);
+      vec4 form=localForm(uv,z);
+      vec2 drift=.02*form.xy;
       drift.x*=91./(${KM_LAT.toFixed(7)}*max(.1,horizontal/norm));
       p-=drift;
       mat2 m0=mat2(.78,.626,-.626,.78), m1=mat2(.52,-.854,.854,.52);
@@ -249,11 +292,11 @@ vec4 integrate() {
       // Texture contrast is a property of the cloud, independent of
       // the length of a march step and the user's opacity slider.
       float textureWeight=smoothstep(.002,.052,extinction);
-      vec2 axis=(255.*guide.ga-128.)/127.;
+      vec2 axis=mix((255.*guide.ga-128.)/127.,form.zw/127.,.56);
       vec2 wind=vec2(0.);
       float fringe=0.;
       if (z>4. && sampleData.g<.24) {
-        vec4 ice=texture2D(cloudSpace,(uv+vec2(2.,4.))/vec2(4.,5.));
+        vec4 ice=texture2D(cloudSpace,(uv+vec2(2.,4.))/vec2(4.,6.));
         vec2 velocity=(255.*ice.rg-128.)/127.;
         float support=max(.01,length(velocity));
         wind=velocity/support;
@@ -283,24 +326,35 @@ vec4 integrate() {
       }
       float granules=.15+1.18*sampleData.g;
       if (activity>.001) {
-        float band=0., rowWeight=0.;
+        float band=0., rowWeight=0., diffuse=0.;
         if (z<7.5) {
-          vec4 rows=texture2D(cloudSpace,(uv+vec2(3.,4.))/vec2(4.,5.));
+          vec4 rows=texture2D(cloudSpace,(uv+vec2(3.,4.))/vec2(4.,6.));
           vec2 direction=(255.*rows.rg-128.)/127.;
+          direction=mix(direction,rows.a*form.zw/127.,.2);
           float roof=8.*rows.b/max(.001,rows.a)-.5;
-          rowWeight=smoothstep(.045,.58,length(direction))*(1.-smoothstep(roof,roof+.26,z));
-          if (rowWeight>.001) {
+          float layer=1.-smoothstep(roof,roof+.26,z);
+          rowWeight=smoothstep(.04,.61,length(direction))*layer;
+          // A moist shallow layer can contain many unresolved elements.
+          // Keep diffuse light between them when local gradients disagree.
+          diffuse=layer*smoothstep(.05,.72,rows.a);
+          granules*=1.-(.48+.15*rowWeight)*diffuse;
+          tau*=1.+.42*diffuse*(1.-.36*rowWeight);
+          if (rowWeight>.005) {
             float sector=atan(direction.y,direction.x)*1.273239545;
             float j=floor(sector);
             vec2 flow=p+plume.yw*1.8+lobe.xy*.42;
-            band=rowWeight*mix(rollBand(flow,z,j,coarse,middle),rollBand(flow,z,j+1.,coarse,middle),
+            float deep=smoothstep(.85,3.5,roof);
+            float lines=mix(rollBand(flow,z,j,coarse,deep),rollBand(flow,z,j+1.,coarse,deep),
               smoothstep(0.,1.,fract(sector)));
+            // The same individual lobes interrupt both neighbouring roll
+            // directions. Rotating their noise separately makes a lattice.
+            band=rowWeight*(lines+middle*(.42*plume.z+.55*lines*lobe.x));
           }
         }
         // Keep the lobes correlated through the cloud depth. The same
         // gradients that round the tops light the slope facing the sun.
         float resolved=mix(coarse,1.-smoothstep(2.1,7.,footprint),rowWeight);
-        float reliefField=coarse*.88*plume.w+1.47*band+middle*.41*lobe.w;
+        float reliefField=coarse*(.88-.20*diffuse)*plume.w+1.55*band+middle*(.41+.19*diffuse)*lobe.w;
         float slopeLight=-dot(m3*sunlight,plume.xy)-.52*middle*dot(m1*sunlight,lobe.xy);
         // Rounded lobes persist through several samples of a shallow cloud.
         // Use their gradients on the sunlit face and in the intervening shade.
@@ -320,6 +374,7 @@ vec4 integrate() {
         }
         float column=smoothstep(-.25,.28,reliefField);
         float gaps=mix(1.,.42,smoothstep(.58,.98,total));
+        gaps*=1.-diffuse*(.18+.38*smoothstep(.24,.72,total))*(1.-.36*rowWeight);
         float weight=textureWeight*activity*resolved;
         tau*=mix(1.,.04+2.22*column*column,weight*gaps);
         float contrast=.19*(column-.72)+.52*coarse*slopeLight;

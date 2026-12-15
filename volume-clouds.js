@@ -1,4 +1,4 @@
-import { columnPatterns, oceanGrid, organisedShields, patternNames, stormEnvironment } from './volume-cloud-patterns.js?v=cloud-streets-v21';
+import { columnPatterns, oceanGrid, organisedShields, patternNames, stormEnvironment } from './volume-cloud-patterns.js?v=cloud-profiles-v22';
 // Diagnostic envelopes in metres above sea level. A gap in the model profile
 // ends an envelope. Texture inside the envelope represents unresolved structure.
 import { gridSample } from './layers.js?v=gsm-native-times';
@@ -204,30 +204,37 @@ export function classifyDeck(deck, column, rainRate, waveAxis=()=>null) {
     (rainRate>=1 || Math.max(...deck.parts.map(p=>p.lift))>.65);
   const widespreadRain=!tall && focus<.35 && depth>2200 && first.band<2 && rainRate>=.25 &&
     deck.parts.every(p=>p.cover>=.65) && first.lift<.45;
-  // Use the flow through the connected moist core for the organisation
-  // of embedded cloud rows. Exclude the dry fringe and a separate ice deck.
-  let meanU=0,meanV=0,travel=0,depthSum=0;
-  if (lowBase && deck.parts.length>1) {
+  // Continuous, deep moist ascent can spread into the cold upper layer as
+  // the lapse rate decreases or the flow turns. The highest RH surface may
+  // be below the tropopause: never extend a tower up to an assumed lid.
+  const inside=column.profile.filter(p=>p.height>=deck.base && p.height<=deck.top &&
+    Number.isFinite(p.wet+p.temperature) && saturationDeficit(p.temperature,p.wet)<.24);
+  const foot=inside[0],crown=inside.at(-1),below=inside.at(-2);
+  const lid=crown && column.profile[column.profile.indexOf(crown)+1];
+  const stable=(a,b)=>a && b && !b.gapBelow && (a.temperature-b.temperature)*1000/(b.height-a.height)<3;
+  const capped=stable(below,crown) || stable(crown,lid);
+  const shearTop=crown && Math.hypot(crown.u-foot.u,crown.v-foot.v);
+  const plume=inside.filter(p=>p.w>.10 && p.height<deck.top-.12*depth);
+  const risingDepth=plume.length>1 ? plume.at(-1).height-plume[0].height : 0;
+  const deepCore=lowBase && last.band===2 && depth>5500 && last.topT< -34 &&
+    risingDepth>2500 && plume.some(p=>p.w>.52) && deck.parts.every(p=>p.moist>.2);
+  const tower=tall || deepCore;
+  const spread=tower && last.band===2 && last.topT< -36 && last.moist>.23 &&
+    (shearTop>12 || capped && risingDepth>2500);
+  // Keep a connected low and middle deck continuous across the model
+  // pressure-band boundary. Stop at a dry or stable layer.
+  let coreTop=deck.top;
+  if (lowBase && deck.parts[1]?.band===1 && !tower && !widespreadRain && !deck.fog) {
     for (let i=1;i<column.profile.length;i++) {
       const a=column.profile[i-1],b=column.profile[i];
-      const dz=Math.min(b.height,deck.top)-Math.max(a.height,deck.base);
-      if (dz<=0) continue;
-      if (b.gapBelow || b.pressure<600 || !Number.isFinite(a.u+a.v+b.u+b.v+b.wet)
-          || saturationDeficit(b.temperature,b.wet)>.17 || b.temperature>a.temperature+1) break;
-      meanU+=dz*(a.u+b.u)*.5; meanV+=dz*(a.v+b.v)*.5;
-      travel+=dz*(Math.hypot(a.u,a.v)+Math.hypot(b.u,b.v))*.5;
-      depthSum+=dz;
+      if (b.height<=deck.base || a.height>=deck.parts[1].top) continue;
+      if (b.gapBelow || b.pressure<600 || saturationDeficit(b.temperature,b.wet)>.17 ||
+          b.temperature>a.temperature+1) {
+        if (a.height>first.top+150 && deck.parts[1].moist>.20) coreTop=a.height;
+        break;
+      }
     }
   }
-  const speedSum=Math.hypot(meanU,meanV);
-  // A pressure-band boundary is not a physical cloud surface. In a
-  // continuous wet low/mid deck share geometry across that boundary,
-  // preserving the optical weight and cover of each individual band.
-  const join=lowBase && deck.parts[1]?.band===1 && depthSum>first.top-deck.base+150
-    && deck.parts[1].moist>.20 && !deck.fog;
-  const coreTop=join ? Math.min(deck.parts[1].top,deck.base+depthSum) : deck.top;
-  const coupling=depthSum>1200 ? clamp((speedSum/Math.max(1,travel)-.48)/.32,0,1)*
-    clamp((speedSum/depthSum-3)/4,0,1) : 0;
   return deck.parts.map(part=>{
     const level=column.profile[part.level];
     const cellular=part.convection>=.25, peak=part.convection>=.45;
@@ -236,7 +243,7 @@ export function classifyDeck(deck, column, rainRate, waveAxis=()=>null) {
     const shear=Math.hypot(u-lower.u,v-lower.v)/Math.max(.25,(level.height-lower.height)/1000);
     const thickness=part.top-part.base;
     let type;
-    if (tall) type=Cb;
+    if (tower) type=Cb;
     else if (widespreadRain) type=Ns;
     else if (part.band===2) {
       if (cellular && thickness<2800 && !(speed>32 && shear>5)) type=Cc;
@@ -247,18 +254,14 @@ export function classifyDeck(deck, column, rainRate, waveAxis=()=>null) {
     } else if (peak) type=Cu;
     else type=part.convection>.10 ? Sc : St;
     const deep=type===Cb || type===Ns;
-    const shared=join && part.band<2 && !deep;
     // Adjacent pressure bands contribute to a single physical deck. They
     // may differ in wetness and wind without restarting at a new cloud base.
     const bottom=deck.base,top=deck.top;
     if (deck.fog && part===first && !deep && thickness<1000) type=St;
-    const anvil=tall && last.topT<-36 && Math.hypot(column.profile[last.level].u-column.profile[first.level].u,
-      column.profile[last.level].v-column.profile[first.level].v)>12;
+    const anvil=Boolean(spread);
     const wave=[Cc,Cs,Ac,Sc].includes(type) && level.w>.035 ? waveAxis(level) : null;
-    const connected=coupling>0 && part.band<2 && part.base<deck.base+depthSum;
-    return {...part,type,bottom,ceiling:top,driftBase:deck.base,
-      coreTop:shared ? coreTop : top,
-      flowAngle:connected ? Math.atan2(meanV,meanU) : NaN, coupling:connected ? coupling : 0,
+    return {...part,type,bottom,ceiling:top,
+      coreTop:part.band<2 ? coreTop : top,
       terrain:column.height,fog:deck.fog && part===first,
       wave:wave!==null,angle:wave ?? (speed>.1 ? Math.atan2(v,u) : NaN),
       anvil,developed:type===Cu && thickness>1600 || (type===Ac || type===Sc) && peak && thickness>850};
@@ -373,10 +376,10 @@ export function estimateClouds(fields, model, cover, coast, total=cover.cloud_to
     fields.air.relative_humidity_300hPa &&
     !fields.levels.some(p=>p<300 && fields.air['relative_humidity_'+p+'hPa']);
   const sameGrid=limitedHumidity && totalGrid.every((v,i)=>Math.abs(v-fields.surfaceGrid[i])<1e-8);
-  function sampleColumn(i,j) {
+  function sampleColumn(i,j,source=cover) {
     const key=j*nx+i;
     const point=[west+i*dx,south+j*dy], read=gridSample(fields.surfaceGrid,point);
-    const covers=coverKeys.map(k=>read(cover[k]));
+    const covers=coverKeys.map(k=>read(source[k]));
     const column=covers.some(v=>v>0 && v<=100) ? columnAt(fields,point) : null;
     let result=[];
     if (column) {
@@ -386,6 +389,15 @@ export function estimateClouds(fields, model, cover, coast, total=cover.cloud_to
       for (const candidate of candidates) {
         let deck;
         for (const part of candidate.parts) {
+          // The bounding interval can end above the diagnosed cloud.
+          // Select the strongest ascent on an actual in-cloud surface.
+          let peak=-Infinity;
+          for (let n=1;n<column.profile.length;n++) {
+            const p=column.profile[n];
+            if (p.height<part.base || p.height>part.top || !(p.w>peak)) continue;
+            peak=p.w; part.level=n;
+          }
+          if (Number.isFinite(peak)) part.lift=peak;
           const evidence=layerEvidence(column,part.base,part.top,backgroundAt);
           Object.assign(part,evidence);
           // An extremely thin, dry interval is a poor base for reported
@@ -420,13 +432,13 @@ export function estimateClouds(fields, model, cover, coast, total=cover.cloud_to
       }
       const ice=result.filter(p=>p.type===Ci || p.type===Cs);
       if (ice.length) {
-        const upper=column.profile.filter(p=>p.pressure>=200 && p.pressure<=300);
         for (const part of ice) {
+          const upper=column.profile.filter(p=>p.pressure>=200 && p.pressure<=300 &&
+            p.height>=part.base && p.height<=part.top);
           const wind=column.profile[part.level];
-          part.jet=jetAlignment(wind.u,wind.v,upper);
+          part.jet=wind.height>=part.base && wind.height<=part.top ? jetAlignment(wind.u,wind.v,upper) : 0;
         }
       }
-      columnPatterns(result,column,fields,point,Boolean(ocean?.[key]));
       if (limitedHumidity && covers[2]>0 && covers[2]<=100) {
         const amount=sameGrid ? total[key] : gridSample(totalGrid,point)(total);
         if (amount>0 && amount<=100) {
@@ -443,6 +455,7 @@ export function estimateClouds(fields, model, cover, coast, total=cover.cloud_to
         b.focus??=focusAt(b.w,backgroundAt(b));
       }
       result.sort((a,b)=>a.top-b.top);
+      columnPatterns(result,column,fields,point,Boolean(ocean?.[key]),cover,total,totalGrid);
     }
     return {column,parts:result};
   }
@@ -458,7 +471,7 @@ export function estimateClouds(fields, model, cover, coast, total=cover.cloud_to
     const value=gridSample(fields.upperGrid,[west+i*dx,south+j*dy])(fields.air.vertical_velocity_925hPa);
     return Number.isFinite(value) && value<-.02;
   }
-  return {sample,sampleColumn,lowAscent,environment:point=>stormEnvironment(fields,point),upperGrid:fields.upperGrid,west,south,dx,dy,nx,ny};
+  return {model,sample,sampleColumn,lowAscent,environment:point=>stormEnvironment(fields,point),upperGrid:fields.upperGrid,west,south,dx,dy,nx,ny};
 }
 
 export function cloudLabel(p) {
@@ -486,91 +499,6 @@ const binHeight=i=>-500+24500*(.28*i/altitudeBins+.72*(i/altitudeBins)**2);
 function moistureDepth(wet) {
   const opacity=.95-.25*clamp(wet-1,0,1)-.50*clamp(wet-2,0,1)-.12*clamp(wet-3,0,1);
   return -Math.log1p(-opacity);
-}
-
-// Shallow broken cloud under a resolved lid. The wind within a 100 m
-// cloud can be almost uniform. Include the mixed air feeding it, stopping
-// BEFORE the inversion. Do not use a wind from the dry free troposphere.
-function cappedRoll(part,column) {
-  if (part.band!==0 || part.fog || part.wave || part.cover>.55 ||
-      part.ceiling-part.bottom>750 || part.base-column.height>1800) return null;
-  const levels=column.profile;
-  let start,du=0,dv=0,path=0,sumU=0,sumV=0;
-  for (let i=1;i<levels.length;i++) {
-    const a=levels[i-1],b=levels[i];
-    const depth=a.height-column.height;
-    if (b.gapBelow || depth>2300 || !Number.isFinite(a.temperature+b.temperature+
-        a.humidity+b.humidity+a.u+a.v+b.u+b.v)) break;
-    if (start && a.height>start.height && depth>350 && a.height>=part.base-100 &&
-        b.temperature>a.temperature+.25 && b.humidity<a.humidity-12) {
-      if (part.top>b.height || a.humidity<42 || part.top<a.height-600) break;
-      const lapse=1000*(start.temperature-a.temperature)/(a.height-start.height);
-      const meanU=sumU/(a.height-start.height),meanV=sumV/(a.height-start.height);
-      const speed=Math.hypot(meanU,meanV),delta=Math.hypot(du,dv);
-      const gain=clamp((lapse-4.5)/3.5,0,1)*clamp((speed-2)/3,0,1)*
-        clamp((.55-part.cover)/.3,0,1)*clamp((750-part.top+part.base)/350,0,1);
-      if (!(gain>.05)) break;
-      // Treat the directions as axes, not arrows. Prefer a coherent
-      // turn across multiple upper-air intervals. Vanishing or reversing
-      // shear leaves the direction of the mean flow as the weaker prior.
-      const shear=clamp((delta-.45)/.9,0,1)*clamp((delta/Math.max(path,.01)-.5)*2,0,1);
-      const w=Math.min(.84,shear);
-      const u=Math.atan2(meanV,meanU)*2,v=Math.atan2(dv,du)*2;
-      const x=(1-w)*Math.cos(u)+w*Math.cos(v),y=(1-w)*Math.sin(u)+w*Math.sin(v);
-      const weight=gain*(.60+.38*shear);
-      return {x:x*weight,y:y*weight,weight:Math.hypot(x,y)*weight};
-    }
-    if (b.temperature>a.temperature+.25) break;
-    if (!start) start=b;
-    else {
-      sumU+=(b.u+a.u)*.5*(b.height-a.height);
-      sumV+=(b.v+a.v)*.5*(b.height-a.height);
-      du+=b.u-a.u; dv+=b.v-a.v;
-      path+=Math.hypot(b.u-a.u,b.v-a.v);
-    }
-  }
-  return null;
-}
-
-// An individual roll need not be resolved by the pressure-level omega.
-// Use the mixed layer feeding the cloud as well as the cloudy interval:
-// a shallow deck may lie entirely between two pressure surfaces.
-function streetAxis(part,column) {
-  if (part.band!==0 || part.fog || part.wave || part.uncertain || part.type===Ns ||
-      !(part.moist>.15) || part.ceiling-column.height>4000) return null;
-  const top=part.top, base=Math.max(column.height+100,part.base-450);
-  const depth=top-base;
-  if (depth<200 || column.profile.some((p,i)=>i && p.gapBelow &&
-      p.height>base && column.profile[i-1].height<top)) return null;
-  const lapse=(atHeight(column,base,'temperature')-atHeight(column,top,'temperature'))*1000/depth;
-  const u=atHeight(column,base,'u'), v=atHeight(column,base,'v');
-  const a=atHeight(column,top,'u'), b=atHeight(column,top,'v');
-  // Include turns between the endpoints. A veering wind can bend a
-  // plume even when it cannot sustain parallel rolls through the layer.
-  let x=0,y=0,path=0,lastZ=base,lastU=u,lastV=v,turn=1;
-  const startSpeed=Math.hypot(u,v);
-  for (const level of column.profile) {
-    if (level.height<=base) continue;
-    const end=level.height>=top;
-    const z=end ? top : level.height,du=end ? a : level.u,dv=end ? b : level.v;
-    x+=(du+lastU)*.5*(z-lastZ); y+=(dv+lastV)*.5*(z-lastZ);
-    path+=Math.hypot(du-lastU,dv-lastV);
-    turn=Math.min(turn,(u*du+v*dv)/Math.max(.01,startSpeed*Math.hypot(du,dv)));
-    lastZ=z; lastU=du; lastV=dv;
-    if (end) break;
-  }
-  const speed=Math.hypot(x,y)/depth;
-  if (!Number.isFinite(lapse+speed+turn+path) || lastZ<top) return null;
-  const delta=Math.hypot(a-u,b-v), shear=delta*1000/depth;
-  const aligned=clamp((delta/Math.max(.01,path)-.35)/.55,0,1);
-  const mixing=clamp((lapse-3.3)/3.6,0,1)*clamp((part.moist-.15)/.39,0,1);
-  const flow=clamp((speed-4)/7,0,1)*clamp((turn-.75)/.21,0,1);
-  const shallow=clamp((4000-part.ceiling+column.height)/1800,0,1);
-  const support=.46+.28*aligned*clamp(shear/5,0,1)+.26*(part.cooling || 0);
-  const weight=flow*mixing*shallow*support*(1-.72*clamp((part.cover-.7)/.3,0,1));
-  if (!(weight>.015)) return null;
-  const angle=2*Math.atan2(y,x);
-  return {x:weight*Math.cos(angle),y:weight*Math.sin(angle),weight};
 }
 
 // A local updraft and an overlying bank of cloud can coexist. Diagnose
@@ -615,30 +543,25 @@ function turretProfile(parts,column) {
   return best;
 }
 
-// Keep a horizontal axis distinct from displacement. Parallel rows need
-// persistent flow through the shallow layer. A turning profile can bend
-// individual turrets without organising them into parallel streets.
-function organisation(part,column) {
-  const z=Math.max(part.base,column.height+10);
-  const u=atHeight(column,z,'u'),v=atHeight(column,z,'v');
-  const a=atHeight(column,part.top,'u'),b=atHeight(column,part.top,'v');
-  const speed=Math.hypot(u+a,v+b)/2;
-  const alignment=(u*a+v*b)/Math.max(.01,Math.hypot(u,v)*Math.hypot(a,b));
-  const shear=Math.hypot(a-u,b-v)*1000/Math.max(200,part.top-z);
-  const strength=clamp((speed-5)/3,0,1)*clamp((alignment-.72)/.25,0,1);
-  const lapse=(atHeight(column,z,'temperature')-atHeight(column,part.top,'temperature'))*
-    1000/Math.max(100,part.top-z);
-  const coherent=part.band===0 && !part.fog && !part.uncertain && Number.isFinite(strength+lapse)
-    ? strength*(.58+.33*clamp(shear/5,0,1))*clamp((lapse-1)/4,0,1)*clamp((part.top-z)/300,0,1) : 0;
-  if (part.coupling && !part.fog && !part.wave) {
-    const gain=part.coupling*(.52+.24*clamp(shear/6,0,1));
-    if (Number.isFinite(gain)) return [gain*Math.cos(2*part.flowAngle),gain*Math.sin(2*part.flowAngle)];
+// Keep the actual turns and local ascent at each pressure surface. Extend
+// the closest in-cloud sample to a fractional boundary. Outside winds
+// must not change the shear or the direction of a thin layer.
+function structureAt(part,z) {
+  const {cx=0,cy=0,levels=[]}=part.structure || {};
+  if (!levels.length) return {x:cx,y:cy};
+  let a=levels[0];
+  if (z<=a.height) return a;
+  for (let i=1;i<levels.length;i++) {
+    const b=levels[i];
+    if (z<=b.height) {
+      const t=(z-a.height)/(b.height-a.height);
+      const mix=(x,y)=>x+t*(y-x);
+      return {x:mix(a.x,b.x),y:mix(a.y,b.y),u:mix(a.u,b.u),v:mix(a.v,b.v),
+        w:mix(a.w,b.w),focus:mix(a.focus,b.focus),shear:mix(a.shear,b.shear)};
+    }
+    a=b;
   }
-  const rows=part.motifs?.[2] || 0;
-  const axis=rows>coherent || part.band===2 || part.wave ? part.angle : Math.atan2(v+b,u+a);
-  const iceFlow=part.band===2 && Number.isFinite(strength) ? .68*strength : 0;
-  const gain=Math.max(rows,coherent,iceFlow,part.jet||0,part.wave ? .6 : 0);
-  return Number.isFinite(axis) ? [gain*Math.cos(2*axis),gain*Math.sin(2*axis)] : [0,0];
+  return a;
 }
 
 // A switch from low to middle or middle to high cloud amount can fall
@@ -684,7 +607,6 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
   values.fill(0);
   let columnDepth=0;
   for (const part of parts) {
-    const roll=part.rows;
     const rain=Number.isFinite(part.rainRate) ? clamp(part.rainRate/3,0,1) : 0;
     // A break in a stratiform deck does not imply a field of small cumuli.
     // Encode layer continuity even in weak ascent or after ascent has ceased.
@@ -699,32 +621,36 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
       : part.type===Ci || part.uncertain ? .38 : 0;
     const embedded=turret && part.top>turret.base && part.base<turret.base+turret.depth
       ? clamp((part.cover-.62)/.22,0,1)*clamp((part.outerLift-.12)/.50,0,1) : 0;
-    const [axisX,axisY]=organisation(part,column);
-    const anchor=Math.max(column.height+10,part.driftBase ?? part.base);
+    const origin=parts.find(p=>p.bottom===part.bottom && p.ceiling===part.ceiling && p.structure?.levels.length);
+    const foot=origin?.structure.levels[0];
+    const anchor=foot?.height ?? part.base;
     const lower=parts.find(p=>p.band===0 && Math.abs(p.top-part.base)<.01);
     // Only a connected, moist continuation can receive a plume from below.
     const plume=lower && part.band===1 && !lower.fog && lower.convection>.08 &&
       part.moist>.23 && part.baseT<=lower.baseT ? lower.convection : 0;
-    const u=atHeight(column,anchor,'u'),v=atHeight(column,anchor,'v');
     const first=Math.max(0,Math.floor(altitudeBins*(Math.sqrt(.28**2+2.88*Math.max(0,(part.base+500)/24500))-.28)/1.44));
     for (let k=first;k<altitudeBins && binHeight(k)<part.top;k++) {
       const lo=binHeight(k), hi=binHeight(k+1);
       const base=Math.max(lo,part.base), top=Math.min(hi,part.top);
       if (top<=base) continue;
       const z=(base+top)*.5;
+      const rows=part.rows ?? (part.band===1 && lower?.bottom===part.bottom ? lower?.rows : null);
+      const roll=rows && z<=rows.top ? rows : null;
       // Even in a partial bin use the centre for the shared height coordinate.
       const slope=1000/Math.max(90,part.ceiling-part.bottom);
       const h=.5+(.5*(lo+hi)-.5*(part.bottom+part.ceiling))*.001*slope;
       // One minute is a displacement scale, never a parcel transit time.
       // Retain intermediate turns. Limit displacement of thin, torn layers.
-      const du=atHeight(column,z,'u')-u,dv=atHeight(column,z,'v')-v;
+      const layer=structureAt(part,z);
+      const du=layer.u-foot?.u,dv=layer.v-foot?.v;
       const limit=Math.min(2.4,(part.ceiling-anchor)*.00072,Math.max(0,z-anchor)*.001);
       const drift=Number.isFinite(du+dv) ? Math.min(.06,Math.max(0,limit)/Math.max(.01,Math.hypot(du,dv))) : 0;
-      const local=atHeight(column,z,'focus');
+      const local=layer.focus;
       const lift=Number.isFinite(local) ? local : part.convection;
       // Detached fragments have no connected coreTop.
       const continuation=plume>0 ? plume*clamp(1-(z-part.base)/Math.max(450,part.coreTop-part.base),0,1) : 0;
-      const core=part.fog || part.inferredTau ? 0 :
+      const fan=part.anvil ? clamp((h-.65)/.24,0,1)*clamp((part.moist-.1)/.4,0,1) : 0;
+      const core=part.fog || part.inferredTau ? 0 : (1-.89*fan)*
         clamp(Math.max(continuation,.54*part.convection+.46*lift)*(1+.22*rain*part.moist),0,1);
       let extinction,moisture=0;
       if (part.inferredTau) {
@@ -753,28 +679,27 @@ function storeCloudProfile(volume,shape,bounds,weather,width,height,x,y,parts,co
       // The rooted profile retains an updraft even when the
       // surrounding moist layer is stratiform. Sparse cloud, missing
       // neighbours and unrelated upper-level sheets add no background.
-      const localGrowth=part.band===2 || part.wave ? 0 : clamp(core*part.moist*3,0,1);
-      const flatness=Math.max(sheet,embedded)*(1-localGrowth)*(1-(roll?.weight || 0));
+      const localGrowth=(part.band===2 && part.type!==Cb) || part.wave ? 0 : clamp(core*part.moist*3,0,1);
+      const flatness=Math.max(sheet,embedded,fan)*(1-localGrowth)*(1-(roll?.weight || 0));
       values[n+2]+=extinction*(core-flatness);
       if (drift) {
         values[n+3]+=extinction*drift*du;
         values[n+4]+=extinction*drift*dv;
       }
-      values[n+5]+=extinction*axisX;
-      values[n+6]+=extinction*axisY;
+      values[n+5]+=extinction*layer.x;
+      values[n+6]+=extinction*layer.y;
       values[n+7]+=extinction*part.cover;
       values[n+8]+=extinction*slope;
       // Mutually exclusive in a layer: low rows or upper jet.
       values[n+9]+=extinction*(roll ? -roll.weight : part.jet || 0);
       // Keep the resolved magnitudes as well as the relative peak above
       // neighbouring columns. A broad ascending sheet is not a row of towers.
-      const w=atHeight(column,z,'w');
-      const rise=Math.max(0,Number.isFinite(w) ? w : part.lift || 0);
+      const rise=Math.max(0,Number.isFinite(layer.w) ? layer.w : 0);
       const shear=Number.isFinite(du+dv) ? Math.hypot(du,dv) : 0;
       values[n+10]+=extinction*rise/(.16+rise);
       values[n+11]+=extinction*moisture;
-      values[n+12]+=extinction*shear/(8+shear);
-      values[n+13]+=extinction*(part.type===Ci ? .94 : part.type===Cs ? .55 : part.anvil ? .38 : 0);
+      values[n+12]+=extinction*Math.max(shear/(8+shear),.72*(layer.shear||0)/(5+(layer.shear||0)));
+      values[n+13]+=extinction*(part.type===Ci ? .94 : part.type===Cs ? .55 : .84*fan);
     }
   }
   for (const part of parts) if (part.base>part.bottom+.01)
@@ -892,6 +817,51 @@ function contourRow(guide,cols,rows,y,aspect) {
   }
 }
 
+// Keep the high-frequency part of each Surface band at its own resolution.
+// Compare with the exact bilinear footprint used by the profile atlas.
+// Bounded relative correction 2a/(a+b): equal values are neutral, a
+// resolved break goes to zero, and a missing sample cannot add a cloud.
+function layerDetail(field,covers,sx,sy) {
+  const {nx,ny}=field;
+  const pixels=new Uint8Array(4*nx*ny).fill(128);
+  const source={...covers};
+  for (let band=0;band<3;band++) {
+    const key=coverKeys[band],values=covers[key];
+    if (!values || values.length!==nx*ny) continue;
+    // A narrow filament can fall entirely between profile samples. In
+    // that case supply its cover to the enclosing support points only
+    // for the height diagnosis. Retain native gaps in the correction
+    // map and never change a forecast, point readout or missing value.
+    if (sx>1 || sy>1) {
+      for (let j=0;j<ny;j++) for (let i=0;i<nx;i++) {
+        const a=values[j*nx+i];
+        if (!(a>0 && a<=100) || !(i%sx || j%sy)) continue;
+        const x=i-i%sx,y=j-j%sy,right=i%sx ? Math.min(nx-1,x+sx) : x;
+        const bottom=y*nx,top=(j%sy ? Math.min(ny-1,y+sy) : y)*nx;
+        if (values[bottom+x]!==0 || values[bottom+right]!==0 ||
+            values[top+x]!==0 || values[top+right]!==0) continue;
+        if (source[key]===values) source[key]=values.slice();
+        for (const k of [bottom+x,bottom+right,top+x,top+right])
+          source[key][k]=Math.max(source[key][k],a);
+      }
+    }
+    const atlas=source[key];
+    for (let j=0;j<ny;j++) {
+      const y=j%sy/sy,row=(j-j%sy)*nx,above=Math.min(row+sy*nx,(ny-1)*nx);
+      for (let i=0;i<nx;i++) {
+        const n=j*nx+i,a=values[n];
+        if (!(a>=0 && a<=100)) continue;
+        if (!a) { pixels[4*n+band]=0; continue; }
+        const left=i-i%sx,right=Math.min(nx-1,left+sx),x=(i-left)/sx;
+        const b=(1-y)*((1-x)*atlas[row+left]+x*atlas[row+right])+
+          y*((1-x)*atlas[above+left]+x*atlas[above+right]);
+        if (b>=0 && b<=100) pixels[4*n+band]=Math.min(255,Math.round(256*a/(a+b)));
+      }
+    }
+  }
+  return {detail:pixels,source};
+}
+
 // One georeferenced profile atlas for the forecast. Neither the camera
 // nor the terrain tessellation enters the generation of this field.
 export async function cloudOverview(field, total, grid, covers, current=()=>true) {
@@ -910,6 +880,8 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
   const strideY=Math.max(1,Math.round(field.upperGrid[3]/field.dy),Math.ceil((field.ny-1)/255));
   const width=Math.ceil((field.nx-1)/strideX)+1,height=Math.ceil((field.ny-1)/strideY)+1;
   const cells=width*height;
+  const cuts=new Uint8Array(4*cells);
+  const {detail,source}=layerDetail(field,covers,strideX,strideY);
   const motifs=new Uint8Array(8*cells);
   // The double-angle axis cannot distinguish upstream from downstream.
   // Keep the actual direction and vertical extent of the dominant jet cirrus.
@@ -936,21 +908,28 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
     }
     for (let x=0;x<width;x++) {
       const i=Math.min(field.nx-1,x*strideX),j=Math.min(field.ny-1,y*strideY);
-      const {column,parts}=field.sampleColumn(i,j);
+      const {column,parts}=field.sampleColumn(i,j,source);
       const cell=y*width+x;
+      if (column) {
+        const profile=column.profile;
+        const [lo,hi]=bandLimits(field.model,profile[0].pressure).map(p=>
+          p>=profile[0].pressure ? column.height : soundingHeight(profile,p));
+        if (lo!=null && hi!=null && hi>=lo) {
+          cuts[4*cell+1]=Math.round(clamp((lo+500)/50,0,255));
+          cuts[4*cell+2]=Math.round(clamp((hi+500)/50,0,255));
+          cuts[4*cell+3]=255;
+        }
+      }
       streets[4*cell]=streets[4*cell+1]=128;
       for (const part of parts) {
-        const lid=cappedRoll(part,column);
-        const mixed=streetAxis(part,column);
-        const rows=lid && (!mixed || lid.weight>mixed.weight) ? lid : mixed;
+        const rows=part.rows;
         if (!rows) continue;
-        part.rows=rows;
         if (rows.weight<=streets[4*cell+3]/255) continue;
         // Interpolate the doubled axis and the supported top independently.
         // Directional cancellation must not raise the top of a row.
         streets[4*cell]=128+Math.round(127*rows.x);
         streets[4*cell+1]=128+Math.round(127*rows.y);
-        streets[4*cell+2]=Math.round(255*rows.weight*clamp((part.top+500)/8000,0,1));
+        streets[4*cell+2]=Math.round(255*rows.weight*clamp(((rows.top ?? part.top)+500)/8000,0,1));
         streets[4*cell+3]=Math.round(255*rows.weight);
       }
       const turret=parts.length && turretProfile(parts,column);
@@ -1072,7 +1051,7 @@ export async function cloudOverview(field, total, grid, covers, current=()=>true
     if (j>0) contourRow(guide,grid[4],grid[5],j-1,aspect);
     if (j===grid[5]-1) contourRow(guide,grid[4],grid[5],j,aspect);
   }
-  return {grid,amount,guide,styleGrid,weather,motifs,cirrus,streets,patterns,systems,volume,shape,bounds,volumeTop,volumeTypes,
+  return {grid,amount,guide,styleGrid,fieldGrid,detail,cuts,weather,motifs,cirrus,streets,patterns,systems,volume,shape,bounds,volumeTop,volumeTypes,
     hasTotal:validCells>0};
 }
 

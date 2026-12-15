@@ -31,7 +31,138 @@ export function oceanGrid(coast,[west,south,dx,dy,width,height]) {
   return Uint8Array.from({length:width*height},(_,i)=>Number(pixels[4*i+3]===0));
 }
 
-export function columnPatterns(parts,column,fields,point,ocean) {
+// Estimate a band axis from nearby gradients, not the slope of a single
+// edge. Subtract most of the mean gradient: two flanks count more than
+// one coastline or the outer edge of a cloud shield. Axes use 2*angle.
+function bandAxis(values,grid,lon,lat,noise=4,min=0,max=100) {
+  const [west,south,dx,dy,nx,ny]=grid;
+  const x=(lon-west)/dx, y=(lat-south)/dy;
+  const kmX=111.2*Math.cos(lat*Math.PI/180)*dx, kmY=111.2*dy;
+  if (!values || values.length!==nx*ny || Math.max(kmX,kmY)>30) return null;
+  const rx=Math.min(8,30/kmX),ry=Math.min(8,30/kmY);
+  let sum=0,mx=0,my=0,xx=0,yy=0,xy=0;
+  for (let j=Math.max(0,Math.floor(y-ry));j<=Math.min(ny-2,y+ry);j++) {
+    for (let i=Math.max(0,Math.floor(x-rx));i<=Math.min(nx-2,x+rx);i++) {
+      const d=((i+.5-x)/rx)**2+((j+.5-y)/ry)**2;
+      if (d>=1) continue;
+      const n=j*nx+i;
+      const a=values[n],b=values[n+1],c=values[n+nx],e=values[n+nx+1];
+      if (!(Math.min(a,b,c,e)>=min && Math.max(a,b,c,e)<=max)) continue;
+      const gx=(b+e-a-c)/(.2*kmX), gy=(c+e-a-b)/(.2*kmY); // change per 10 km
+      const w=(1-d)**2;
+      sum+=w; mx+=w*gx; my+=w*gy;
+      xx+=w*gx*gx; yy+=w*gy*gy; xy+=w*gx*gy;
+    }
+  }
+  if (sum<2) return null;
+  xx-=.85*mx*mx/sum; yy-=.85*my*my/sum; xy-=.85*mx*my/sum;
+  const power=xx+yy+noise*noise*sum;
+  return {x:(yy-xx)/power,y:-2*xy/power};
+}
+
+// Wind, shear and ascent are sampled inside the diagnosed cloud. Treat
+// directions as axes (double angle), so opposing winds need not cancel
+// the two flanks of a band. Numbers here are rendering gains.
+function layerStructure(part,column,fields,point,amount,all,precip,upper,extension) {
+  const [lon,lat]=point;
+  const native=bandAxis(amount,fields.surfaceGrid,lon,lat);
+  // A total-cover contour need not belong to this layer. Give priority
+  // to the layer's own structure, particularly under an upper shield.
+  const share=all ? (native ? .38*ramp(part.cover,.1,.7) : .65) : 0;
+  const rain=ramp(column.rain/fields.rainHours,0,1.5);
+  const rainAxis=part.band<2 ? .21*rain*ramp(part.lifted,0,.3) : 0;
+  const cx=(1-share)*(native?.x || 0)+share*(all?.x || 0)+rainAxis*(precip?.x || 0);
+  const cy=(1-share)*(native?.y || 0)+share*(all?.y || 0)+rainAxis*(precip?.y || 0);
+  // A band boundary in the product need not end a moist rising layer.
+  // Keep separate cover tensors, sharing shear only up to its moist lid.
+  const roof=extension ? Math.min(extension.top,part.coreTop) : part.top;
+  const levels=[];
+  for (const p of column.profile) {
+    if (p.height<part.base || p.height<=column.height) continue;
+    if (p.height>roof) break;
+    if (p.height>part.top && (!levels.length || p.temperature>levels.at(-1).temperature+.25)) break;
+    if (p.gapBelow && levels.length) { levels.length=0; break; }
+    if (!Number.isFinite(p.temperature+p.wet) || (part.band===0 && p.wet>5)) break;
+    levels.push(p);
+  }
+  // Even between pressure surfaces, keep the shape resolved by Surface.
+  const divisor=Math.max(1,Math.hypot(cx,cy));
+  part.structure={cx:cx/divisor,cy:cy/divisor,levels};
+  if (!levels.length) return;
+  const first=levels[0],last=levels.at(-1);
+  let sum=0,u=0,v=0,tx=0,ty=0,lift=0,inflow=0,turn=0;
+  for (let i=0;i<levels.length;i++) {
+    const p=levels[i], key=p.pressure+'hPa', prev=levels[i-1];
+    const bottom=prev ? (prev.height+p.height)*.5 : part.base;
+    const ceiling=i+1<levels.length ? (levels[i+1].height+p.height)*.5 : Math.min(p.height+450,roof);
+    const rising=ramp(p.w,0,.075), converging=ramp(p.convergence,.00001,.00010);
+    const support=.10+.35*Math.max(rising,converging);
+    let tensors=upper.get(p);
+    if (!tensors) {
+      const wet=bandAxis(fields.air['relative_humidity_'+key],fields.upperGrid,lon,lat,1.5);
+      const omega=bandAxis(fields.air['vertical_velocity_'+key],fields.upperGrid,lon,lat,.04,-25,25);
+      tensors={wet,omega};
+      upper.set(p,tensors);
+    }
+    const {wet,omega}=tensors;
+    const x=cx+.18*(wet?.x || 0)+support*(omega?.x || 0);
+    const y=cy+.18*(wet?.y || 0)+support*(omega?.y || 0);
+    const speed2=p.u*p.u+p.v*p.v;
+    const flow=ramp(Math.sqrt(speed2),3,16)*(part.band===2 ? .57 : .19)*
+      (1-ramp(Math.hypot(x,y),0,.72));
+    let ax=x,ay=y;
+    if (flow>0) {
+      ax+=flow*(p.u*p.u-p.v*p.v)/speed2;
+      ay+=flow*2*p.u*p.v/speed2;
+    }
+    const next=levels[i+1] ?? p,a=prev ?? p;
+    const dzWind=Math.max(200,next.height-a.height);
+    const du=next.u-a.u,dv=next.v-a.v;
+    const localShear=1000*Math.hypot(du,dv)/dzWind;
+    // With fixed endpoints a turning wind can still deform the middle
+    // of a cloud. Reduce this cue where the native band is already clear.
+    const gain=.26*ramp(localShear,2,7)*(1-ramp(Math.hypot(x,y),.1,.7));
+    if (gain>0) {
+      ax+=gain*(du*du-dv*dv)/(du*du+dv*dv);
+      ay+=gain*2*du*dv/(du*du+dv*dv);
+    }
+    const norm=Math.max(.84,Math.hypot(ax,ay));
+    levels[i]={height:p.height,temperature:p.temperature,u:p.u,v:p.v,w:p.w,focus:p.focus,
+      x:ax/norm,y:ay/norm,shear:Number.isFinite(localShear) ? localShear : 0};
+    // Weight by moist thickness and resolved ascent. A reversing wind
+    // displaces the plume but weakens support for one coherent roll.
+    if (prev) turn+=Math.hypot(p.u-prev.u,p.v-prev.v);
+    const dz=(ceiling-bottom)*(.2+.8*ramp(5-p.wet,0,4))*(1+.6*rising);
+    sum+=dz; u+=dz*p.u; v+=dz*p.v;
+    tx+=dz*x; ty+=dz*y; lift+=dz*rising; inflow+=dz*converging;
+  }
+  if (part.band!==0 || part.fog || part.wave || part.uncertain || part.type===5 ||
+      part.type===9 || !(sum>0) || !Number.isFinite(u+v+turn) ||
+      levels.some((p,i)=>i && p.temperature>levels[i-1].temperature+.25)) return;
+  const depth=last.height-column.height,span=last.height-first.height;
+  const lapse=1000*(column.profile[0].temperature-last.temperature)/depth;
+  const mixing=ramp(lapse,4.5,8)*ramp(part.moist,.12,.52)*ramp(depth,250,750)*
+    ramp(5000-part.ceiling+column.height,0,2000);
+  if (!(mixing>.02)) return;
+  const du=last.u-first.u,dv=last.v-first.v,delta=Math.hypot(du,dv);
+  const shear=1000*delta/Math.max(250,span);
+  const confidence=ramp(shear,1.5,5.5)*ramp(span,200,950)*ramp(delta/Math.max(.01,turn),.45,.95);
+  tx/=sum; ty/=sum; lift/=sum; inflow/=sum;
+  const band=Math.hypot(tx,ty),cooling=part.cooling || 0;
+  const flow=2*Math.atan2(v,u),gradient=2*Math.atan2(dv,du);
+  const parallel=ramp(Math.hypot(u,v)/sum,3,12)*(.21+.18*cooling)*(1-.78*confidence);
+  const shearWeight=.72*confidence;
+  const solid=ramp(part.cover,.62,1)*(.58+.42*Math.max(rain,lift,inflow));
+  const weight=mixing*(.59+.18*cooling+.16*lift+.07*rain)*(1-.73*solid);
+  const resolved=Math.min(.94,1.45*band);
+  const along=weight*(1-resolved);
+  const axis=weight*resolved/Math.max(.01,band);
+  part.rows={weight,top:Math.min(roof,last.height+250),
+    x:axis*tx+along*(parallel*Math.cos(flow)+shearWeight*Math.cos(gradient)),
+    y:axis*ty+along*(parallel*Math.sin(flow)+shearWeight*Math.sin(gradient))};
+}
+
+export function columnPatterns(parts,column,fields,point,ocean,cover,total,totalGrid) {
   if (!parts.length) return;
   const [lon,lat]=point, kx=111.2*Math.cos(lat*Math.PI/180), profile=column.profile;
   const step=Math.max(6,fields.upperGrid[2]*kx,fields.upperGrid[3]*111.2);
@@ -44,10 +175,13 @@ export function columnPatterns(parts,column,fields,point,ocean) {
     const sample=(x,y)=>{
       const read=gridSample(fields.upperGrid,offset(x,y));
       const level=read(fields.air['geopotential_height_'+low.pressure+'hPa'])*fields.heightFactor;
-      return level>height(x,y) ? read(t) : NaN;
+      return level>height(x,y) ? read : ()=>NaN;
     };
-    coldAdvection=3.6*(low.u*(sample(step,0)-sample(-step,0))+
-      low.v*(sample(0,step)-sample(0,-step)))/(2*step); // K/h of advective cooling
+    const east=sample(step,0),west=sample(-step,0),north=sample(0,step),south=sample(0,-step);
+    coldAdvection=3.6*(low.u*(east(t)-west(t))+low.v*(north(t)-south(t)))/(2*step);
+    const u=fields.air['wind_u_component_'+low.pressure+'hPa'];
+    const v=fields.air['wind_v_component_'+low.pressure+'hPa'];
+    low.convergence=(west(u)-east(u)+south(v)-north(v))/(2000*step); // local s^-1
   }
   function ridgeSupport(level) {
     if (!low || speed(low)<10 || agreement(low,level)<.85) return 0;
@@ -73,7 +207,7 @@ export function columnPatterns(parts,column,fields,point,ocean) {
     let support=0;
     for (let i=1;i<profile.length;i++) {
       const a=profile[i-1],b=profile[i],dz=b.height-a.height;
-      if (a.pressure>400 || b.pressure<150 || b.gapBelow || dz<100 ||
+      if (a.height<part.base || b.height>part.top || a.pressure>400 || b.pressure<150 || b.gapBelow || dz<100 ||
           Math.abs((a.height+b.height)/2-part.top)>2300 || Math.max(speed(a),speed(b))<41.2) continue;
       const shear2=((b.u-a.u)**2+(b.v-a.v)**2)/(dz*dz);
       const n2=9.80665*(theta(b)-theta(a))/(dz*.5*(theta(a)+theta(b)));
@@ -82,9 +216,19 @@ export function columnPatterns(parts,column,fields,point,ocean) {
     }
     return support;
   }
+  const all=total && totalGrid && bandAxis(total,totalGrid,lon,lat);
+  const precip=column.rain>0 && bandAxis(fields.ground?.precipitation,fields.surfaceGrid,
+    lon,lat,.2*fields.rainHours,0,500*fields.rainHours);
+  const bands=[cover?.cloud_low,cover?.cloud_mid,cover?.cloud_high],upper=new Map();
   for (const part of parts) {
     const level=profile[part.level];
     if (!level) continue;
+    if (part.band===0 && low && low.height>=part.base && low.height<=part.top)
+      part.cooling=ramp(coldAdvection,.025,.40);
+    const extension=part.band===0 && part.coreTop>part.top && part.type!==9 && part.type!==5 &&
+      parts.find(p=>p.band===1 && p.bottom===part.bottom && Math.abs(p.base-part.top)<.01 &&
+        p.moist>.25 && !p.wave);
+    layerStructure(part,column,fields,point,bands[part.band],all,precip,upper,extension);
     const weights=[0,0,0,0]; // open walls, closed centres, parallel rolls, transverse rows
     part.motifs=weights;
     part.pattern=0; part.patternStrength=0;
@@ -108,10 +252,11 @@ export function columnPatterns(parts,column,fields,point,ocean) {
       const ridge=ridgeSupport(level);
       if (ridge>.15) {weights[3]=ridge;offer(7,ridge);part.angle=Math.atan2(level.v,level.u);}
     }
-    if (!low || part.band!==0 || part.fog) continue;
-    // An advected bank can continue inland. Keep this thermodynamic
-    // cue separate from the marine open/closed cell classification.
-    part.cooling=ramp(coldAdvection,.025,.40);
+    if (part.band!==0 || part.fog) continue;
+    if (part.rows) {
+      weights[2]=Math.hypot(part.rows.x,part.rows.y);
+      offer(10,weights[2]);
+    }
     if (!ocean || !(part.moist>.25)) continue;
     const bottom=profile.find(p=>p.height>=part.base && p.height<=part.top);
     const top=profile.filter(p=>p.height>=part.base && p.height<=part.top).at(-1);
@@ -120,19 +265,15 @@ export function columnPatterns(parts,column,fields,point,ocean) {
     const unstable=ramp((bottom.temperature-top.temperature)*1000/z,4,9);
     const turn=ramp(agreement(bottom,top),.78,.97);
     const shear=Math.hypot(top.u-bottom.u,top.v-bottom.v)*1000/z;
-    const weakShear=ramp(5-shear,0,4), gentle=ramp(15-speed(low),0,8);
+    const weakShear=ramp(5-shear,0,4), gentle=ramp(15-speed(bottom),0,8);
     const cell=turn*weakShear*gentle;
     const capStrength=cap && !cap.gapBelow ? ramp(cap.temperature-top.temperature,-.05,2) : 0;
-    const cold=part.cooling;
+    const cold=part.cooling || 0;
     const moist=ramp(part.moist,.25,.8);
     if (part.type===6 || part.type===8 || part.type===9) {
       weights[0]=cell*cold*unstable*moist*ramp(1-part.cover,.08,.45);
       weights[1]=cell*capStrength*moist*ramp(part.cover,.40,.78)*(1-.65*cold);
-      weights[2]=turn*unstable*ramp(shear,1.4,5)*ramp(speed(low),4,12)*moist;
-      offer(8,weights[0]);offer(9,weights[1]);offer(10,weights[2]);
-      if (weights[2]>.2 && weights[2]>=Math.max(weights[0],weights[1])) {
-        part.angle=Math.atan2(top.v-bottom.v,top.u-bottom.u);
-      }
+      offer(8,weights[0]);offer(9,weights[1]);
       const rainRate=column.rain/fields.rainHours;
       if (part.developed || part.type===9) {
         const enhanced=cold*unstable*ramp(rainRate,.5,3)*ramp(part.ceiling-column.height,2500,5500);

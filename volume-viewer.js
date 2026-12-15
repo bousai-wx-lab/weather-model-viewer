@@ -1,12 +1,12 @@
-import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-streets-v21';
-import { canvasGraphics } from './volume-canvas.js?v=3d-ground-options';
+import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-profiles-v22';
+import { canvasGraphics } from './volume-canvas.js?v=cloud-profiles-v22';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=3d-ground-options';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=3d-coast-wind-scale';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=3d-ground-options';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-profiles-v22';
 import { createWindColors } from './volume-wind-colors.js?v=3d-coast-wind-scale';
 
 const phases = elementScale('precipitation_phase');
@@ -425,7 +425,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         if (cloudTypes.has(jetCirrusLabel))
           entry('MSMの300 hPa面より上は湿度データがないため、全雲量・上層雲量・気温・風からジェット気流に沿う巻雲の高度と濃さを推定します。');
         entry(data.overview?.hasTotal ? '全雲量を基に、雲の高度を推定できる層だけを表示します。' : '全雲量が欠測のため、層別雲量から推定できた雲を表示します。');
-        entry('雲の形は湿域の広さ、上昇流、高度ごとの風から推定します。格子内の細かな形や位置には不確かさがあります。');
+        entry('各層の雲量分布を基に、雲の中の風・鉛直シア・上昇流・湿りと地上の降水量から形を推定します。格子内の雲の細部や位置には不確かさがあります。');
         entry('層別雲量と湿数から高度ごとの濃さを配分します。湿数0〜1℃の層が最も濃く、1〜3℃では次第に透けます。');
         entry('薄い上層雲では、雲層の風と200〜300 hPaの強風がそろうほど、風に沿った長い筋を描きます。');
         entry('地点の雲パターンは、風の鉛直シア・安定度・地形・Surface降水量などを使った推定です。');

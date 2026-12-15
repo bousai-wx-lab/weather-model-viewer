@@ -16,13 +16,47 @@ function rgbaWords(bytes) {
   return new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
 }
 
+// One conservative ceiling per 4 x 4 block of Surface texels, including
+// the eight surrounding blocks. Only the existing per-ray rejection tests
+// (no cover, or above guide.b) can remove a sample.
+function blockCeilings({guide,grid,styleGrid},pixels,width) {
+  const [nx,ny]=grid.slice(4);
+  const rows=styleGrid[5],cols=styleGrid[4];
+  const w=Math.ceil(nx/4),h=Math.ceil(ny/4);
+  const start=5*rows*width;
+  if (w>cols || h>rows) {
+    pixels.fill(255,4*start);
+    return;
+  }
+  const blocks=new Uint8Array(w*h);
+  for (let y=0;y<ny;y++) {
+    for (let x=0;x<nx;x++) {
+      const i=4*(y*nx+x),j=(y>>2)*w+(x>>2);
+      if (guide[i]) blocks[j]=Math.max(blocks[j],guide[i+2]);
+    }
+  }
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+    let roof=0;
+    for (let j=Math.max(0,y-1);j<=Math.min(h-1,y+1);j++)
+      for (let i=Math.max(0,x-1);i<=Math.min(w-1,x+1);i++) roof=Math.max(roof,blocks[j*w+i]);
+    pixels[4*(start+y*width+x)]=roof;
+  }
+}
+
 export function cloudSpace(overview) {
   const cached = spaces.get(overview);
   if (cached) return cached;
   const { styleGrid, motifs, volume, shape, bounds, weather } = overview;
   const cols = styleGrid[4], rows = styleGrid[5];
-  const width = cols * 4, height = rows * 5;
+  const width = cols * 4, height = rows * 6;
   const pixels = new Uint8Array(width * height * 4);
+  blockCeilings(overview,pixels,width);
+  // The other channels in the last tile carry pressure-band heights.
+  const cuts=overview.cuts;
+  for (let y=0;cuts && y<rows;y++) for (let x=0;x<cols;x++) {
+    const a=4*((5*rows+y)*width+x),b=4*(y*cols+x);
+    pixels[a+1]=cuts[b+1]; pixels[a+2]=cuts[b+2]; pixels[a+3]=cuts[b+3];
+  }
   // The first two tiles hold motifs, 2..17 hold interval flags. Reuse
   // tiles 18 and 19 for upper wind and low cloud rows, respectively.
   for (let y=0;y<rows;y++) {
@@ -89,13 +123,13 @@ export const cloudSpaceGLSL = `
 vec4 cloudMap(vec2 uv,float row) {
   vec2 edge=.5/profileSize;
   vec2 p=clamp(uv,edge,1.-edge);
-  return texture2D(overviewMotifs,vec2(p.x+row,p.y)/vec2(4.,5.));
+  return texture2D(overviewMotifs,vec2(p.x+row,p.y)/vec2(4.,6.));
 }
 float cloudInterval(vec2 uv,float bin) {
   vec2 cell=clamp(floor(uv*profileSize-.5),vec2(0.),profileSize-1.);
   float tile=2.+floor(bin*.25);
   vec2 origin=vec2(mod(tile,4.),floor(tile*.25));
-  vec4 flags=texture2D(overviewMotifs,(origin+(cell+.5)/profileSize)/vec2(4.,5.));
+  vec4 flags=texture2D(overviewMotifs,(origin+(cell+.5)/profileSize)/vec2(4.,6.));
   float channel=mod(bin,4.);
   float mask=channel<2. ? (channel<1. ? flags.r : flags.g) : (channel<3. ? flags.b : flags.a);
   return floor(mask*255.+.5);
