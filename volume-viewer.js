@@ -870,11 +870,13 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     view.radius=radius;
   }
   function zoom(f) { setZoomRadius(view.radius*f); cameraChanged(); }
-  function move(right,forward,midpoint=false) {
+  function offsetPoint(right,forward,midpoint=false) {
     const east=right*Math.cos(view.yaw)-forward*Math.sin(view.yaw);
     const north=right*Math.sin(view.yaw)+forward*Math.cos(view.yaw);
-    view.lon+=east/kmLongitude(view.lat+(midpoint ? north/(2*KM_LAT) : 0));
-    view.lat+=north/KM_LAT;
+    return [view.lon+east/kmLongitude(view.lat+(midpoint ? north/(2*KM_LAT) : 0)),view.lat+north/KM_LAT];
+  }
+  function move(right,forward,midpoint=false) {
+    [view.lon,view.lat]=offsetPoint(right,forward,midpoint);
   }
   // Turn in place instead of swinging the camera around a distant target.
   function useCameraPosition() {
@@ -887,9 +889,48 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     view.distance=0;
     setEyeHeight(altitude-(surfaceHeight([view.lon,view.lat]) || 0));
   }
-  // Travel on the centre ray, independent of pointer position. In overview
-  // keep the target and lens fixed until we fly through the target itself.
-  function applyWheel(km) {
+  // Actual clearance in metres, horizontal kilometres per nominal notch.
+  const flightSteps=[[10,.5],[100,.8],[500,2],[1000,3],[5000,8],[10000,15],[30000,25]];
+  function flightKm(height) {
+    if (height<=flightSteps[0][0]) return flightSteps[0][1];
+    for (let i=1;i<flightSteps.length;i++) {
+      const [h,k]=flightSteps[i];
+      if (height<=h) {
+        const [prev,km]=flightSteps[i-1];
+        return km+(k-km)*(height-prev)/(h-prev);
+      }
+    }
+    return flightSteps.at(-1)[1];
+  }
+  // Follow the same path as the camera, including the transition through
+  // the overview target. A flat horizon pick can miss an intervening ridge.
+  function groundRange(limit,sign,horizontal,vertical,base) {
+    function clearance(range) {
+      const offset=sign*range-view.distance;
+      if (offset<0 && view.mode==='orbit') {
+        const {altitude,point}=cameraPosition({...view,distance:-offset});
+        return altitude-(surfaceHeight(point) || 0);
+      }
+      const point=offsetPoint(0,offset*horizontal,true);
+      return base-offset*vertical*1000-(surfaceHeight(point) || 0);
+    }
+    let lo=0;
+    for (let i=1;i<=40;i++) {
+      // More samples near the eye, where precision matters most.
+      let hi=limit*(i/40)**2;
+      if (clearance(hi)>0) { lo=hi; continue; }
+      for (let j=0;j<12;j++) {
+        const mid=(lo+hi)/2;
+        if (clearance(mid)>0) lo=mid;
+        else hi=mid;
+      }
+      return lo;
+    }
+    return limit;
+  }
+  // In overview the focus may be only 2,200 m above ground while the
+  // camera is hundreds of kilometres up. Use the actual eye for speed.
+  function applyWheel(ticks) {
     if (view.pitch<0) useCameraPosition();
     const ground=surfaceHeight([view.lon,view.lat]) || 0;
     if (view.mode==='orbit' && !view.pullback?.flight) {
@@ -897,10 +938,29 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       view.pullback={start:eyeScale()/view.lens,eyeLens:view.lens,blend:0,flight:true};
     }
     const agl=eyeHeight();
-    // Measure the centre ray in real kilometres, undoing only the vertical
-    // exaggeration. The same input covers the same distance at any height.
+    let height=agl;
+    if (view.distance>0) {
+      const {point,altitude}=cameraPosition(view);
+      height=Math.max(2,altitude-(surfaceHeight(point) || 0));
+    }
+    const sign=Math.sign(ticks), amount=Math.abs(ticks);
     const horizontal=Math.cos(view.pitch),vertical=Math.sin(view.pitch)/view.exaggeration;
-    const travel=km/Math.hypot(horizontal,vertical);
+    const perTick=flightKm(height)/Math.hypot(horizontal,vertical);
+    // One notch leaves 80% of the range. Fractional steps compose, so the
+    // descent does not depend on frame rate or trackpad event frequency.
+    const fraction=-Math.expm1(Math.log(.8)*amount);
+    let travel=perTick*amount;
+    if (sign*vertical<0) {
+      // Ease away from the ground too, but don't trap the eye at 2 m.
+      const rise=Math.max(100,height)*Math.expm1(-Math.log(.8)*amount);
+      travel=Math.min(travel,rise/(1000*Math.abs(vertical)));
+    }
+    if (horizontal<1e-8) {
+      if (sign*vertical>0) travel=Math.min(travel,height*fraction/(1000*Math.abs(vertical)));
+    } else {
+      travel=fraction*groundRange(travel/fraction,sign,horizontal,vertical,ground+agl);
+    }
+    travel*=sign;
     if (view.mode==='orbit' && travel<view.distance) {
       view.radius=view.pullback.start+(view.distance-travel)/2.15;
     } else {
@@ -929,15 +989,17 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     return {id,point:Number.isFinite(height) ? point : null,height};
   }
   function flightScale() {
-    return Math.max(view.radius,eyeHeight()*view.exaggeration/1000/view.lens) /
-      Math.max(1,canvas.clientHeight);
+    // Sky drags have no ground anchor. Keep them usable at low altitude
+    // without multiplying their speed by vertical relief.
+    return Math.max(view.radius,flightKm(eyeHeight()))/Math.max(1,canvas.clientHeight);
   }
   function dragGround(x,y,dx,dy) {
     const elevation=()=>grab.height;
     const before=[view.lon,view.lat];
     // Close to the horizon a small drag can move the ray intersection
     // by tens of kilometres. Let the camera-relative drag take over there.
-    const limit=6*Math.hypot(...dragOffset(dx,dy));
+    const groundScale=eyeHeight()*view.exaggeration/1000/view.lens/Math.max(1,canvas.clientHeight);
+    const limit=6*Math.max(Math.hypot(...dragOffset(dx,dy)),groundScale*Math.hypot(dx,dy));
     // Reproject after moving the camera's local frame to retain the grab point.
     for (let pass=0;pass<3;pass++) {
       const point=groundPoint(x,y,elevation);
@@ -955,12 +1017,17 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     }
     return true;
   }
+  // Allow one and a half notches immediately, then ten per second. Also
+  // bound pending motion if rendering stalls while input keeps arriving.
+  const wheelBurst=1.5;
   let wheelMotion, wheelFrame=0;
-  const wheelKmPerTick=25;
+  let wheelAt=-Infinity, wheelCredit=0, wheelSign=0;
   function stopWheel() {
     cancelAnimationFrame(wheelFrame);
     wheelFrame=0;
     wheelMotion=null;
+    wheelAt=-Infinity;
+    wheelSign=0;
   }
   function advanceWheel(now) {
     wheelFrame=0;
@@ -977,17 +1044,25 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   canvas.onwheel=e=>{
     e.preventDefault();
-    // A nominal notch is 100 CSS pixels or three lines. Preserve fractional
-    // trackpad input and the total distance of coalesced wheel events.
+    // A nominal notch is 100 CSS pixels or three lines. Limit bursts at
+    // input time, including reduced motion, without queuing a long coast.
     const unit=e.deltaMode===1 ? 100/3 : e.deltaMode===2 ? canvas.clientHeight : 1;
-    const amount=-e.deltaY*unit/100*wheelKmPerTick;
-    if (!Number.isFinite(amount) || !amount) return;
-    if (reduceMotion.matches) { stopWheel(); applyWheel(amount); return; }
+    const ticks=-e.deltaY*unit/100;
+    if (!Number.isFinite(ticks) || !ticks) return;
+    const now=performance.now();
+    if (wheelSign && Math.sign(ticks)!==wheelSign) stopWheel();
+    wheelSign=Math.sign(ticks);
+    wheelCredit=Math.min(wheelBurst,wheelCredit+(now-wheelAt)/100);
+    wheelAt=now;
+    const amount=wheelSign*Math.min(Math.abs(ticks),wheelCredit);
+    wheelCredit-=Math.abs(amount);
+    if (!amount) return;
+    if (reduceMotion.matches) { applyWheel(amount); return; }
     if (!wheelMotion) {
-      wheelMotion={amount:0,last:performance.now()};
+      wheelMotion={amount:0,last:now};
     }
     wheelMotion.remaining=80;
-    wheelMotion.amount+=amount;
+    wheelMotion.amount=clamp(wheelMotion.amount+amount,-wheelBurst,wheelBurst);
     if (!wheelFrame) wheelFrame=requestAnimationFrame(advanceWheel);
   };
   dialog.addEventListener('pointerdown',stopWheel,true);
@@ -1046,8 +1121,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const key=({w:'ArrowUp',a:'ArrowLeft',s:'ArrowDown',d:'ArrowRight'})[e.key.toLowerCase()] ?? e.key;
     const motion={ArrowLeft:[50,0],ArrowRight:[-50,0],ArrowUp:[0,50],ArrowDown:[0,-50]}[key];
     if (motion) {
-      if (view.mode==='eye') move(-motion[0]*view.radius*.0008,motion[1]*view.radius*.0008);
-      else pan(...motion);
+      if (view.mode==='eye') {
+        const scale=flightKm(eyeHeight())*.08/50;
+        move(-motion[0]*scale,motion[1]*scale,true);
+      } else pan(...motion);
       e.preventDefault(); cameraChanged();
     } else if (['+','=','-'].includes(e.key)) { e.preventDefault(); zoom(e.key==='-'?1.3:1/1.3); }
   };
