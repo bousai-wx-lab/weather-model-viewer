@@ -1,16 +1,15 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-profiles-v22';
-import { canvasGraphics } from './volume-canvas.js?v=wind-views-v28';
+import { canvasGraphics } from './volume-canvas.js?v=wind-vertical-v29';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=3d-ground-options';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=wind-trails-v26';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-views-v28';
-import { createWindColors, windStride } from './volume-wind-colors.js?v=wind-palettes-v27';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-vertical-v29';
+import { createWindColors, horizontalThreshold, tipDefaults, windStride } from './volume-wind-colors.js?v=wind-vertical-v29';
 
 const phases = elementScale('precipitation_phase');
-const tipDefaults=[['上昇','#ff6352'],['ほぼ水平','#54df86'],['下降','#4899ff']];
 const definitions = {
   wind: ['風', [], [], .95],
   rain: ['降水', phases.colors, phases.labels, .92],
@@ -70,6 +69,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const windStrata=new Set();
   let flow=null;
   const windColors=createWindColors(get,()=>{
+    layers.wind.verticalColor=get('wind-color-mode').value==='vertical';
     if (grid && layers.wind.on) paintWind();
     legend(); refresh();
   });
@@ -388,7 +388,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
           entry('次の予報時刻に達すると、その時刻の風で流れ続けます。');
         } else entry('選択時刻の風に沿って粒が移動します。視点に合わせて全層を同じ時間倍率で動かします。');
       }
-      if (get('wind-color-mode').value==='vertical') entry('鉛直風速は上昇が正。水平風だけの面は灰色です。');
+      if (get('wind-color-mode').value==='vertical') entry('鉛直風速は負が下降、正が上昇です。水平風だけの面は灰色です。');
       if (compare) {
         const text=layers.wind.verticalFlow ? '選択時刻の水平風 · 白い粒は進む向き' : '選択時刻の水平風';
         entry(layers.wind.scope.length ? text : '表示する風の層が選ばれていません');
@@ -407,7 +407,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
           const item=document.createElement('span'),swatch=document.createElement('i');
           swatch.style.background=layers.wind.tipColors[i]; item.append(swatch,name); key.append(item);
         }
-        entry('ほぼ水平は鉛直風速 ±1 cm/s 以内 · 白は地上10 mの水平風');
+        entry('ほぼ水平は鉛直風速 ±'+(horizontalThreshold*100)+' cm/s 以内 · 小さな白丸は地上10 mの水平風');
       }
     }
     if (layers.rain.on) {
@@ -525,8 +525,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   function paintWind() {
     if (!flow) return;
-    const vertices=flow.lines;
-    windColors.colorLines(vertices);
+    const vertices=windColors.colorLines(flow.lines);
     graphics.upload('wind',vertices,modes.wind);
     graphics.upload('windMotion',flow.motion,'POINTS');
   }

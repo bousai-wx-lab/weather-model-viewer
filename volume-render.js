@@ -3,7 +3,7 @@ import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-pro
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
 import { gradientDirections } from './volume-clouds.js?v=cloud-profiles-v22';
 import { camera } from './volume-ground-cpu.js?v=cloud-steady-v15';
-import { windStride } from './volume-wind-colors.js?v=wind-palettes-v27';
+import { horizontalThreshold, windStride } from './volume-wind-colors.js?v=wind-vertical-v29';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, windNode, windStep } from './volume-data.js?v=wind-trails-v26';
 
 const stationNear=120, stationFar=1400, stationShrink=.40;
@@ -442,7 +442,7 @@ void main() {
   }
   vec3 pigment=ink;
   if (kind == 6.) {
-    vec3 glow = elapsed > .01 ? tipColors[0] : elapsed < -.01 ? tipColors[2] : tipColors[1];
+    vec3 glow = elapsed > ${horizontalThreshold} ? tipColors[0] : elapsed < -${horizontalThreshold} ? tipColors[2] : tipColors[1];
     pigment=ink.x>.5 ? vec3(.9,.94,1.) : glow;
   }
   if (kind == 6.) a *= glyph;
@@ -1360,7 +1360,7 @@ export function windGeometry(grid, style, levels, view, previous=null) {
       (1-smoothWind((distance/g.radius-1)*4))*(b ? 1 : 1-smoothWind(age));
     if (b) {
       put(motion,m,a,0,g,opacity,b,f);
-      motion[m+3]=g.layer ? 1 : 0;
+      motion[m+3]=Number.isFinite(motion[m+9]) ? 0 : 1;
       m+=windStride;
     }
     if (p.back) extend(g,p,2);
@@ -1537,7 +1537,13 @@ export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock) {
         const age=(lines[i+6]+lines[k+6])*.5;
         const alpha=Math.round(15*lines[i+10]*(1-smoothWind((age-.01)/.99)));
         if (age>=1 || alpha<=0) continue;
-        const color=`rgba(${channel(lines[i+3])},${channel(lines[i+4])},${channel(lines[i+5])},${alpha/15})`;
+        // Use the segment midpoint on either side of w=0. Sampling only
+        // its first vertex would paint the entire outgoing half neutral.
+        const first=wind.verticalColor ? .5 : 1;
+        const red=lines[i+3]*first+lines[k+3]*(1-first);
+        const green=lines[i+4]*first+lines[k+4]*(1-first);
+        const blue=lines[i+5]*first+lines[k+5]*(1-first);
+        const color=`rgba(${channel(red)},${channel(green)},${channel(blue)},${alpha/15})`;
         if (!paths.has(color)) paths.set(color,new Path2D());
         const path=paths.get(color);
         path.moveTo(a.x,a.y);
@@ -1579,7 +1585,7 @@ export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock) {
         ctx.fillStyle='#081423';
         dot(p,2.05);
       }
-      ctx.fillStyle=!mark ? '#e6f0ff' : wind.tipColors[vertical>.01 ? 0 : vertical<-.01 ? 2 : 1];
+      ctx.fillStyle=!mark ? '#e6f0ff' : wind.tipColors[vertical>horizontalThreshold ? 0 : vertical< -horizontalThreshold ? 2 : 1];
       dot(p,mark ? 1.5 : .92);
     }
   }

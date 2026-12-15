@@ -12,7 +12,20 @@ const gradients=[
   {colors:['#62edce','#d8f65a','#ffac34','#ff4048','#df4dff'], speed:[0,8,16,35,65], levels:[0,2,3,4,5]},
   {colors:['#809aff','#44d9ff','#50e5a0','#ffed61','#ff993d','#ff405b','#ea55ff'], speed:[0,5,10,20,30,45,65], levels:[0,1,2,3,4,5,6]},
 ];
-function gradientStops(id,gradient) {
+// Geometric w in m/s, positive upwards. Keep zero fixed across time,
+// zoom and layers. Only the marker uses a band around zero.
+export const horizontalThreshold=.005;
+const down='#337dff', neutral='#e8e8e8', up='#ff5036';
+export const tipDefaults=[['上昇',up],['ほぼ水平',neutral],['下降',down]];
+const verticalGradients=[
+  [[-.03,'#38b4ff'],[.03,'#ff8338']],
+  [[-.05,down],[0,neutral],[.05,up]],
+  [[-.1,down],[-.02,'#25c7ff'],[0,neutral],[.02,'#ffa12e'],[.1,up]],
+  [[-.3,'#4839d6'],[-.06,down],[-.01,'#3dd6ff'],[0,neutral],[.01,'#ffc34a'],[.06,up],[.3,'#c21143']],
+];
+function gradientStops(id,index) {
+  if (id==='vertical') return verticalGradients[index].map(([value,color])=>({type:'value',value,color}));
+  const gradient=gradients[index];
   const points=gradient.colors.map((color,i)=>({
     type:'value', color,
     value:id==='speed' ? gradient.speed[i] : levels[gradient.levels[i]][id==='pressure' ? 0 : 1],
@@ -22,17 +35,17 @@ function gradientStops(id,gradient) {
 }
 const modes={
   speed:{name:'風速',unit:'m/s',offset:7,step:.1},
-  vertical:{name:'鉛直風速',unit:'m/s',offset:9,step:.01},
+  vertical:{name:'鉛直風速',unit:'m/s',offset:9,step:.001},
   pressure:{name:'気圧',unit:'hPa',offset:8,step:1},
   height:{name:'高度（海抜）',unit:'m',offset:2,step:1},
 };
 const types={value:'値',min:'最小値',max:'最大値',percent:'パーセント',percentile:'パーセンタイル'};
-const defaultStops=id=>id==='vertical'
-  ? [[-.3,'#4899ff'],[0,'#54df86'],[.3,'#ff6352']].map(([value,color])=>({type:'value',value,color}))
-  : gradientStops(id,gradients[0]);
+const defaultChoice=id=>id==='speed' || id==='vertical' ? 2 : 0;
+const defaultStops=id=>gradientStops(id,defaultChoice(id));
 const rgb=color=>[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
 const hex=color=>'#'+color.map(channel=>Math.round(channel).toString(16).padStart(2,'0')).join('');
 const format=new Intl.NumberFormat('ja-JP',{maximumFractionDigits:2});
+const verticalFormat=new Intl.NumberFormat('ja-JP',{maximumFractionDigits:3});
 
 // The endpoints of each retained line segment carry speed and pressure beside
 // the position and animation time. The geometry can be recoloured in place.
@@ -95,11 +108,32 @@ function rampStyle(palette) {
     palette.map(({value,color})=>color+' '+(value-min)/span*100+'%').join(',')+')';
 }
 
+// Interpolating the two endpoint colours directly can move the apparent
+// reversal when one end is saturated. Split at w=0 on the display copy.
+function splitAtZero(lines,out) {
+  const stride=windStride, w=modes.vertical.offset;
+  let n=0;
+  for (let i=0;i<lines.length;i+=stride*2) {
+    const a=lines[i+w], b=lines[i+stride+w];
+    for (let j=0;j<stride;j++) out[n++]=lines[i+j];
+    if (a*b<0) {
+      const t=a/(a-b);
+      for (let j=0;j<stride;j++) {
+        const v=j===w ? 0 : lines[i+j]+t*(lines[i+stride+j]-lines[i+j]);
+        out[n+j]=out[n+stride+j]=v;
+      }
+      n+=2*stride;
+    }
+    for (let j=0;j<stride;j++) out[n++]=lines[i+stride+j];
+  }
+  return out.subarray(0,n);
+}
+
 export function createWindColors(get,changed) {
   const select=get('wind-color-mode'), list=get('wind-stops');
   const buttons=get('wind-presets');
-  const settings=Object.fromEntries(Object.keys(modes).map(id=>[id,{points:defaultStops(id),choice:0,custom:null}]));
-  let lines=[], stats=new Map();
+  const settings=Object.fromEntries(Object.keys(modes).map(id=>[id,{points:defaultStops(id),choice:defaultChoice(id),custom:null}]));
+  let lines=[], stats=new Map(), split;
   const activeMode=()=>modes[select.value];
   const current=()=>settings[select.value];
   const stops=()=>current().points;
@@ -107,14 +141,12 @@ export function createWindColors(get,changed) {
 
   function showChoices() {
     const id=select.value, state=current();
-    buttons.hidden=id==='vertical';
-    if (buttons.hidden) return;
     for (const [i,button] of Array.from(buttons.children).entries()) {
       const gradient=gradients[i];
       button.hidden=!gradient && !state.custom;
       button.setAttribute('aria-pressed',String(state.choice===i));
       if (!gradient) continue;
-      const points=gradientStops(id,gradient);
+      const points=gradientStops(id,i);
       button.firstElementChild.style.background=rampStyle(points);
       button.title=points.map(point=>format.format(point.value)).join(' · ')+' '+activeMode().unit;
     }
@@ -127,7 +159,7 @@ export function createWindColors(get,changed) {
     button.onclick=()=>{
       const state=current();
       state.choice=i;
-      state.points=gradient ? gradientStops(select.value,gradient) : state.custom;
+      state.points=gradient ? gradientStops(select.value,i) : state.custom;
       refreshEditor();
     };
     buttons.append(button);
@@ -153,7 +185,8 @@ export function createWindColors(get,changed) {
 
   function updatePreview() {
     const colors=palette(), unit=activeMode().unit;
-    const minimum=format.format(colors[0].value), maximum=format.format(colors.at(-1).value);
+    const number=select.value==='vertical' ? verticalFormat : format;
+    const minimum=number.format(colors[0].value), maximum=number.format(colors.at(-1).value);
     const ramp=get('wind-palette');
     ramp.style.background=rampStyle(colors);
     const min=colors[0].value, span=colors.at(-1).value-min;
@@ -162,12 +195,14 @@ export function createWindColors(get,changed) {
       marker.style.left=(span ? (value-min)/span*100 : 50)+'%';
       return marker;
     }));
-    get('wind-scale-min').textContent=minimum+' '+unit;
-    get('wind-scale-max').textContent=maximum+' '+unit;
+    const diverging=select.value==='vertical' && min<0 && colors.at(-1).value>0;
+    get('wind-scale-min').textContent=(diverging ? '下降 ' : '')+minimum+' '+unit;
+    get('wind-scale-max').textContent=(diverging ? '上昇 +' : '')+maximum+' '+unit;
+    get('wind-scale-zero').hidden=!diverging || min!==-colors.at(-1).value;
     get('wind-color-summary').textContent=stops().length+'点';
     for (const [index,row] of Array.from(list.children).entries()) {
       const absolute=colors.find(color=>color.stop===stops()[index]);
-      row.lastElementChild.textContent=absolute ? format.format(absolute.value)+' '+unit : '同じ閾値に別の色';
+      row.lastElementChild.textContent=absolute ? number.format(absolute.value)+' '+unit : '同じ閾値に別の色';
     }
   }
 
@@ -252,16 +287,28 @@ export function createWindColors(get,changed) {
   get('wind-stop-reset').onclick=()=>{
     const state=current();
     state.points=defaultStops(select.value);
-    state.choice=0;
+    state.choice=defaultChoice(select.value);
     refreshEditor();
   };
   showChoices(); setPointInputs(); updatePreview();
   return {
-    setLines(next) { lines=next; stats=new Map(); updatePreview(); },
-    colorLines(vertices) { colorWindLines(palette(),activeMode().offset,vertices); },
+    setLines(next) {
+      lines=next; stats=new Map();
+      if (!lines.length) split=null;
+      updatePreview();
+    },
+    colorLines(vertices) {
+      if (select.value==='vertical' && vertices.length) {
+        if (!split || split.length<vertices.length*2) split=new Float32Array(2**Math.ceil(Math.log2(vertices.length*2)));
+        vertices=splitAtZero(vertices,split);
+      }
+      colorWindLines(palette(),activeMode().offset,vertices);
+      return vertices;
+    },
     legend() {
       const colors=palette(), {name,unit}=activeMode();
-      return {label:name+'　'+format.format(colors[0].value)+' ～ '+format.format(colors.at(-1).value)+' '+unit,
+      const number=select.value==='vertical' ? verticalFormat : format;
+      return {label:name+'　'+number.format(colors[0].value)+' ～ '+number.format(colors.at(-1).value)+' '+unit,
         background:rampStyle(colors)};
     },
   };
