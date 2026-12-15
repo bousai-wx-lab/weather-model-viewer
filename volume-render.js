@@ -24,15 +24,23 @@ uniform float kind, clock, pixels, focusHeight, solarLight;
 uniform vec3 sun;
 varying vec3 ink;
 varying float elapsed, glyph, distanceFade;
+// On some GPUs sin rounds tiny offsets to steps that become visible
+// after multiplication by Earth's radius. Blend each axis independently
+// back to native sine between 0.002 and 0.01 radians.
+vec2 projectionSin(vec2 a) {
+  vec2 small = a * (1. - a*a/6.);
+  return mix(small, sin(a), smoothstep(vec2(.002), vec2(.01), abs(a)));
+}
 // Project spherical geographic coordinates in the camera's local tangent frame.
 vec4 project(vec3 p) {
   vec2 d = originDelta + p.xy * radiansPerKm;
-  float cosLat = meridian.y*cos(d.y) - meridian.x*sin(d.y);
-  vec2 halfSin = sin(.5*d);
+  vec2 sinDelta = projectionSin(d);
+  float cosLat = meridian.y*cos(d.y) - meridian.x*sinDelta.y;
+  vec2 halfSin = projectionSin(.5*d);
   float longitudeDrop = 2.*halfSin.x*halfSin.x;
   float radius = ${earthRadius.toFixed(7)} + p.z*camera.w/1000.;
-  float east = radius*cosLat*sin(d.x);
-  float north = radius*(sin(d.y) + meridian.x*cosLat*longitudeDrop);
+  float east = radius*cosLat*sinDelta.x;
+  float north = radius*(sinDelta.y + meridian.x*cosLat*longitudeDrop);
   float drop = 2.*halfSin.y*halfSin.y + meridian.y*cosLat*longitudeDrop;
   float height = (p.z-focusHeight)*camera.w/1000. - radius*drop;
   float right = cos(camera.x)*east + sin(camera.x)*north;
