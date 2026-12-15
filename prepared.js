@@ -1,0 +1,214 @@
+// Run-specific Pages assets. An uncovered selection uses the source reader.
+// Never substitute a different initialization or a nearby FT.
+import { MISSING, equivalentPotentialTemperature, relativeVorticity, snowGrid, totalPrecipitation, totalSnowfall } from './layers.js?v=selected-period';
+import { expectedTimes, mixedCadence } from './forecast-models.js';
+
+const pending = new Map();
+const refreshing = new Map();
+const hour = 3600000;
+let inventory = {};
+export function setPrepared(data) {
+  inventory = data?.version === 1 ? data.models : {};
+}
+
+function validRef(ref) {
+  return ref && /^[a-f0-9]{64}$/.test(ref.sha) && Number.isSafeInteger(ref.bytes) &&
+    ref.bytes > 0 && ref.bytes < 16000000;
+}
+
+export function acceptPrepared(key, data) {
+  const next = data?.version === 1 && data.models?.[key];
+  const { run, times, frames } = next ?? {};
+  const previous = inventory[key];
+  if (!/^\d{4}-\d\d-\d\dT\d\d:00Z$/.test(run) || !Number.isFinite(Date.parse(run)) ||
+      new Date(run).getUTCHours() % (key === 'msm' ? 3 : 6) || run < previous?.run ||
+      !Array.isArray(times) || times[0] !== run || times.length > 400 || !frames) return;
+  const expected = mixedCadence(key) ? expectedTimes(key, run, false) : null;
+  if (!times.every((time, i) => expected ? time === expected[i] :
+    time === new Date(Date.parse(run) + i * hour * (key === 'msm' ? 1 : 6)).toISOString().slice(0, 16) + 'Z')) return;
+  const steps = Object.entries(frames);
+  if (!steps.length || !steps.every(([end, frame]) => times.includes(end) && validRef(frame?.surface) &&
+    (end === run || validRef(frame.period)) && (!frame.upper || validRef(frame.upper)))) return;
+  // Independent caches can return the earlier, surface-only stage of a run.
+  // Never lose a time already present, or replace a complete map with that stage.
+  if (previous?.run === run && (times.length < previous.times.length ||
+    Object.entries(previous.frames).some(([end, old]) => !frames[end] || (old.upper && !frames[end].upper)) ||
+    JSON.stringify(previous) === JSON.stringify(next))) return;
+  inventory[key] = next;
+  return next;
+}
+
+export function refreshPrepared(key) {
+  if (refreshing.has(key)) return refreshing.get(key);
+  const job = fetch(new URL('./data/prepared-' + key + '.json', import.meta.url),
+    { cache: 'no-cache', credentials: 'omit', signal: AbortSignal.timeout(4500) })
+    .then(async response => response.ok ? acceptPrepared(key, await response.json()) : undefined)
+    .finally(() => refreshing.delete(key));
+  refreshing.set(key, job);
+  return job;
+}
+
+export function preparedTimes(key, run) {
+  const model = inventory[key];
+  return model?.run === run ? model.times : undefined;
+}
+
+function pick(key, run, end, kind) {
+  const model = inventory?.[key];
+  if (model?.run !== run || !run || !end) return;
+  const ref = model.frames?.[end]?.[kind];
+  return validRef(ref) ? ref : undefined;
+}
+
+function sameGrid(a, b) {
+  return Array.isArray(a) && a.length === 6 && a.every((value, i) => value === b[i]);
+}
+
+export async function unpack(bytes, ref, { key, run, end, kind, grid }) {
+  if (bytes.byteLength !== ref.bytes) throw new Error('Incomplete prepared forecast');
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  if (Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') !== ref.sha) throw new Error('Prepared forecast checksum mismatch');
+  const count = grid[4] * grid[5];
+  if (!Number.isSafeInteger(count) || count <= 0 || count > 210000) throw new Error('Invalid grid size');
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
+  const max = 4096 + count * (kind === 'profile' ? 200 : 32);
+  const chunks = [];
+  let size = 0;
+  const reader = stream.getReader();
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) {
+      await reader.cancel();
+      throw new Error('Oversized prepared forecast');
+    }
+    chunks.push(value);
+  }
+  const raw = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    raw.set(chunk, offset);
+    offset += chunk.length;
+  }
+  offset = raw.indexOf(10) + 1;
+  if (!offset || offset > 4096) throw new Error('Invalid header');
+  const meta = JSON.parse(new TextDecoder().decode(raw.subarray(0, offset)));
+  if (meta.version !== 1 || meta.key !== key || meta.run !== run || meta.end !== end || meta.kind !== kind ||
+      !sameGrid(meta.grid, grid) || !Array.isArray(meta.names) || !meta.names.length) throw new Error('Wrong forecast selection');
+  const fields = Object.create(null);
+  for (const name of meta.names) {
+    if (!/^[a-z][a-z_0-9]*$/.test(name) || Object.hasOwn(fields, name)) throw new Error('Invalid prepared field');
+    if (offset + count * (name === 'snow_upper' ? 4 : 2) > raw.length) throw new Error('Incomplete prepared field');
+    if (name === 'snow_upper') {
+      fields[name] = new Float32Array(raw.slice(offset, offset + 4 * count).buffer);
+      offset += 4 * count;
+    } else {
+      const values = fields[name] = new Int16Array(count);
+      for (let i = 0; i < count; i++) {
+        const delta = raw[offset + i] | raw[offset + i + count] << 8;
+        values[i] = delta + (i % grid[4] ? values[i - 1] : 0);
+      }
+      offset += 2 * count;
+    }
+  }
+  if (offset !== raw.length) throw new Error('Invalid prepared field length');
+  return fields;
+}
+
+function read(key, run, end, kind, grid) {
+  const ref = pick(key, run, end, kind);
+  if (!ref) return;
+  const id = [key, run, end, kind, ...grid, ref.bytes, ref.sha].join('/');
+  if (pending.has(id)) {
+    const ready = pending.get(id);
+    pending.delete(id);
+    pending.set(id, ready);
+    return ready;
+  }
+  const task = (async () => {
+    const response = await fetch(new URL('./data/prepared-' + ref.sha + '.bin', import.meta.url),
+      { credentials: 'omit', signal: AbortSignal.timeout(4500) });
+    if (!response.ok) throw new Error('Prepared forecast unavailable');
+    return unpack(await response.arrayBuffer(), ref, { key, run, end, kind, grid });
+  })();
+  pending.set(id, task);
+  if (pending.size > 32) pending.delete(pending.keys().next().value);
+  task.catch(() => { if (pending.get(id) === task) pending.delete(id); });
+  return task;
+}
+
+function mapInputs(domain, level, element) {
+  if (domain === 'surface') {
+    if (element === 'wind') return ['u', 'v'];
+    if (element === 'rain_snow' || element === 'snow') return ['rain', 'temperature'];
+    if (element === 'rain_snow_upper' || element === 'snow_upper') return ['rain', 'snow_upper'];
+    if (['temperature','humidity','rain','cloud_total','weather','precipitation_phase','pressure'].includes(element)) return [element];
+  }
+  if (domain === 'upper') {
+    if (element === 'upper_temperature' && [850, 700, 500].includes(level)) return [element];
+    if (element === 'wind' && (level === 500 || level === 850)) return ['u', 'v'];
+    if (level === 500 && element === 'vorticity') return ['u', 'v'];
+    if (level === 500 && element === 'height') return ['height'];
+    if (level === 850 && element === 'theta_e') return ['upper_temperature', 'upper_humidity'];
+  }
+}
+
+export function preparedVersion(key, run, end, domain, level, element) {
+  const ref = pick(key, run, end, domain);
+  return ref && mapInputs(domain, level, element) ? ref.sha : undefined;
+}
+
+export function preparedAt(...args) {
+  return Boolean(preparedVersion(...args));
+}
+
+export async function preparedFrame(key, { model: { run, grid }, end, domain, level, element }) {
+  if (!preparedAt(key, run, end, domain, level, element)) return;
+  const fields = await read(key, run, end, domain, grid);
+  const names = mapInputs(domain, level, element);
+  const selected = {};
+  for (const name of names) {
+    const values = fields[domain === 'upper' ? name + '_' + level : name];
+    if (!values || !values.some(x => x !== MISSING)) return;
+    selected[name] = values;
+  }
+  if (element === 'rain_snow' || element === 'snow') return { rain: selected.rain, snow: snowGrid(selected.rain, selected.temperature) };
+  if (element === 'theta_e') return { theta_e: equivalentPotentialTemperature(level, selected.upper_temperature, selected.upper_humidity) };
+  if (element === 'vorticity') return { vorticity: relativeVorticity(grid, selected.u, selected.v) };
+  return selected;
+}
+
+// Preserve the native time steps, including the EC and GFS changes of cadence.
+export function preparedPeriod(key, { run, grid }, times, field, fallback) {
+  const expected = mixedCadence(key) ? expectedTimes(key, run, false) : null;
+  return { times, async total(start, end, signal, onProgress) {
+    const selected = times.slice(start + 1, end + 1);
+    const offset = expected?.indexOf(times[start]);
+    const usable = Number.isInteger(start) && Number.isInteger(end) && selected.length > 0 &&
+      start >= 0 && end < times.length && selected.every((time, i) =>
+        pick(key, run, time, 'period') && (expected ? offset >= 0 && expected[offset + i + 1] === time
+          : Date.parse(time) - Date.parse(times[start + i]) === (key === 'msm' ? 1 : 6) * hour));
+    const original = () => fallback.total(start, end, signal, onProgress);
+    signal.throwIfAborted();
+    if (!usable) return original();
+    const gridSize = grid[4] * grid[5];
+    const snow = field === 'snow_total';
+    const totals = snow ? new Float64Array(gridSize) : new Int32Array(gridSize);
+    const add = snow ? totalSnowfall : totalPrecipitation;
+    try {
+      for (let i = 0; i < selected.length; i += 8) {
+        const part = selected.slice(i, i + 8);
+        const frames = await Promise.all(part.map(time => read(key, run, time, 'period', grid)));
+        signal.throwIfAborted();
+        frames.forEach(({ rain, snow_input }, j) => add({ rain, temperature: snow_input, gridSize,
+          times: [times[start + i + j], part[j]] }, 0, 1, totals));
+        onProgress?.(i + part.length, selected.length);
+      }
+      return snow ? Float32Array.from(totals) : totals;
+    } catch {
+      signal.throwIfAborted();
+      return original();
+    }
+  } };
+}

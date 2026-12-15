@@ -12,10 +12,6 @@ import struct
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import numpy as np
-from omfiles import OmFileReader, OmFileWriter
-
-
 SOURCE = 'https://data.ecmwf.int/forecasts/'
 LEVELS = (1000, 925, 850, 700, 600, 500, 400, 300, 250, 200, 150, 100, 50, 10)
 FIELDS = {
@@ -52,6 +48,8 @@ def signed_scale(raw):
 
 
 def cut_grid(message, decode):
+    import numpy as np
+
     if message[:4] != b'GRIB' or message[7] != 2 or message[-4:] != b'7777':
         raise ValueError('Expected GRIB2 message')
     sections = {}
@@ -181,6 +179,9 @@ def load_step(run, hour, decode, select=None):
 
 
 def write_series(path, values, run, times, scale):
+    import numpy as np
+    from omfiles import OmFileWriter
+
     writer = OmFileWriter(str(path))
     root = writer.write_array(
         np.ascontiguousarray(values), chunks=[12, 12, min(12, len(times))],
@@ -195,6 +196,8 @@ def write_series(path, values, run, times, scale):
 
 
 def stage(run, directory, decode):
+    import numpy as np
+
     steps = hours(run)
     times = [int(run.timestamp()) + 3600 * step for step in steps]
     keys = [(param, level) for param in FIELDS for level in LEVELS]
@@ -233,6 +236,8 @@ def expected_assets(manifest):
 
 
 def validate_series(path, run, times):
+    from omfiles import OmFileReader
+
     if path.is_symlink() or not 20 <= path.stat().st_size <= MAX_FIELD_BYTES:
         raise ValueError('Invalid ECMWF regional file')
     with OmFileReader(str(path)) as reader:
@@ -257,7 +262,7 @@ def get_bytes(address, limit):
 def previous_manifest():
     try:
         name = 'data/ifs-upper.json'
-        release = json.loads(get_bytes(VIEWER + 'release.json', 140_000))['files']
+        release = json.loads(get_bytes(VIEWER + 'release.json', 500_000))['files']
         if name not in release:
             return None, None
         data = get_bytes(VIEWER + name, 25_000)
@@ -297,17 +302,45 @@ def latest_usable():
     return None
 
 
-def copy_previous(manifest, release, directory):
+def reusable_bytes(path, reference, limit):
+    """Only accept the exact bytes named by the current published release."""
+    try:
+        size = reference['bytes']
+        if not 0 < size <= limit or path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+            return None
+        with path.open('rb') as stream:
+            raw = stream.read(size + 1)
+    except OSError:
+        return None
+    if reference == {'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}:
+        return raw
+    return None
+
+
+def copy_previous(manifest, release, directory, reuse_dir=None):
     _, _, names = expected_assets(manifest)
+    if reuse_dir is not None:
+        if reuse_dir.resolve() == directory.resolve():
+            raise ValueError('Keep the previous ECMWF data separate from the output')
+        index = reuse_dir / 'ifs-upper.json'
+        if reuse_dir.is_symlink() or reusable_bytes(index, release['data/ifs-upper.json'], 25_000) is None:
+            reuse_dir = None
+
     def copy(name):
         reference = release['data/' + name]
-        raw = get_bytes(VIEWER + 'data/' + name, MAX_FIELD_BYTES)
-        if reference != {'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}:
-            raise ValueError('Published ECMWF file differs from release')
+        raw = reusable_bytes(reuse_dir / name, reference, MAX_FIELD_BYTES) if reuse_dir else None
+        reused = raw is not None
+        if not reused:
+            raw = get_bytes(VIEWER + 'data/' + name, MAX_FIELD_BYTES)
+            if reference != {'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}:
+                raise ValueError('Published ECMWF file differs from release')
         (directory / name).write_bytes(raw)
+        return len(raw) if reused else 0
+
     with ThreadPoolExecutor(max_workers=8) as workers:
-        list(workers.map(copy, names))
+        reused = sum(workers.map(copy, names))
     (directory / 'ifs-upper.json').write_text(json.dumps(manifest, separators=(',', ':')) + '\n')
+    return reused
 
 
 def main():
@@ -318,7 +351,11 @@ def main():
     parser.add_argument('--probe', type=int)
     parser.add_argument('--check-update', action='store_true')
     parser.add_argument('--keep-published', action='store_true')
+    parser.add_argument('--reuse-dir', type=Path,
+                        help='Directory containing a previously verified ifs-upper.json and its OM files')
     args = parser.parse_args()
+    if args.reuse_dir and (not args.keep_published or not args.output or args.check_update):
+        parser.error('--reuse-dir requires --keep-published and --output')
     if args.check_update:
         previous, _ = previous_manifest()
         selected = latest_usable()
@@ -328,8 +365,12 @@ def main():
         previous, release = previous_manifest()
         if previous is None:
             raise ValueError('No previously deployed ECMWF upper-air dataset')
-        copy_previous(previous, release, args.output)
+        reused = copy_previous(previous, release, args.output, args.reuse_dir)
+        if args.reuse_dir:
+            print(f'Reused {reused} verified ECMWF bytes')
     elif args.probe is not None and args.run:
+        import numpy as np
+
         decode = decoder(args.library)
         a = load_step(args.run, args.probe, decode, select=[('t', 850), ('gh', 850), ('w', 850)])
         for key, value in a.items():

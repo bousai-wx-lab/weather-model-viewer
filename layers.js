@@ -406,15 +406,15 @@ export function snowfall(rain, celsius) {
   return rain * ratio * remaining ** 2 * (3 - 2 * remaining);
 }
 
-export function totalSnowfall({ gridSize, times, rain, temperature }, start, end) {
+export function totalSnowfall({ gridSize, times, rain, temperature }, start, end, totals = new Float32Array(gridSize)) {
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end >= times.length || start >= end) {
     throw new RangeError('Invalid snowfall interval');
   }
   const count = times.length - 1;
   if (rain.length !== gridSize * count || temperature.length !== rain.length) throw new Error('Snowfall inputs do not align');
-  const totals = new Float32Array(gridSize);
   for (let cell = 0; cell < gridSize; cell += 1) {
-    let total = 0;
+    let total = totals[cell];
+    if (total === MISSING) continue;
     for (let frame = start; frame < end; frame += 1) {
       const snow = snowfall(rain[frame * gridSize + cell], fieldAt(temperature, cell * count + frame));
       if (snow === MISSING) {
@@ -630,11 +630,10 @@ async function readRainSeries(model, key) {
   };
 }
 
-export function totalPrecipitation({ gridSize, times, rain }, start, end) {
+export function totalPrecipitation({ gridSize, times, rain }, start, end, totals = new Int32Array(gridSize)) {
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end >= times.length || start >= end) {
     throw new RangeError('Invalid precipitation interval');
   }
-  const totals = new Int32Array(gridSize);
   for (let frame = start; frame < end; frame += 1) {
     const offset = frame * gridSize;
     for (let cell = 0; cell < gridSize; cell += 1) {
@@ -646,10 +645,13 @@ export function totalPrecipitation({ gridSize, times, rain }, start, end) {
   return totals;
 }
 
-export function defaultRainPeriod(times, interval, selectedTime) {
+export function defaultRainPeriod(times, selectedTime) {
+  const day = 24 * HOUR;
+  const firstDay = times.findIndex((time) => Date.parse(time) >= Date.parse(times[0]) + day);
   const currentEnd = times.findLastIndex((time) => time <= selectedTime);
-  const end = Math.max(currentEnd, Math.min(times.length - 1, 24 / interval));
-  return { start: Math.max(0, end - 24 / interval), end };
+  const end = Math.max(currentEnd, firstDay < 0 ? times.length - 1 : firstDay);
+  const start = times.findLastIndex((time) => Date.parse(time) <= Date.parse(times[end]) - day);
+  return { start: Math.max(0, start), end };
 }
 
 export async function loadElement(model, key, level, element) {

@@ -5,17 +5,41 @@ import unittest
 import zlib
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import call, patch
 
+import ifs_upper
 from forecast import (
     BUNDLE_REVISION, UPPER, grid_window, instant,
     refresh_history, refresh_model, refresh_msm, refresh_upper, stamp, surface_fields,
     upper_fields, upper_hours, validate_bundle, validate_model, validate_payload, validate_upper,
 )
-from package_pages import STATIC, package
+from package_pages import STATIC, package, prepared_assets, prepared_times, record
 from privacy_gate import ROOT, scan_text
+
+
+class ArrivalTests(unittest.TestCase):
+    def test_first_gap_and_upper_brackets(self):
+        from update_maps import paired_times
+        run = instant('2026-12-15T12:00Z')
+        times = [stamp(run + timedelta(hours=h)) for h in range(7)]
+        for key in ['msm', 'gfs']:
+            surface = {'valid_times': times}
+            self.assertEqual(paired_times(key, run, [surface, {'valid_times': times[::3][:2]}]), times[:4])
+            self.assertEqual(paired_times(key, run, [{'valid_times': times[:2] + times[3:]},
+                                                    {'valid_times': times[::3]}]), times[:2])
+
+    def test_advance_before_latest_marker(self):
+        import update_maps
+        now = instant('2026-12-15T15:00Z')
+        old = {'reference_time': '2026-12-15T06:00Z'}
+        new = {'reference_time': '2026-12-15T12:00Z', 'variables': ['precipitation'],
+               'completed': False, 'valid_times': ['2026-12-15T12:00Z','2026-12-15T13:00Z']}
+        with patch('update_maps.fetch', side_effect=[json.dumps(old), json.dumps(new)]):
+            self.assertEqual(update_maps.candidate('ecmwf', now),
+                             dict(run=new['reference_time'], times=new['valid_times'], complete=False))
 
 
 class PagesTests(unittest.TestCase):
@@ -41,6 +65,136 @@ class PagesTests(unittest.TestCase):
             with tarfile.open(archive_file) as archive:
                 name = 'draw-arrow-presets-LICENSE.txt'
                 self.assertEqual(archive.extractfile('./' + name).read(), (ROOT / name).read_bytes())
+
+
+class PreparedAssetsTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.index = self.root / 'prepared-gsm.json'
+        self.run, self.end = '2026-06-01T00:00Z', '2026-06-01T06:00Z'
+        self.grid = grid_window('gsm')[0]
+        self.frame = {}
+        self.model = {'run': self.run, 'times': [self.run, self.end], 'frames': {self.end: self.frame}}
+        self.store('surface', dict(pressure=10000, u=-31, v=22, cloud_total=75,
+                                   temperature=-3, humidity=836, rain=7))
+        self.store('period', dict(rain=7, snow_input=-3))
+        if find_spec('numpy') is None:
+            # The CI contract job runs before the pinned numerical runtime.
+            self.enterContext(patch('package_pages.prepared_values'))
+
+    def store(self, kind, values, suffix=b'', **override):
+        header = dict(version=1, key='gsm', run=self.run, end=self.end,
+                      grid=self.grid, kind=kind, names=list(values))
+        header.update(override)
+        raw = bytearray(json.dumps(header).encode() + b'\n')
+        width, height = self.grid[4:]
+        for value in values.values():
+            for shift in (0, 8):
+                raw.extend((bytes([(value >> shift) & 255]) + bytes(width - 1)) * height)
+        data = zlib.compress(raw + suffix)
+        digest = sha256(data).hexdigest()
+        (self.root / f'prepared-{digest}.bin').write_bytes(data)
+        self.frame[kind] = {'sha': digest, 'bytes': len(data)}
+
+    def verify(self, **options):
+        self.index.write_text(json.dumps({'version': 1, 'models': {'gsm': self.model}}))
+        return prepared_assets(self.root, 'gsm', **options)
+
+    def test_partial_release_allows_only_referenced_assets_of_this_run(self):
+        (self.root / ('prepared-' + 'a' * 64 + '.bin')).write_bytes(b'not published')
+        names = {'prepared-' + ref['sha'] + '.bin' for ref in self.frame.values()}
+        self.assertEqual(set(self.verify(minimum_run=self.run)), names | {self.index.name})
+        with self.assertRaises(ValueError):
+            self.verify(minimum_run=self.end)
+        with self.assertRaises(ValueError):
+            self.verify(budget=50)
+        self.model['times'] = [self.run, '2026-06-01T12:00Z']
+        with self.assertRaises(ValueError):
+            self.verify()
+
+    def test_hash_filename_and_decoded_selection(self):
+        ref = self.frame['surface']
+        for invalid in ('../unexpected', True):
+            self.frame['surface'] = dict(ref, sha=invalid)
+            with self.assertRaises(ValueError):
+                self.verify()
+        self.frame['surface'] = ref
+        for override in ({'run': self.end}, {'grid': self.grid[::-1]},
+                         {'names': ['rain', 'rain']}, {'suffix': b'x'}):
+            self.store('period', dict(rain=7, snow_input=-3), **override)
+            with self.assertRaises(ValueError):
+                self.verify()
+        self.store('period', dict(rain=6, snow_input=-3))
+        with self.assertRaisesRegex(ValueError, 'differs from period'):
+            self.verify()
+        path = self.root / ('prepared-' + ref['sha'] + '.bin')
+        path.write_bytes(bytes(ref['bytes']))
+        with self.assertRaisesRegex(ValueError, 'hash'):
+            self.verify()
+
+    @unittest.skipUnless(find_spec('numpy'), 'requires the numerical build runtime')
+    def test_out_of_bounds_period_value(self):
+        self.store('period', dict(rain=-1, snow_input=-3))
+        with self.assertRaisesRegex(ValueError, 'grid values'):
+            self.verify()
+
+    def test_variable_steps_are_native(self):
+        run = instant(self.run)
+        for key, steps in [('ecmwf', [89, 90, 93, 96]), ('gfs', [119, 120, 123, 126])]:
+            times = prepared_times(key, run)
+            self.assertEqual(times[steps[0]:steps[0] + 4], [stamp(run + timedelta(hours=h)) for h in steps])
+        self.assertEqual(prepared_times('ecmwf', run)[109], stamp(run + timedelta(hours=150)))
+
+
+class IFSReuseTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(ifs_upper, 'FIELDS', {'t': ('temperature', 100)}))
+        self.enterContext(patch.object(ifs_upper, 'LEVELS', (850, 500)))
+        self.enterContext(patch.object(ifs_upper, 'hours', return_value=[0]))
+        self.cache = Path(self.enterContext(TemporaryDirectory()))
+        self.output = Path(self.enterContext(TemporaryDirectory()))
+        run = '2026-06-01T00:00Z'
+        names = {f'temperature_{p}hPa': f'ifs-2026060100-temperature_{p}hPa.om' for p in ifs_upper.LEVELS}
+        self.manifest = {'run': run, 'times': [run], 'files': names}
+        self.files = {name: name.encode() for name in names.values()}
+        self.files['ifs-upper.json'] = (json.dumps(self.manifest, separators=(',', ':')) + '\n').encode()
+        self.release = {'data/' + name: record(raw) for name, raw in self.files.items()}
+        for name, raw in self.files.items():
+            (self.cache / name).write_bytes(raw)
+        self.fetch = self.enterContext(patch.object(
+            ifs_upper, 'get_bytes', side_effect=lambda url, limit: self.files[url.rsplit('/', 1)[-1]]))
+
+    def copy(self):
+        reused = ifs_upper.copy_previous(self.manifest, self.release, self.output, self.cache)
+        for name, raw in self.files.items():
+            self.assertEqual((self.output / name).read_bytes(), raw)
+        return reused
+
+    def test_no_field_downloads_for_matching_data(self):
+        self.assertEqual(self.copy(), sum(len(self.files[name]) for name in self.manifest['files'].values()))
+        self.fetch.assert_not_called()
+
+    def test_only_missing_or_modified_field_is_downloaded(self):
+        name, other = self.manifest['files'].values()
+        path = self.cache / name
+        for problem in ('missing', 'changed'):
+            with self.subTest(problem=problem):
+                if problem == 'missing':
+                    path.unlink()
+                else:
+                    path.write_bytes(b'?' * len(self.files[name]))
+                self.assertEqual(self.copy(), len(self.files[other]))
+                self.fetch.assert_called_once_with(ifs_upper.VIEWER + 'data/' + name, ifs_upper.MAX_FIELD_BYTES)
+                self.fetch.reset_mock()
+
+    def test_wrong_run_and_corrupt_replacement_cannot_be_used(self):
+        index = 'ifs-upper.json'
+        (self.cache / index).write_bytes(self.files[index].replace(b'00:00Z', b'06:00Z'))
+        self.assertEqual(self.copy(), 0)
+        self.assertEqual(self.fetch.call_count, 2)
+        self.fetch.side_effect = lambda url, limit: b'corrupt'
+        with self.assertRaisesRegex(ValueError, 'differs from release'):
+            self.copy()
 
 
 class ForecastTests(unittest.TestCase):

@@ -1,10 +1,11 @@
 import { WeatherMap } from './map.js?v=cin-ssi';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=cin-ssi';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=latest-maps';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-isotherms';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, upperMoistureInputs, usesUpperSnow } from './layers.js?v=cin-ssi';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=selected-period';
 import { mixedCadence } from './forecast-models.js';
+import { preparedAt, preparedFrame, preparedPeriod, preparedTimes, refreshPrepared } from './prepared.js?v=latest-maps';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');
@@ -56,7 +57,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, year: 'numeric', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=cin-ssi');
+const archiveModule = () => import('./archive.js?v=latest-maps');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation-upper'];
@@ -79,6 +80,7 @@ function geographicNames() {
 let mapGeometry;
 const runCatalogs = new Map();
 const sourceRuns = new Map();
+const preparedRuns = new Map();
 const sourcePending = new Map();
 const checkedRuns = new Map();
 const incomingRuns = new Map();
@@ -227,7 +229,9 @@ const coords = ([lon, lat]) => lat.toFixed(3) + '°N  ' + lon.toFixed(3) + '°E'
 function latestReadyRun(key) {
   const published = forecasts?.models?.[key]?.run;
   const source = sourceRuns.get(key)?.surface.run;
-  return source > (published ?? '') ? source : published;
+  const prepared = preparedRuns.get(key)?.surface.run;
+  const latest = source > (published ?? '') ? source : published;
+  return prepared > (latest ?? '') ? prepared : latest;
 }
 
 function includeSourceRun(runs, source) {
@@ -260,7 +264,8 @@ function runOptions(pane, domain) {
   }
   const available = domain === 'upper'
     ? includeSourceRun(forecasts.upper?.[key] ?? [], sourceRuns.get(key)?.upper) : surfaceRuns(key);
-  return includeSourceRun(includeSourceRun(available, pane.archives[key]?.[domain]), pane.displayedRuns[key]?.[domain]);
+  const ready = includeSourceRun(available, preparedRuns.get(key)?.[domain]);
+  return includeSourceRun(includeSourceRun(ready, pane.archives[key]?.[domain]), pane.displayedRuns[key]?.[domain]);
 }
 function clonePaneMarkup(template, prefix) {
   const clone = template.cloneNode(true);
@@ -625,7 +630,9 @@ function showStatus(pane) {
   const notice = archiveRunNotice(pane);
   if (notice) {
     setStatus(pane, notice, true);
-  } else if (model.archive && !Object.values(sourceRuns.get(modelKey) ?? {}).includes(model)) {
+  } else if (model.archive?.prepared && !overlayForecast(pane, 'upper')) {
+    setStatus(pane, '地上データを先に表示しています。上層データは準備中です。');
+  } else if (model.archive && !model.archive.prepared && !Object.values(sourceRuns.get(modelKey) ?? {}).includes(model)) {
     const source = model.archive.source;
     setStatus(pane, '過去予報 · ' + (source === 'data_spatial' ? '直近7日（data_spatial）' : '7日より前（data_run）'));
   } else if (model.run !== latestReadyRun(modelKey)) {
@@ -927,10 +934,11 @@ function paintSelectedFrame(pane) {
   }
   showHover(pane);
   if (selectedPoint && pointPane === pane) renderPoint();
+  prefetchWhenReady(pane);
 }
 
-function weatherFieldKey({ level, element, end }) {
-  return [level, element, end].join('/');
+function weatherFieldKey({ level, element, end, version }) {
+  return [level, element, end, version].join('/');
 }
 
 function readWeatherFields(request) {
@@ -976,15 +984,23 @@ function isWeatherWaiting(pane, end) {
 
 function queueAdjacentFrames(pane) {
   clearTimeout(pane.prefetchTimeout);
+  pane.prefetchRequested = true;
+  prefetchWhenReady(pane);
+}
+
+function prefetchWhenReady(pane) {
+  if (!pane.prefetchRequested || pane.number >= mapCount) return;
   const state = layerState(pane);
-  if (!state || pane.number >= mapCount) return;
+  if (!state || pane.stack.isWaiting(state) || pane.stack.isLoadingPeriod(state)) return;
+  pane.prefetchRequested = false;
   const token = pane.drawVersion;
   const { timeFrames, index } = pane;
   const neighbors = [timeFrames[index + 1], timeFrames[index - 1]].filter(Boolean);
   pane.prefetchTimeout = setTimeout(async () => {
     await pane.precipitationWarmup?.task;
     for (const { end } of neighbors) {
-      if (token !== pane.drawVersion || pane.number >= mapCount || document.hidden) return;
+      if (token !== pane.drawVersion || pane.number >= mapCount || document.hidden ||
+          pane.stack.isLoadingPeriod(layerState(pane))) return;
       const requests = pane.stack.prefetchRequests({ ...state, end });
       await Promise.allSettled(requests.map((request) => loadWeatherFields(request, state.key)));
     }
@@ -994,6 +1010,10 @@ function queueAdjacentFrames(pane) {
 function warmPrecipitationPresets(pane) {
   const state = layerState(pane);
   if (!state || pane.number >= mapCount) return;
+  if (mixedCadence(state.key) || preparedTimes(state.key, state.run)) {
+    pane.precipitationWarmup = undefined;
+    return;
+  }
   const { surface, upper } = state;
   const end = state.end === state.run ? surface?.frames.find(frame => frame.end !== state.run)?.end : state.end;
   if (!surface || !end) return;
@@ -1012,6 +1032,10 @@ function warmPrecipitationPresets(pane) {
 }
 
 async function rainAtTime(model, key, end) {
+  if (preparedAt(key, model.run, end, 'surface', undefined, 'rain')) {
+    const frame = await preparedFrame(key, { model, end, domain: 'surface', element: 'rain' }).catch(() => null);
+    if (frame) return frame.rain;
+  }
   if (model.archive) return (await model.archive.frame(undefined, 'rain', end)).rain;
   const position = model.frames.findIndex((frame) => frame.end === end);
   if (position >= 0) return elementFrame(model, position, 'rain', emptyFields).rain;
@@ -1063,6 +1087,15 @@ async function loadMapFields(request, key, signal) {
   const { model, element, end, level, domain } = request;
   if (end === model.run && needsElapsedTime(element)) return {};
   if (domain === 'indices') return loadIndexFields(request, key, signal);
+  if (request.awaitingUpper) return { rain: await rainAtTime(model, key, end), snowUnavailable: true };
+  if (preparedAt(key, model.run, end, domain, level, element)) {
+    const ready = await preparedFrame(key, request).catch(() => null);
+    if (ready) return ready;
+    if (!model.archive && !usesUpperSnow(element) && element !== 'weather') {
+      const position = model.frames.findIndex(frame => frame.end === end);
+      if (position >= 0) return elementFrame(model, position, element, await loadElement(model, key, level, element));
+    }
+  }
   if (element === 'weather') return loadWeatherMap(model, key, end);
   if (surfaceMoistureInputs(element) && !model.archive) {
     const { surfaceMoistureFrame } = await archiveModule();
@@ -1117,11 +1150,51 @@ async function loadIndexFields({ model, element, end }, key, signal) {
 }
 
 async function loadPeriod(forecast, key, field) {
+  let times = preparedTimes(key, forecast.run);
+  if (!times || times.length < 2) return sourcePeriod(forecast, key, field);
+  // The source can advance during a partial delivery. Retain its longer
+  // timeline, including unsampled GSM times between published map frames.
+  const last = forecast.frames.at(-1)?.end;
+  if (last > times.at(-1)) {
+    if (forecast.archive) times = [forecast.run, ...forecast.frames.map(frame => frame.end)];
+    else {
+      const step = forecast.interval * HOUR;
+      const start = Date.parse(forecast.run);
+      times = Array.from({ length: 1 + (Date.parse(last) - start) / step }, (_, i) =>
+        new Date(start + i * step).toISOString().slice(0, 16) + 'Z');
+    }
+  }
+  // Do not download the full rain series just to populate the two controls.
+  // If a selection is still being prepared, use exactly the same source interval.
+  return preparedPeriod(key, forecast, times, field, {
+    async total(start, end, signal, onProgress) {
+      const original = await sourcePeriod(forecast, key, field);
+      signal.throwIfAborted();
+      const first = original.times.indexOf(times[start]);
+      const last = original.times.indexOf(times[end]);
+      if (first < 0 || last <= first) throw new Error('選択した期間に配信データのない時刻があります。');
+      return original.total(first, last, signal, onProgress);
+    },
+  });
+}
+
+async function sourcePeriod(forecast, key, field) {
+  if (forecast.archive?.period) return forecast.archive.period(field);
   const series = await (forecast.archive ? forecast.archive.rainSeries() : loadRainSeries(forecast, key));
-  if (field !== 'snow_total') return series;
-  const { surfaceTemperatureSeries } = await archiveModule();
-  const temperature = await surfaceTemperatureSeries(key, forecast.run, series.times.slice(1));
-  return { ...series, temperature };
+  if (field === 'snow_total') {
+    const { surfaceTemperatureSeries } = await archiveModule();
+    const { times, gridSize, rain } = series;
+    return { times, async total(start, end, signal) {
+      const selectedTimes = times.slice(start, end + 1);
+      const temperature = await surfaceTemperatureSeries(key, forecast.run, selectedTimes.slice(1));
+      signal.throwIfAborted();
+      return totalSnowfall({
+        times: selectedTimes, gridSize, temperature,
+        rain: rain.subarray(start * gridSize, end * gridSize),
+      }, 0, end - start);
+    } };
+  }
+  return { times: series.times, total: (start, end) => totalPrecipitation(series, start, end) };
 }
 
 function updateBasemapLayers({ get, map }) {
@@ -1843,8 +1916,18 @@ function loadRunCatalog(key) {
 
 function refreshSourceRun(key, known = latestReadyRun(key)) {
   if (sourcePending.has(key)) return sourcePending.get(key);
+  const early = preparedRuns.get(key);
+  const waitingForUpper = key === 'ecmwf' && early && !early.upper;
+  if (waitingForUpper) known = sourceRuns.get(key)?.surface.run ?? '';
   const job = archiveModule().then(({ latestSourceRun }) => latestSourceRun(key, known)).then((pair) => {
-    if (pair.surface && pair.upper && pair.surface.run > (latestReadyRun(key) ?? known ?? '')) sourceRuns.set(key, pair);
+    if (!pair.surface || !pair.upper) return;
+    const run = pair.surface.run;
+    const prepared = preparedRuns.get(key);
+    if (run > (latestReadyRun(key) ?? known ?? '')) sourceRuns.set(key, pair);
+    else if (run === prepared?.surface.run && !prepared.upper && run > (sourceRuns.get(key)?.surface.run ?? '')) {
+      sourceRuns.set(key, pair);
+      forecastArrived(key, run, true);
+    }
   }).finally(() => sourcePending.delete(key));
   sourcePending.set(key, job);
   return job;
@@ -2177,42 +2260,98 @@ byId('close-point').addEventListener('click', () => clearPoint(true));
 byId('help-open').addEventListener('click', () => help.showModal());
 byId('help-close').addEventListener('click', () => help.close());
 
+// A slow source or another model must not hold back a newly prepared FT.
+// Keep the user's selected run; the existing notification offers newer runs.
+function forecastArrived(key, changedRun, timelineChanged = false) {
+  if (!forecasts || !latestReadyRun(key)) return;
+  const arrived = recordReadyRun(key);
+  for (const pane of shownPanes()) {
+    if (pane.modelKey !== key || pane.pendingRun) continue;
+    if (!pane.model && !pane.selectedRuns[key]) {
+      reconcileModel(pane);
+    } else if (changedRun && pane.model?.run === changedRun) {
+      if (timelineChanged) reconcileModel(pane);
+      else paintSelectedFrame(pane);
+    } else showStatus(pane);
+  }
+  renderRunControl();
+  if (arrived) playRunSound();
+}
+
+async function updatePrepared(key) {
+  const [index, { preparedForecast }] = await Promise.all([refreshPrepared(key), archiveModule()]);
+  if (!index) return;
+  const previous = preparedRuns.get(key);
+  const sameRun = previous?.surface.run === index.run;
+  const timelineChanged = !sameRun || previous.surface.archive.meta.times.length !== index.times.length ||
+    Boolean(previous.upper) !== Object.values(index.frames).some(frame => frame.upper);
+  if (timelineChanged) preparedRuns.set(key, preparedForecast(key, index));
+  forecastArrived(key, index.run, timelineChanged);
+  return index;
+}
+
+function acceptPublished(latest) {
+  for (const key of Object.keys(latest.models)) {
+    if (latest.models[key].run < forecasts.models[key]?.run) continue;
+    const changed = runSignature(latest.models[key]) !== runSignature(forecasts.models[key]) ||
+      JSON.stringify(latest.upper[key]) !== JSON.stringify(forecasts.upper[key]) ||
+      (latest.history?.[key] ?? []).map(runSignature).join() !==
+        (forecasts.history?.[key] ?? []).map(runSignature).join();
+    if (!changed) continue;
+    forecasts.models[key] = latest.models[key];
+    forecasts.upper[key] = latest.upper[key];
+    forecasts.history[key] = latest.history?.[key] ?? [];
+    forecastArrived(key);
+  }
+}
+
+function checkSource(key) {
+  return refreshSourceRun(key).then(() => forecastArrived(key));
+}
+
 function updateForecast() {
   if (!forecasts || forecastRefresh) return forecastRefresh;
   const models = Object.keys(MODEL);
-  const published = loadJson('data/forecast.json').then((latest) => {
-    const changed = JSON.stringify(latest.upper) !== JSON.stringify(forecasts.upper) || models.some((key) =>
-      runSignature(latest.models[key]) !== runSignature(forecasts.models[key]) ||
-      (latest.history?.[key] ?? []).map(runSignature).join() !==
-        (forecasts.history?.[key] ?? []).map(runSignature).join(),
-    );
-    if (changed) forecasts = latest;
-  });
-  forecastRefresh = Promise.allSettled([published, ...models.map((key) => refreshSourceRun(key))]).then((results) => {
-    const arrivals = models.map((key, index) => results[index + 1].status === 'fulfilled' || latestReadyRun(key)
-      ? recordReadyRun(key) : false);
-    for (const pane of shownPanes()) showStatus(pane);
-    renderRunControl();
-    loadRunCatalog(activePane().modelKey);
-    if (arrivals.includes(true)) playRunSound();
-  }).finally(() => { forecastRefresh = undefined; });
+  forecastRefresh = Promise.allSettled([
+    loadJson('data/forecast.json').then(acceptPublished),
+    ...models.map(checkSource), ...models.map(updatePrepared),
+  ]).finally(() => { forecastRefresh = undefined; });
+  loadRunCatalog(activePane().modelKey);
   return forecastRefresh;
 }
 
-const initialForecast = loadJson('data/forecast.json').then(async (data) => {
-  await refreshSourceRun(DEFAULT_MODEL, data.models?.[DEFAULT_MODEL]?.run).catch(() => {});
+const initialMaps = Object.fromEntries(Object.keys(MODEL).map(key =>
+  [key, updatePrepared(key).catch(() => undefined)]));
+let firstPublished;
+const initialPublished = loadJson('data/forecast.json').then(data => {
+  firstPublished = data;
+  if (forecasts) acceptPublished(data);
   return data;
 });
-Promise.all([loadJson('boundaries.json'), initialForecast]).then(([geometry, data]) => {
+// The small MSM index is sufficient to draw the initial map. The normal
+// publication is loaded in parallel for history, other layers and fallback.
+const initialForecast = Promise.any([
+  initialMaps[DEFAULT_MODEL].then(index => index ?? initialPublished),
+  // A cached, older forecast.json can arrive before the reader module.
+  // Give the small default index a short head start before selecting a run.
+  initialPublished.then(() => Promise.race([
+    initialMaps[DEFAULT_MODEL], new Promise(resolve => setTimeout(resolve, 200)),
+  ])),
+]);
+Promise.all([loadJson('boundaries.json'), initialForecast]).then(([geometry]) => {
   mapGeometry = geometry;
   for (const pane of panes) pane.map.setGeometry(geometry);
-  forecasts = data;
-  recordReadyRun(DEFAULT_MODEL);
+  forecasts = firstPublished ?? { models: {}, history: {}, upper: {} };
+  for (const key of Object.keys(MODEL)) if (latestReadyRun(key)) recordReadyRun(key);
   panes[0].stack.replaceOverlays(DEFAULT_PRESET.layers, DEFAULT_PRESET);
   for (const pane of panes) reconcileModel(pane);
-  updateForecast();
+  Promise.allSettled(Object.keys(MODEL).map(checkSource));
   if (timeSyncEnabled() && !sharedForecastEnd) setForecastTime(activePane(), activePane().index);
-  setInterval(updateForecast, 5 * 60 * 1000);
+  let minute = 0;
+  setInterval(() => {
+    if (++minute % 5 === 0) updateForecast();
+    else if (!document.hidden) Promise.allSettled(Object.keys(MODEL).map(updatePrepared));
+  }, 60000);
 }).catch(() => {
   for (const pane of panes) {
     setStatus(pane, '予報データを取得できません', true);

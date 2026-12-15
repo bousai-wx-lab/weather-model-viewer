@@ -9,6 +9,8 @@ const regionalPath = /^ifs-\d{10}-[a-z_]+_\d{1,4}hPa\.om$/;
 const blockSize = 65536;
 const wholeFiles = new Map();
 const blocks = new Map();
+// Enabled only in the separate local builder, never in the browser worker.
+const bulk = self.preparingFrames === true;
 const lengths = new Map();
 const regionalLimit = 12000000;
 
@@ -85,7 +87,7 @@ function backend(path, whole) {
     for (let block = first; block <= last; block += 1) {
       const from = block * blockSize;
       const to = Math.min(length, from + blockSize) - 1;
-      requests.push(cached(blocks, 192, path + ':' + block, async () => {
+      requests.push(cached(blocks, bulk ? 3072 : 192, path + ':' + block, async () => {
         const response = await fetchObject(path, { headers: { Range: 'bytes=' + from + '-' + to } });
         if (regional && (response.status !== 206 || response.headers.get('content-encoding') ||
             response.headers.get('content-range') !== 'bytes ' + from + '-' + to + '/' + length)) {
@@ -114,7 +116,22 @@ function backend(path, whole) {
     }
     return result;
   }
-  return { count, getBytes };
+  if (!bulk || regional || !path.startsWith('data_run/')) return { count, getBytes };
+  return {
+    count, getBytes,
+    collectPrefetchTasks(offset, size) {
+      // Reuse the identical checked block reader in the decode pass.
+      const tasks = [];
+      const end = offset + size;
+      for (let start = offset; start < end;) {
+        const from = start;
+        start = Math.min(end, (Math.floor(from / blockSize) + 1) * blockSize);
+        const length = start - from;
+        tasks.push(() => getBytes(from, length));
+      }
+      return tasks;
+    },
+  };
 }
 
 async function withChild(reader, name, read) {
@@ -149,7 +166,7 @@ async function readOctahedral(readArray, child, grid, ranges, time) {
   const data = new Float32Array(rows.length * width * count);
   // Group nearby source rows for spatial snapshots.
   const step = time ? 1 : 16;
-  for (let row = 0; row < rows.length; row += step) {
+  async function readRows(row) {
     const group = rows.slice(row, row + step);
     const from = Math.min(...group.map((indices) => indices[0]));
     const to = Math.max(...group.map((indices) => indices.at(-1))) + 1;
@@ -160,16 +177,24 @@ async function readOctahedral(readArray, child, grid, ranges, time) {
       for (let t = 0; t < count; t += 1) data[write + t] = input[start + t];
     }));
   }
+  // Overlap the range requests without decoding the long gaps between regional rows.
+  const parallel = 8;
+  for (let row = 0; row < rows.length; row += step * parallel) {
+    const jobs = Math.min(parallel, Math.ceil((rows.length - row) / step));
+    const results = await Promise.allSettled(Array.from({ length: jobs }, (_, i) => readRows(row + i * step)));
+    const failed = results.find((result) => result.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
   return data;
 }
 
-async function read({ path, whole, mode, run, ends, names, shape, bounds, ranges, octahedral }) {
+async function read({ path, whole, mode, run, ends, names, shape, bounds, ranges, octahedral }, signal) {
   const reader = await OmFileReader.create(backend(path, whole));
   const values = {};
   const scalar = (name) => withChild(reader, name, (child) => child.readScalar(child.dataType()));
   const readArray = (child, requested) => child.read({
     type: child.dataType(), ranges: requested.map(([start, end]) => ({ start, end })),
-    prefetchConcurrency: 8, ioSizeMax: 131072n,
+    prefetchConcurrency: 8, ioSizeMax: 131072n, signal,
   });
   const dimensionsMatch = (actual, expected) => actual.length === expected.length &&
     actual.every((dimension, i) => dimension === expected[i]);
@@ -208,6 +233,10 @@ async function read({ path, whole, mode, run, ends, names, shape, bounds, ranges
       const rawTimes = await withChild(reader, 'time', (child) => readArray(child, [[0, count]]));
       const times = Array.from(rawTimes, Number);
       const positions = ends.map((end) => times.indexOf(end));
+      if (bulk && positions.includes(-1)) {
+        const absent = ends.filter((end, i) => positions[i] < 0);
+        throw new Error('Missing series times ' + JSON.stringify(absent));
+      }
       if (positions.some((position, i) => position < 0 || (i && position <= positions[i - 1]))) {
         throw new Error('Unavailable OM forecast time');
       }
@@ -259,11 +288,21 @@ function moistureTemperature({ element, temperature, humidity, pressure, elevati
   return { [element]: values };
 }
 
-self.onmessage = async ({ data: { id, request } }) => {
+const pendingReads = new Map();
+self.onmessage = async ({ data: { id, request, cancel } }) => {
+  if (cancel) {
+    pendingReads.get(id)?.abort();
+    return;
+  }
+  const controller = new AbortController();
+  pendingReads.set(id, controller);
   try {
-    const fields = request.mode === 'moisture-temperature' ? moistureTemperature(request) : await read(request);
+    const fields = request.mode === 'moisture-temperature' ? moistureTemperature(request) : await read(request, controller.signal);
+    controller.signal.throwIfAborted();
     self.postMessage({ id, fields }, Object.values(fields).map((field) => field.buffer));
   } catch (error) {
-    self.postMessage({ id, error: String(error.message) });
+    if (!controller.signal.aborted) self.postMessage({ id, error: String(error.message) });
+  } finally {
+    pendingReads.delete(id);
   }
 };

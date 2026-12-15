@@ -1,0 +1,320 @@
+"""Select a native, contiguous time axis and publish verified map snapshots."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import time
+from urllib.error import HTTPError
+
+import ifs_upper
+from forecast import (PUBLISHED, SOURCE, JSON_LIMIT, MODELS, bundle_limit, bundle_references,
+                      get, instant, stamp, validate_payload)
+from package_pages import package, prepared_times, record
+
+DATASETS = {'msm': ('jma_msm', 'jma_msm_upper_level'), 'gsm': ('jma_gsm',),
+            'ecmwf': ('ecmwf_ifs',), 'gfs': ('ncep_gfs013', 'ncep_gfs025')}
+RETRYABLE = (OSError, ValueError, TypeError, KeyError, RuntimeError)
+
+
+def signal(name, value):
+    if 'GITHUB_OUTPUT' in os.environ:
+        with Path(os.environ['GITHUB_OUTPUT']).open('a') as f:
+            print(f'{name}={value}', file=f)
+
+
+def fetch(url, limit):
+    for attempt in range(3):
+        try:
+            return get(url, limit)
+        except HTTPError as error:
+            if error.code < 500 or attempt == 2:
+                raise
+        except OSError:
+            if attempt == 2:
+                raise
+        time.sleep(1 + attempt)
+
+
+def existing(directory, files, name, limit):
+    ref = files['data/' + name]
+    if not 0 < ref['bytes'] <= limit:
+        raise ValueError('Invalid previous asset size')
+    raw = ifs_upper.reusable_bytes(directory / name, ref, limit)
+    if raw is None:
+        try:
+            raw = fetch(f'{PUBLISHED}/data/{name}', limit)
+        except HTTPError as exc:
+            if exc.code != 404:
+                raise
+            raw = None
+        if raw is None or record(raw) != ref:
+            raw = fetch(f"{PUBLISHED}/data/{name}?v={ref['sha256']}", limit)
+        if record(raw) != ref:
+            raise ValueError('Mismatched Pages snapshot')
+    return raw
+
+
+def paired_times(key, run, metadata):
+    """Stop at the first gap. Never bridge missing accumulation intervals."""
+    axis = prepared_times(key, run)
+    available = [{stamp(instant(t)) for t in meta['valid_times']} for meta in metadata]
+    times = []
+    for end in axis:
+        if end not in available[0]:
+            break
+        if len(available) == 2:
+            hour = int((instant(end) - run).total_seconds() / 3600)
+            right = run + timedelta(hours=((hour + 2) // 3) * 3)
+            if stamp(right) not in available[1] or stamp(run + timedelta(hours=hour // 3 * 3)) not in available[1]:
+                break
+        times.append(end)
+    return times
+
+
+def candidate(key, now):
+    domains = DATASETS[key]
+    latest = [json.loads(fetch(f'{SOURCE}/{d}/latest.json', 150_000)) for d in domains]
+    cycle = timedelta(hours=3 if key == 'msm' else 6)
+    shared = min(instant(m['reference_time']) for m in latest)
+    # Some feeds advance latest.json only after the last FT. Also probe
+    # the next initialization directly, without assuming it is complete.
+    for run in (shared + cycle, shared, shared - cycle):
+        if not timedelta(0) <= now - run <= timedelta(hours=48) or run.minute or run.second or run.hour * 3600 % cycle.seconds:
+            continue
+        try:
+            metadata = [m if instant(m['reference_time']) == run else
+                        json.loads(fetch(f'{SOURCE}/{d}/{run:%Y/%m/%d/%H00Z}/meta.json', 150_000))
+                        for d, m in zip(domains, latest)]
+            if any(instant(m['reference_time']) != run or not m.get('variables') for m in metadata):
+                continue
+            times = paired_times(key, run, metadata)
+            if len(times) < 2:
+                continue
+            return dict(run=stamp(run), times=times, complete=all(m.get('completed') is True for m in metadata))
+        except HTTPError as exc:
+            if exc.code not in (403, 404):
+                raise
+    return None
+
+
+def read_release(expected=None):
+    for i in range(12):
+        raw = fetch(PUBLISHED + '/release.json' + (f'?snapshot={expected}-{i}' if expected else ''), 500_000)
+        if not expected or sha256(raw).hexdigest() == expected:
+            return raw
+        time.sleep(5)
+    raise ValueError('Previous deployment is not visible yet')
+
+
+def plan(root, commit):
+    raw = read_release(os.environ.get("PREVIOUS_SNAPSHOT"))
+    release = json.loads(raw)
+    files = release['files']
+    (root / 'previous.json').write_bytes(raw)
+    base = json.loads(existing(root, files, 'forecast.json', JSON_LIMIT))
+    validate_payload(base)
+    ec = json.loads(existing(root, files, 'ifs-upper.json', 25_000))
+    ifs_upper.expected_assets(ec)
+    now = datetime.now(timezone.utc)
+    models = {}
+    again = release['commit'] != commit
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        tasks = {k: pool.submit(candidate, k, now) for k in DATASETS}
+        upper = pool.submit(ifs_upper.latest_usable)
+        try:
+            selected = upper.result()
+        except RETRYABLE:
+            selected = None
+        regional = max(ec['run'], stamp(selected) if selected else '')
+        again |= regional > ec['run']
+        for key, future in tasks.items():
+            name = f'prepared-{key}.json'
+            known = {}
+            if 'data/' + name in files:
+                known = json.loads(existing(root, files, name, 160_000))['models'][key]
+            try:
+                source = future.result()
+            except RETRYABLE:
+                print(key, 'source metadata unavailable; keeping verified data')
+                source = None
+            minimum = max(known.get('run', ''), base['models'].get(key, {}).get('run', ''),
+                          regional if key == 'ecmwf' else '')
+            if source and (source['run'] < minimum or (source['run'] == known.get('run') and
+                                                       len(source['times']) < len(known['times']))):
+                source = None
+            if not source:
+                continue
+            models[key] = source
+            kind = 'surface' if key == 'ecmwf' and source['run'] != regional else 'upper'
+            ready = known.get('frames', {}) if known.get('run') == source['run'] else {}
+            source['pending'] = sum(kind not in ready.get(end, {}) for end in source['times'])
+            again |= bool(source['pending'])
+            if key in MODELS and source['complete'] and source['run'] > base['models'][key]['run']:
+                again = True
+            print(key, source['run'], len(source['times']), 'native times;', source['pending'], 'pending')
+    if 'ecmwf' not in models:
+        regional = ec['run']
+    refresh = any(m['complete'] and m['run'] > base['models'][k]['run']
+                  for k, m in models.items() if k in MODELS)
+    save(root / 'plan.json', dict(models=models, regional=regional, previous_ec=ec['run'], refresh=refresh))
+    signal('previous', sha256(raw).hexdigest())
+    signal('changed', 'true' if again else 'false')
+    return again
+
+
+def save(path, data):
+    path.write_text(json.dumps(data, separators=(',', ':')) + '\n')
+
+
+def copy_frames(directory, target, files, key, run):
+    name = f'prepared-{key}.json'
+    if 'data/' + name not in files:
+        return
+    raw = existing(directory, files, name, 160_000)
+    model = json.loads(raw)['models'][key]
+    if run and model['run'] != run:
+        return
+    def copy(ref):
+        digest = ref['sha']
+        if not re.fullmatch('[0-9a-f]{64}', digest):
+            raise ValueError('Unexpected map reference')
+        filename = f'prepared-{digest}.bin'
+        data = existing(directory, files, filename, 16_000_000)
+        if len(data) != ref['bytes'] or sha256(data).hexdigest() != digest:
+            raise ValueError('Unexpected previous map')
+        (target / filename).write_bytes(data)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(copy, [ref for frame in model['frames'].values() for ref in frame.values()]))
+    (target / name).write_bytes(raw)
+
+
+def keep_forecast(store, target, files):
+    raw = existing(store, files, 'forecast.json', JSON_LIMIT)
+    payload = json.loads(raw)
+    validate_payload(payload, require_msm_pairs=True)
+    def copy(item):
+        _, _, layer, name = item
+        (target / name).write_bytes(existing(store, files, name, bundle_limit(layer)))
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(copy, bundle_references(payload)))
+    (target / 'forecast.json').write_bytes(raw)
+
+
+def build(root, commit, phase):
+    store, target = root / 'stored', root / 'snapshot'
+    target.mkdir()
+    config = json.loads((root / 'plan.json').read_bytes())
+    models = config['models']
+    previous = json.loads((root / 'previous.json').read_bytes())
+    files = previous['files']
+    forecast = target / 'forecast.json'
+    def base():
+        if phase == 'finish' and config['refresh']:
+            cmd = [sys.executable, '-B', 'scripts/forecast.py', '--output', str(forecast),
+                   '--commit', commit, '--force', '--reuse-dir', str(store)]
+            try:
+                if subprocess.run(cmd, timeout=630).returncode == 0:
+                    return
+            except subprocess.TimeoutExpired:
+                pass
+            print('Continuing with previous verified base files')
+        keep_forecast(store, target, files)
+
+    def regional():
+        run = config['regional']
+        if phase == 'finish' and run > config['previous_ec']:
+            try:
+                ifs_upper.stage(instant(run), target, ifs_upper.decoder('libaec.so.0'))
+                return
+            except RETRYABLE:
+                print('Upper-air update incomplete; preserving the previous verified dataset')
+        manifest = json.loads(existing(store, files, 'ifs-upper.json', 25_000))
+        reused = ifs_upper.copy_previous(manifest, files, target, store)
+        print('Reused verified ECMWF upper-air bytes', reused)
+
+    def prepare(key):
+        source = models.get(key)
+        copy_frames(store, target, files, key, source and source['run'])
+        if not source or not source['pending']:
+            return
+        if key == 'ecmwf':
+            atmosphere.result()
+        cmd = ['node', '--max-old-space-size=4096', 'scripts/prepare-latest.mjs',
+               key, str(target), str(root / 'plan.json'), phase]
+        try:
+            status = subprocess.run(cmd, timeout=180 if phase == 'first' else 1800)
+            if status.returncode:
+                print(key, 'preparation incomplete; serving verified frames only')
+        except subprocess.TimeoutExpired:
+            print(key, 'preparation timed out; retaining checkpoint')
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        atmosphere = pool.submit(regional)
+        ordinary = pool.submit(base)
+        list(pool.map(prepare, DATASETS))
+        ordinary.result()
+        atmosphere.result()
+    payload = json.loads(forecast.read_bytes())
+    regional_run = json.loads((target / 'ifs-upper.json').read_bytes())['run']
+    more = config['regional'] > regional_run or config['refresh']
+    for key in DATASETS:
+        name = f'prepared-{key}.json'
+        path = target / name
+        source = models.get(key)
+        model = json.loads(path.read_bytes())['models'][key] if path.exists() else None
+        if model and model['run'] < payload['models'].get(key, {}).get('run', ''):
+            path.unlink()
+            model = None
+        if not model and 'data/' + name in files:
+            old = json.loads(existing(store, files, name, 160_000))['models'][key]
+            minimum = regional_run if key == 'ecmwf' else payload['models'].get(key, {}).get('run', '')
+            if old['run'] >= minimum:
+                copy_frames(store, target, files, key, None)
+                model = old
+        if not source:
+            continue
+        kind = 'surface' if key == 'ecmwf' and source['run'] != config['regional'] else 'upper'
+        count = sum(kind in f for f in model['frames'].values()) if model and model['run'] == source['run'] else 0
+        more |= count < len(source['times'])
+        print(key, source['run'], kind, count, '/', len(source['times']))
+    output = root / 'artifact.tar'
+    package(forecast, output, commit)
+    with tarfile.open(output, 'r:') as archive:
+        raw = archive.extractfile('./release.json').read()
+    release = json.loads(raw)
+    publish = release != previous
+    if publish:
+        # Only save assets actually present in the verified archive. The cache
+        # is an optimization and never authorizes an unverified publication.
+        fresh = root / 'verified'
+        fresh.mkdir()
+        for name in release['files']:
+            if name.startswith('data/'):
+                (target / Path(name).name).replace(fresh / Path(name).name)
+        if store.exists():
+            store.rename(root / 'retired')
+        fresh.replace(store)
+        signal('snapshot', sha256(raw).hexdigest())
+    signal('publish', 'true' if publish else 'false')
+    signal('more', 'true' if more else 'false')
+    if more:
+        print('More frames pending. Unprepared times retain direct source access.')
+
+
+if __name__ == '__main__':
+    operation, directory, sha = sys.argv[1:]
+    root = Path(directory)
+    if not re.fullmatch('[0-9a-f]{40}', sha):
+        raise ValueError('Unexpected release revision')
+    if operation == 'plan':
+        plan(root, sha)
+    elif operation in ('first', 'finish'):
+        build(root, sha, operation)
+    else:
+        raise ValueError('Invalid forecast phase')

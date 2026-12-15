@@ -603,7 +603,7 @@ def encode_frame(key, domain, run, end, directory):
 def get_previous():
     try:
         raw = get(f'{PUBLISHED}/data/forecast.json', JSON_LIMIT)
-        release = json.loads(get(f'{PUBLISHED}/release.json', 100_000))
+        release = json.loads(get(f'{PUBLISHED}/release.json', 500_000))
         if release['files']['data/forecast.json'] != {'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}:
             raise ValueError('Previous public release fingerprint mismatch')
         payload = json.loads(raw)
@@ -794,6 +794,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--commit', required=True)
     parser.add_argument('--force', action='store_true')
+    parser.add_argument('--reuse-dir', type=Path)
     args = parser.parse_args()
     if not re.fullmatch(r'[0-9a-f]{40}', args.commit):
         return 1
@@ -815,7 +816,14 @@ def main():
                 key, model, layer, name = reference
                 candidate = workspace / name
                 if not candidate.exists():
-                    candidate.write_bytes(get(f'{PUBLISHED}/data/{name}', bundle_limit(layer)))
+                    if args.reuse_dir:
+                        cached = args.reuse_dir / name
+                        if cached.is_file() and not cached.is_symlink() and cached.stat().st_size <= bundle_limit(layer):
+                            data = cached.read_bytes()
+                            if name.endswith(sha256(data).hexdigest() + '.json'):
+                                candidate.write_bytes(data)
+                    if not candidate.exists():
+                        candidate.write_bytes(get(f'{PUBLISHED}/data/{name}', bundle_limit(layer)))
                 validate_bundle(candidate.read_bytes(), key, model, layer)
                 return candidate
 

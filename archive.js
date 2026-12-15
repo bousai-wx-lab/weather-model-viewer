@@ -1,4 +1,4 @@
-import { MISSING, SHOWALTER_LEVELS, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, upperMoistureInputs } from './layers.js?v=cin-ssi';
+import { MISSING, SHOWALTER_LEVELS, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs } from './layers.js?v=selected-period';
 import { calculateUpperSnow } from './upper-snow.js?v=surface-icing';
 import { EXTERNAL_MODELS, amountHours, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=partial-gfs';
 
@@ -204,7 +204,7 @@ function openMetadata(source, spec, run) {
     if (response.status === 404 || response.status === 403) return null;
     if (!response.ok) throw new Error('配信元の予報情報を取得できませんでした。');
     const meta = await response.json();
-    if (source === 'data_spatial' && !meta.completed && !spec.name.startsWith('ncep_gfs')) return null;
+    if (source === 'data_spatial' && !meta.completed && !spec.name.startsWith('ncep_gfs') && !globalThis.self?.preparingFrames) return null;
     if (!meta.valid_times?.length && !meta.completed) return null;
     const times = meta.valid_times?.map((time) => Date.parse(time));
     if (Date.parse(meta.reference_time) !== Date.parse(run) || !times?.length || times.length > (spec.varying ? 400 : 120) ||
@@ -258,6 +258,49 @@ function gfsAvailability(run, pair) {
   return pending.length ? '取得元で' + pending.join('・') + 'データの配信完了を確認できていません。' : '';
 }
 
+// A prepared map needs only its validated run and timetable at startup.
+// Keep the original reader lazy for other elements and missing/corrupt assets.
+// These lightweight entries never populate the full source metadata cache.
+export function preparedForecast(key, { run, times, frames }) {
+  const specs = SPEC[key];
+  const pair = {};
+  const hasUpper = Object.values(frames).some(frame => frame.upper);
+  // A previous read during the surface-only stage may have cached an empty pair.
+  if (key === 'ecmwf' && hasUpper) mapRunCache.delete([key, 'data_spatial', run].join('/'));
+  const sourceModel = async domain => {
+    if (key === 'ecmwf' && domain === 'surface' && !hasUpper) {
+      const meta = await openMetadata('data_spatial', specs.surface, run);
+      if (meta) return forecastPair(key, run, 'data_spatial', meta, null).surface;
+    }
+    const full = await getMapRun(key, run);
+    if (full[domain]) return full[domain];
+    throw new Error('この初期値のデータを取得できません。');
+  };
+  for (const [domain, spec] of Object.entries(specs)) {
+    const upper = domain === 'upper';
+    if (upper && !hasUpper) continue;
+    const native = upper ? times.filter(end => (Date.parse(end) - Date.parse(run)) % (spec.interval * HOUR) === 0) : times;
+    const model = {
+      run, grid: spec.grid, interval: spec.interval, layers: { revision: 3 },
+      frames: native.filter(end => upper || end !== run).map(end => ({ end })),
+    };
+    const archive = model.archive = {
+      source: 'data_spatial', spec, meta: { times: native }, prepared: true,
+      amountHours: end => amountHours(model, end, key),
+      reason: () => '',
+      frame: async (...args) => (await sourceModel(domain)).archive.frame(...args),
+    };
+    if (upper) model.levels = Object.fromEntries(spec.levels.map(level => [level, {}]));
+    else if (times.length > 1) {
+      model.rain_series = {};
+      if (mixedCadence(key)) archive.period = async field => (await sourceModel(domain)).archive.period(field);
+      else archive.rainSeries = async () => (await sourceModel(domain)).archive.rainSeries();
+    }
+    pair[domain] = model;
+  }
+  return pair;
+}
+
 export async function openHistory(key, { run, source = 'data_spatial' }, refresh = false) {
   const specs = SPEC[key];
   const mapKey = [key, source, run].join('/');
@@ -269,6 +312,13 @@ export async function openHistory(key, { run, source = 'data_spatial' }, refresh
     openMetadata(source, specs.surface, run), openMetadata(source, specs.upper, run),
   ]);
   if (key === 'ecmwf' && (!surfaceMeta || !upperMeta)) return {};
+  const pair = forecastPair(key, run, source, surfaceMeta, upperMeta);
+  if (refresh) await cached(mapRunCache, 8, mapKey, () => pair);
+  return pair;
+}
+
+function forecastPair(key, run, source, surfaceMeta, upperMeta) {
+  const specs = SPEC[key];
   if (key === 'gfs' && upperMeta?.variables.has('pressure_msl')) surfaceMeta?.variables.add('pressure_msl');
   const pair = {};
   for (const [domain, meta] of Object.entries({ surface: surfaceMeta, upper: upperMeta })) {
@@ -294,10 +344,10 @@ export async function openHistory(key, { run, source = 'data_spatial' }, refresh
       frame: (level, element, end) => archiveFrame(key, runModel, pair, level, element, end),
     };
     runModel.archive = archive;
-    const fullSurface = key !== 'gfs' || expectedTimes('gfs', run, false).length === meta.times.length;
-    if (!upper && fullSurface && meta.variables.has('precipitation') && meta.complete) {
+    if (!upper && meta.variables.has('precipitation') && (mixedCadence(key) || meta.complete)) {
       runModel.rain_series = {};
-      archive.rainSeries = () => rainSeries(key, runModel);
+      if (mixedCadence(key)) archive.period = (field) => mixedPeriod(key, runModel, field);
+      else archive.rainSeries = () => rainSeries(key, runModel);
     }
     pair[domain] = runModel;
   }
@@ -313,7 +363,6 @@ export async function openHistory(key, { run, source = 'data_spatial' }, refresh
     if (!pair.surface.archive.pwReason) pair.surface.pw_series = {};
   }
   if (key === 'gfs' && (pair.surface || pair.upper)) pair.missingData = gfsAvailability(run, pair);
-  if (refresh) await cached(mapRunCache, 8, mapKey, () => pair);
   return pair;
 }
 
@@ -343,22 +392,22 @@ function unavailable(model, level, element) {
   return '必要な配信データなし（' + missing.map((field) => variable(field, level)).join('、') + '）';
 }
 
-function sourceRead(request) {
+function sourceRead(request, signal) {
+  signal?.throwIfAborted();
   if (!worker) {
-    worker = new Worker(new URL('./om-codec/worker.js?v=upper-moisture', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./om-codec/worker.js?v=selected-period', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data: { id, fields, error } }) => {
       const pending = requests.get(id);
       if (!pending) return;
-      clearTimeout(pending.timer);
-      requests.delete(id);
+      pending.clear();
       if (error) pending.reject(new Error(error));
       else pending.resolve(fields);
     };
     worker.onerror = () => {
       worker.terminate();
       worker = undefined;
-      for (const { timer, reject } of requests.values()) {
-        clearTimeout(timer);
+      for (const { clear, reject } of requests.values()) {
+        clear();
         reject(new Error('OM decoder unavailable'));
       }
       requests.clear();
@@ -366,27 +415,37 @@ function sourceRead(request) {
   }
   return new Promise((resolve, reject) => {
     const id = ++requestId;
-    const timer = setTimeout(() => {
+    function clear() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       requests.delete(id);
-      reject(new Error('OM request timed out'));
-    }, 45000);
-    requests.set(id, { resolve, reject, timer });
+    }
+    function cancel(error) {
+      clear();
+      worker?.postMessage({ id, cancel: true });
+      reject(error);
+    }
+    const abort = () => cancel(signal.reason);
+    const timeout = typeof window === 'undefined' && request.ends?.length > 1 ? 240000 : 45000;
+    const timer = setTimeout(() => cancel(new Error('OM request timed out')), timeout);
+    requests.set(id, { resolve, reject, clear });
+    signal?.addEventListener('abort', abort, { once: true });
     worker.postMessage({ id, request });
   });
 }
 
-function readSource(model, names, ends, runBased, ranges, precipitationSeries = false) {
+function readSource(model, names, ends, runBased, ranges, precipitationSeries = false, signal) {
   const { source, spec, meta } = model.archive;
   const common = gridRequest(spec, model.run, ends, ranges);
   if (!runBased && source === 'data_spatial' && !spec.regional) {
     return sourceRead({ ...common, names, path: meta.path + '/' + validPath(ends[0]),
-      whole: spec.name.startsWith('jma_msm'), mode: 'spatial' });
+      whole: spec.name.startsWith('jma_msm'), mode: 'spatial' }, signal);
   }
   const folder = 'data_run/' + spec.name + '/' + runPath(model.run);
   return Promise.all(names.map((name) => sourceRead({
     ...common, names: [name], path: spec.regional ? meta.files[name] : folder + '/' + name + '.om',
     mode: precipitationSeries ? 'series' : 'run',
-  }))).then((results) => Object.assign({}, ...results));
+  }, signal))).then((results) => Object.assign({}, ...results));
 }
 
 async function pressureOnGfsSurface(run, source, ranges, ends, series) {
@@ -450,6 +509,9 @@ async function sourceGrid(key, model, names, ends, series = false, ranges, useTi
       Math.min(100, 100 * vapor(td) / vapor(raw.temperature_2m[i])));
   }
   if (pressure) raw.pressure_msl = pressure;
+  if (spec.name === 'ecmwf_ifs' && fields.has('pressure_msl')) {
+    raw.pressure_msl = raw.pressure_msl.map((pascals) => pascals / 100);
+  }
   for (const name of omega) {
     const level = Number(name.match(/_(\d+)hPa$/)[1]);
     const temperature = raw['temperature_' + level + 'hPa'];
@@ -836,6 +898,84 @@ function rainSeries(key, model) {
     }
     return { times: [model.run, ...ends], gridSize, rain };
   });
+}
+
+function mixedPeriod(key, model, field) {
+  const { run, grid, archive: { spec, source, meta } } = model;
+  const times = [run, ...model.frames.map(({ end }) => end)];
+  const expected = expectedTimes(key, run, false);
+  const gridSize = grid[4] * grid[5];
+  const [row, col] = spec.start;
+  const window = [[row, row + grid[5]], [col, col + grid[4]]];
+  const snow = field === 'snow_total';
+  const names = snow ? ['precipitation', 'temperature_2m'] : ['precipitation'];
+  const totalForRange = snow ? totalSnowfall : totalPrecipitation;
+
+  async function readRun(ends, signal) {
+    const series = source === 'data_run' ? meta : await openMetadata('data_run', spec, run);
+    if (!series || names.some((name) => !series.variables.has(name)) || ends.some((time) => !series.times.includes(time))) {
+      throw new Error('積算に必要な予報時刻のデータがありません。');
+    }
+    const runModel = { run, archive: { spec, source: 'data_run', meta: series } };
+    const reads = await Promise.allSettled(names.map((name) =>
+      readSource(runModel, [name], ends, true, window, name === 'precipitation', signal)));
+    const failed = reads.find((read) => read.status === 'rejected');
+    if (failed) throw failed.reason;
+    const raw = Object.assign({}, ...reads.map(({ value }) => value));
+    const packedRain = quantize(raw.precipitation, SURFACE.rain);
+    const rain = new Int16Array(packedRain.length);
+    for (let cell = 0; cell < gridSize; cell += 1) for (let i = 0; i < ends.length; i += 1) {
+      rain[i * gridSize + cell] = packedRain[cell * ends.length + i];
+    }
+    return { rain, temperature: snow ? quantize(raw.temperature_2m, SURFACE.temperature) : undefined };
+  }
+
+  return { times, async total(start, end, signal, onProgress) {
+    const nativeStart = expected.indexOf(times[start]);
+    const selected = times.slice(start + 1, end + 1);
+    if (nativeStart < 0 || !selected.length || selected.length !== end - start ||
+        selected.some((time, i) => time !== expected[nativeStart + i + 1])) {
+      throw new Error('選択した期間に配信データのない時刻があります。');
+    }
+    if (names.some((name) => !meta.variables.has(name))) {
+      throw new Error('積算に必要な地上の予報データがありません。');
+    }
+    const totals = snow ? new Float64Array(gridSize) : new Int32Array(gridSize);
+    const controller = new AbortController();
+    const reading = AbortSignal.any([signal, controller.signal]);
+    const chunkSize = source === 'data_spatial' ? 4 : 12;
+    try {
+      for (let offset = 0; offset < selected.length; offset += chunkSize) {
+        reading.throwIfAborted();
+        const ends = selected.slice(offset, offset + chunkSize);
+        if (source === 'data_spatial') {
+          const fields = await Promise.all(ends.map(async (time) => {
+            try {
+              const raw = await readSource(model, names, [time], false, window, false, reading);
+              return {
+                rain: quantize(raw.precipitation, SURFACE.rain),
+                temperature: snow ? quantize(raw.temperature_2m, SURFACE.temperature) : undefined,
+              };
+            } catch (error) {
+              reading.throwIfAborted();
+              if (!gridMissing(error)) throw error;
+              return readRun([time], reading);
+            }
+          }));
+          fields.forEach((values, i) => totalForRange({
+            ...values, gridSize, times: [times[start + offset + i], ends[i]],
+          }, 0, 1, totals));
+        } else {
+          const values = await readRun(ends, reading);
+          totalForRange({ ...values, gridSize, times: [times[start + offset], ...ends] }, 0, ends.length, totals);
+        }
+        onProgress?.(offset + ends.length, selected.length);
+      }
+      return snow ? Float32Array.from(totals) : totals;
+    } finally {
+      controller.abort();
+    }
+  } };
 }
 
 // Index maps use the same run and valid time from both grids.
@@ -1258,4 +1398,139 @@ async function water(key, { surface, upper }, end) {
   }
   if (!pw.some((value) => value !== MISSING)) throw new Error('No valid data cells');
   return { pw, grid: upper.grid };
+}
+
+// A finished run exposes all times for one variable in a single OM file.
+// Read each Japan window once. Missing pressure levels in a run archive still
+// come from the original spatial files for their exact native forecast hours.
+export async function regionalSeries(key, run, domains = ['surface', 'upper']) {
+  const datasets = new Map();
+  for (const domain of domains) {
+    const spec = SPEC[key][domain];
+    const meta = await openMetadata('data_run', spec, run);
+    if (!meta?.times.length) throw new Error('Forecast series unavailable for ' + domain);
+    const model = { run, grid: spec.grid, archive: { source: 'data_run', spec, meta } };
+    const names = domain === 'surface'
+      ? ['temperature', 'humidity', 'pressure', 'u', 'v', ...WEATHER_CLOUD_FIELDS, 'rain'].map(name => variable(name))
+      : analysisLevels(spec).flatMap(p => [...snowInputNames(p), ...([850,500].includes(p) ?
+        ['u', 'v', 'upper_humidity'].map(name => variable(name, p)) : [])]);
+    const cols = new Map();
+    datasets.set(domain, cols);
+    const usable = names.filter(name => meta.variables.has(name) || (key === 'gfs' && name === 'pressure_msl'));
+    const jobs = usable.map(name => [name]);
+    await batch(jobs, async group => {
+      let ends = group[0] === 'precipitation' ? meta.times.filter(t => t !== run) : meta.times;
+      const read = () => sourceGrid(key, model, group, ends, group[0] === 'precipitation', undefined, true);
+      const values = await read().catch(error => {
+        if (error.message.startsWith('Missing series times ')) {
+          const missing = new Set(JSON.parse(error.message.slice('Missing series times '.length)));
+          ends = ends.filter(t => !missing.has(Date.parse(t) / 1000));
+          if (!ends.length) return null;
+        }
+        return read();
+      }).catch(error => {
+        throw new Error(group.join('/') + ': ' + error.message);
+      });
+      if (!values) return;
+      for (const name of group) cols.set(name, { ends, values: values[name] });
+    });
+  }
+  return async (model, names, end) => {
+    const cols = datasets.get(model.archive.spec.levels ? 'upper' : 'surface');
+    const times = weatherTimes(key, model, end);
+    if (!times.length) throw new Error('Invalid forecast time');
+    const remaining = names.filter(name => !cols?.has(name) || times.some(t => !cols.get(name).ends.includes(t)));
+    let fields = {};
+    const spatial = remaining.slice();
+    while (spatial.length) {
+      try {
+        fields = await weatherGrid(key, model, spatial, end);
+        break;
+      } catch (error) {
+        // GFS advertises the run's cloud fields even when the analysis
+        // instant has none. Preserve that gap without dropping the whole run.
+        const missing = /^Missing variable (cloud_cover(?:_low|_mid|_high)?|vertical_velocity_\d+hPa)$/.exec(error.message)?.[1];
+        if (key !== 'gfs' || end !== run || !spatial.includes(missing)) throw error;
+        spatial.splice(spatial.indexOf(missing), 1);
+      }
+    }
+    const size = model.grid[4] * model.grid[5];
+    for (const name of names) {
+      if (remaining.includes(name)) continue;
+      const { ends, values } = cols.get(name);
+      const indices = times.map(t => ends.indexOf(t));
+      if (indices.includes(-1) || values.length !== size * ends.length) throw new Error('Misaligned series: ' + name);
+      const slice = at => {
+        const frame = new Float32Array(size);
+        for (let i = 0, n = at; i < size; i++, n += ends.length) frame[i] = values[n];
+        return frame;
+      };
+      fields[name] = indices.length === 1 ? slice(indices[0]) : interpolateGrid(slice(indices[0]), slice(indices[1]),
+        (Date.parse(end) - Date.parse(times[0])) / (Date.parse(times[1]) - Date.parse(times[0])));
+    }
+    return fields;
+  };
+}
+
+// The offline Pages builder must use the same native grids, units, interpolation
+// and snow inputs as the interactive layer and point readers.
+export async function regionalInputs(key, run, end, mode = 'map', readSeries) {
+  const groundOnly = mode === 'period' || mode === 'surface';
+  let surface, upper;
+  // A new EC surface run can be packed before that cycle's upper files exist.
+  if (groundOnly && key === 'ecmwf') {
+    const spec = SPEC[key].surface;
+    const source = modeFor(Date.parse(run), Date.now());
+    const meta = await openMetadata(source, spec, run);
+    if (meta) surface = { run, grid: spec.grid, archive: { source, spec, meta } };
+  } else {
+    ({ surface, upper } = await getMapRun(key, run));
+  }
+  if (!surface?.archive.meta.times.includes(end) || (!groundOnly && !upper)) throw new Error('Missing forecast frame');
+  const fields = mode === 'period' ? ['rain', 'temperature']
+    : ['temperature', 'humidity', 'pressure', 'u', 'v', ...WEATHER_CLOUD_FIELDS, ...(run === end ? [] : ['rain'])];
+  const read = async (model, names) => {
+    const available = names.filter(name => model.archive.meta.variables.has(name));
+    let values;
+    try {
+      values = await (readSeries ? readSeries(model, available, end) : weatherGrid(key, model, available, end));
+    } catch (error) {
+      if (key !== 'gfs' || end !== run || model !== surface || !/^Missing variable cloud_cover/.test(error.message)) throw error;
+      values = await weatherGrid(key, model, available.filter(name => !name.startsWith('cloud_cover')), end);
+    }
+    if (!values) throw new Error('Missing forecast inputs');
+    return values;
+  };
+  const raw = await read(surface, fields.map(field => variable(field)));
+  const ground = {};
+  for (const field of fields) {
+    const values = raw[variable(field)];
+    if (values) ground[field] = quantize(values, SURFACE[field]);
+  }
+  if (!ground.temperature || (run !== end && !ground.rain) ||
+      Object.values(ground).some(values => !values.some(value => value !== MISSING))) throw new Error('Invalid ground inputs');
+  const result = { key, run, end, grid: surface.grid, upperGrid: SPEC[key].upper.grid, ground, air: {} };
+  if (groundOnly) return result;
+  const levels = snowLevels(upper);
+  if (!LEVELS.every(p => levels.includes(p))) throw new Error('Incomplete snow profile');
+  const native = upper.archive.meta.times.includes(end);
+  const names = new Set(levels.flatMap(snowInputNames));
+  for (const p of levels) {
+    if (p === 500 || p === 850) for (const field of ['u', 'v', 'upper_humidity']) names.add(variable(field, p));
+  }
+  const air = await read(upper, [...names]);
+  if (run !== end) Object.assign(ground, calculateUpperSnow({
+    grid: surface.grid, upperGrid: upper.grid, air, levels,
+    elevation: await terrainElevation(key, surface.grid), heightFactor: UPPER.height[4],
+    rain: ground.rain, temperature: ground.temperature,
+  }));
+  for (const p of levels) {
+    if (p < 100) continue;
+    for (const [field, format] of Object.entries(UPPER)) {
+      const values = air[variable(field, p)];
+      if (values) result.air[field + '_' + p] = quantize(values, format);
+    }
+  }
+  result.native = native;
+  return result;
 }

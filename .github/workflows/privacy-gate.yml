@@ -5,7 +5,7 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: '11,26,41,56 * * * *'
+    - cron: '2-57/5 * * * *'
   workflow_dispatch:
     inputs:
       safety_failure_test:
@@ -46,73 +46,64 @@ jobs:
   build-pages-artifact:
     needs: verify-public-surface
     runs-on: ubuntu-24.04
-    timeout-minutes: 36
+    timeout-minutes: 48
     permissions:
       contents: read
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     outputs:
       publish: ${{ steps.build.outputs.publish }}
+      more: ${{ steps.build.outputs.more }}
+      snapshot: ${{ steps.build.outputs.snapshot }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Test forecast and distribution contracts
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Check forecast and prepared map contracts
         run: |
-          if ! python3 -B scripts/test_release.py >/dev/null 2>&1; then
-            echo 'Forecast release checks failed' >&2
-            exit 1
-          fi
-      - name: Build and verify the current forecast
-        id: build
+          python3 -B scripts/test_release.py
+          node scripts/test-prepared.mjs
+      - name: Check new initializations and native forecast hours
+        id: plan
         if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
-        env:
-          RELEASE_SHA: ${{ github.sha }}
         run: |
-          if ! python3.12 -m venv "$RUNNER_TEMP/weather-runtime" >/dev/null 2>&1 ||
-             ! "$RUNNER_TEMP/weather-runtime/bin/python" -m pip --disable-pip-version-check --no-cache-dir install --require-hashes --no-deps --only-binary=:all: -r scripts/requirements.txt >/dev/null 2>&1; then
-            echo 'Verified runtime installation failed' >&2
-            exit 1
-          fi
+          mkdir -p "$RUNNER_TEMP/maps"
+          python3 -B scripts/update_maps.py plan "$RUNNER_TEMP/maps" "$GITHUB_SHA"
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: steps.plan.outputs.changed == 'true'
+        with:
+          path: ${{ runner.temp }}/maps/stored
+          key: maps-v1-${{ steps.plan.outputs.previous }}
+      - name: Build and check the selected model frames
+        id: build
+        if: steps.plan.outputs.changed == 'true'
+        run: |
+          python3.12 -m venv "$RUNNER_TEMP/weather-runtime"
           python="$RUNNER_TEMP/weather-runtime/bin/python"
-          ifs_run="$("$python" -B scripts/ifs_upper.py --check-update)" || ifs_run=''
-          force=()
-          if [ -n "$ifs_run" ]; then force=(--force); fi
-          if ! "$python" -B scripts/forecast.py --output "$RUNNER_TEMP/forecast.json" --commit "$RELEASE_SHA" "${force[@]}"; then
-            echo 'Forecast verification failed' >&2
-            exit 1
+          "$python" -m pip --disable-pip-version-check --no-cache-dir install --require-hashes --no-deps --only-binary=:all: -r scripts/requirements.txt >/dev/null
+          if ! ldconfig -p | awk '$1 == "libaec.so.0" { found=1 } END { exit !found }'; then
+            sudo apt-get -qq update && sudo apt-get -qq install -y libaec0
           fi
-          if [ ! -f "$RUNNER_TEMP/forecast.json" ]; then
-            echo 'No newer complete release'
-            echo 'publish=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ -n "$ifs_run" ]; then
-            if ! ldconfig -p | awk '$1 == "libaec.so.0" { found=1 } END { exit !found }'; then
-              sudo apt-get -qq update && sudo apt-get -qq install -y libaec0
-            fi
-            if ! "$python" -B scripts/ifs_upper.py --run "$ifs_run" --output "$RUNNER_TEMP" >/dev/null 2>&1; then
-              echo 'New ECMWF upper-air data was not ready; keeping the previously verified dataset'
-              "$python" -B scripts/ifs_upper.py --keep-published --output "$RUNNER_TEMP"
-            fi
-          else
-            "$python" -B scripts/ifs_upper.py --keep-published --output "$RUNNER_TEMP"
-          fi
-          if ! "$python" -B scripts/package_pages.py "$RUNNER_TEMP/forecast.json" "$RUNNER_TEMP/artifact.tar" "$RELEASE_SHA"; then
-            echo 'Pages artifact verification failed' >&2
-            exit 1
-          fi
-          echo 'publish=true' >> "$GITHUB_OUTPUT"
+          "$python" -B scripts/update_maps.py first "$RUNNER_TEMP/maps" "$GITHUB_SHA"
       - name: Upload only the verified Pages archive
-        if: ${{ steps.build.outputs.publish == 'true' }}
+        if: steps.build.outputs.publish == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: pages-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/artifact.tar
+          name: pages-first-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/maps/artifact.tar
           if-no-files-found: error
           retention-days: 1
-          compression-level: 6
+          compression-level: 1
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: steps.build.outputs.publish == 'true'
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/maps/stored
+          key: maps-v1-${{ steps.build.outputs.snapshot }}
 
   deploy-pages:
     needs: [verify-public-surface, build-pages-artifact]
@@ -138,4 +129,92 @@ jobs:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
         with:
-          artifact_name: pages-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact_name: pages-first-${{ github.run_id }}-${{ github.run_attempt }}
+
+  build-remaining:
+    needs: [verify-public-surface, build-pages-artifact, deploy-pages]
+    if: >-
+      ${{ !cancelled() && needs.verify-public-surface.result == 'success' &&
+          needs.build-pages-artifact.result == 'success' &&
+          (needs.deploy-pages.result == 'success' || needs.build-pages-artifact.outputs.publish != 'true') &&
+          needs.build-pages-artifact.outputs.more == 'true' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    permissions:
+      contents: read
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PREVIOUS_SNAPSHOT: ${{ needs.build-pages-artifact.outputs.snapshot }}
+    outputs:
+      publish: ${{ steps.build.outputs.publish }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Check new initializations and native forecast hours
+        id: plan
+        if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/maps"
+          python3 -B scripts/update_maps.py plan "$RUNNER_TEMP/maps" "$GITHUB_SHA"
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: steps.plan.outputs.changed == 'true'
+        with:
+          path: ${{ runner.temp }}/maps/stored
+          key: maps-v1-${{ steps.plan.outputs.previous }}
+      - name: Build and check the selected model frames
+        id: build
+        if: steps.plan.outputs.changed == 'true'
+        run: |
+          python3.12 -m venv "$RUNNER_TEMP/weather-runtime"
+          python="$RUNNER_TEMP/weather-runtime/bin/python"
+          "$python" -m pip --disable-pip-version-check --no-cache-dir install --require-hashes --no-deps --only-binary=:all: -r scripts/requirements.txt >/dev/null
+          if ! ldconfig -p | awk '$1 == "libaec.so.0" { found=1 } END { exit !found }'; then
+            sudo apt-get -qq update && sudo apt-get -qq install -y libaec0
+          fi
+          "$python" -B scripts/update_maps.py finish "$RUNNER_TEMP/maps" "$GITHUB_SHA"
+      - name: Upload only the verified Pages archive
+        if: steps.build.outputs.publish == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: pages-finish-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/maps/artifact.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: steps.build.outputs.publish == 'true'
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/maps/stored
+          key: maps-v1-${{ steps.build.outputs.snapshot }}
+
+  deploy-remaining:
+    needs: [verify-public-surface, build-remaining]
+    if: ${{ !cancelled() && needs.build-remaining.result == 'success' && !github.event.repository.private && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build-remaining.outputs.publish == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Require the current main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          current_sha="$(gh api "repos/$REPOSITORY/branches/main" --jq '.commit.sha')"
+          test "$current_sha" = "$EXPECTED_SHA"
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+        with:
+          artifact_name: pages-finish-${{ github.run_id }}-${{ github.run_attempt }}
