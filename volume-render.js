@@ -4,7 +4,7 @@ import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
 import { gradientDirections } from './volume-clouds.js?v=cloud-profiles-v22';
 import { camera } from './volume-ground-cpu.js?v=cloud-steady-v15';
 import { horizontalThreshold, windStride } from './volume-wind-colors.js?v=wind-vertical-v29';
-import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, windNode, windStep } from './volume-data.js?v=wind-trails-v26';
+import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, kmLongitude, rainSource, windNode, windStep } from './volume-data.js?v=wind-trails-v26';
 
 const stationNear=120, stationFar=1400, stationShrink=.40;
 
@@ -1195,6 +1195,53 @@ function windDiscShare(r) {
   return 1-f*(1.5-.5*f*f);
 }
 
+// A short Hermite arc through two consecutive samples of a single tracer.
+// Tangents use model seconds (negative towards the tail), km horizontally
+// and metres vertically. Exaggeration only affects the subdivision decision.
+function windArc(grid,layer,a,b,evolve,scale,view) {
+  const dt=b.time-a.time;
+  if (!(dt<0) || (a.u===b.u && a.v===b.v && a.w===b.w)) return null;
+  const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
+  const length2=dx*dx+dy*dy+dz*dz*scale*scale;
+  if (!(length2>0)) return null;
+  const range2=Math.max(a.x*a.x+a.y*a.y+((a.z-view.focusHeight)*scale)**2,
+    view.radius**2*(view.mode==='eye' ? .0025 : 1));
+  // Screen error estimate for a 600 CSS pixel high viewport. A short or
+  // straight chord needs no extra vertices, even when the wind accelerates.
+  const tolerance=range2*(.22/(300*view.lens))**2;
+  if (length2<4*tolerance) return null;
+  // Reject subpixel bends before doing latitude corrections or sampling
+  // the weather field. A constant acceleration displaces the midpoint by
+  // one eighth of the velocity change times the elapsed model seconds.
+  const change=((a.u-b.u)**2+(a.v-b.v)**2)*1e-6+(layer ? 0 : ((a.w-b.w)*scale)**2);
+  if (change*dt*dt<32*tolerance) return null;
+  const ax=a.u*dt*.001*grid.kx/kmLongitude(grid.lat+a.y/KM_LAT);
+  const bx=b.u*dt*.001*grid.kx/kmLongitude(grid.lat+b.y/KM_LAT);
+  const ay=a.v*dt*.001,by=b.v*dt*.001;
+  const az=layer ? dz : a.w*dt,bz=layer ? dz : b.w*dt;
+  const aa=ax*ax+ay*ay+(az*scale)**2,bb=bx*bx+by*by+(bz*scale)**2;
+  const ad=ax*dx+ay*dy+az*dz*scale*scale,bd=bx*dx+by*dy+bz*dz*scale*scale;
+  // Limit both handles to half the chord. Do not introduce loops at a
+  // reversal or a stagnation point.
+  if (ad<=0 || bd<=0) return null;
+  const error=Math.max(aa-ad*ad/length2,bb-bd*bd/length2)/16;
+  if (error<=tolerance) return null;
+  const sa=Math.min(1,1.5*Math.sqrt(length2/aa)),sb=Math.min(1,1.5*Math.sqrt(length2/bb));
+  const n=error>144*tolerance ? 10 : error>36*tolerance ? 7 : error>9*tolerance ? 5 : error>3*tolerance ? 4 : 3;
+  const arc=new Float32Array((n+1)*3);
+  arc[0]=a.x; arc[1]=a.y; arc[2]=a.z;
+  arc[n*3]=b.x; arc[n*3+1]=b.y; arc[n*3+2]=b.z;
+  for (let j=1;j<n;j++) {
+    const t=j/n, u=1-t, h=t*t*(3-2*t), left=sa*u*u*t, right=sb*u*t*t;
+    const x=a.x+dx*h+ax*left-bx*right, y=a.y+dy*h+ay*left-by*right;
+    const z=a.z+dz*h+az*left-bz*right;
+    const sample=windNode(grid,layer,x,y,z,a.time+t*dt,evolve);
+    if (!sample) return false;
+    arc[j*3]=x; arc[j*3+1]=y; arc[j*3+2]=sample.z;
+  }
+  return arc;
+}
+
 // One population in geographic space, shared by all terrain bands. Samples
 // behind a tip expire individually. The tip has no lifetime or wrap phase.
 export function windGeometry(grid, style, levels, view, previous=null) {
@@ -1442,9 +1489,27 @@ export function windGeometry(grid, style, levels, view, previous=null) {
   }
 
   previous=null;
-  const lines=new Float32Array(count*maxHistory*2*windStride);
+  let lines=new Float32Array(count*maxHistory*2*windStride);
   const motion=new Float32Array(count*windStride);
   let l=0,m=0,visible,previousPose;
+  // A sample may survive a recenter or a change of vertical exaggeration.
+  // Invalidate its display arc without retaining any older particle nodes.
+  const frame={};
+  function arcFor(g,a,b) {
+    if (a.arcFrame!==frame || a.arcEnd!==b.time) {
+      a.arcFrame=frame;
+      a.arcEnd=b.time;
+      a.arc=windArc(grid,g.layer,a,b,evolve,scale,view);
+    }
+    return a.arc;
+  }
+  function positionOnArc(buffer,i,arc,t) {
+    const n=arc.length/3-1, k=Math.min(n-1,Math.floor(t*n)), f=t*n-k;
+    for (let j=0;j<3;j++) {
+      const at=k*3+j;
+      buffer[i+j]=arc[at]+(arc[at+3]-arc[at])*f;
+    }
+  }
   function put(buffer,i,a,age,g,opacity,b=a,f=0) {
     buffer[i]=a.x+(b.x-a.x)*f;
     buffer[i+1]=a.y+(b.y-a.y)*f;
@@ -1482,29 +1547,58 @@ export function windGeometry(grid, style, levels, view, previous=null) {
     const taper=g.radial ? g.radial*smoothWind((Math.sqrt(x*x+y*y)/g.radius-.38)/.87) : 0;
     const opacity=merge*smoothWind((elapsed-p.born)/.65)*
       (1-taper)*(1-smoothWind((distance/g.radius-1)*4))*(b ? 1 : 1-smoothWind(age));
+    if (p.back) extend(g,p,2);
+    const show=!visible || visible(a,b,history);
+    // Distant trails viewed end-on can bend sharply on the screen too.
+    // Test projected error across the visible field, including the horizon.
+    const front=(show || style.verticalFlow) && b && f>0 ? arcFor(g,b,a) : null;
     if (b) {
       put(motion,m,a,0,g,opacity,b,f);
+      if (front) positionOnArc(motion,m,front,1-f);
       motion[m+3]=Number.isFinite(motion[m+9]) ? 0 : 1;
       m+=windStride;
     }
-    if (p.back) extend(g,p,2);
-    if (visible && !visible(a,b,history)) return true;
+    if (!show) return true;
     const tip=b ? a.trail+(b.trail-a.trail)*f : a.trail;
     const fade=b ? 0 : age;
     // At regional scale many levels overlap. Keep the coloured tips
     // crisp while letting the terrain and the other levels show through.
     const lineOpacity=compare ? opacity : opacity*(1-.19*smoothWind(view.radius/400));
-    let last=a,head=true;
-    for (let j=history[0]===a ? 0 : -1;j<history.length;j++) {
+    let last=a;
+    for (let j=b && f>0 ? -1 : 0;j<history.length;j++) {
       const node=j<0 ? a : history[j];
-      if (head && node===a && f===0) continue;
-      if (head) put(lines,l,a,fade,g,lineOpacity,b ?? a,f);
-      else put(lines,l,last,fade+(tip-last.trail)/g.length,g,lineOpacity);
+      if (j>=0 && node===last) continue;
+      const from=j<0 ? b : last;
+      const arc=j<0 ? front : arcFor(g,from,node);
+      if (arc===false) break;
+      const pieces=arc ? arc.length/3-1 : 1;
+      const start=j<0 ? 1-f : 0;
+      const first=arc ? Math.min(pieces,Math.floor(start*pieces)+1) : 1;
+      const end=l+(pieces-first+1)*2*windStride;
+      if (end>lines.length) {
+        const larger=new Float32Array(Math.max(end,Math.ceil(lines.length*1.25)));
+        larger.set(lines);
+        lines=larger;
+      }
+      const head=j<0 ? fade : fade+(tip-from.trail)/g.length;
       const tail=fade+(tip-node.trail)/g.length;
+      if (j<0) put(lines,l,a,head,g,lineOpacity,b,f);
+      else put(lines,l,from,head,g,lineOpacity);
+      if (arc) {
+        if (j<0) positionOnArc(lines,l,arc,start);
+        for (let k=first;k<pieces;k++) {
+          const t=k/pieces, at=l+windStride;
+          const age=fade+(tip-from.trail+(from.trail-node.trail)*t)/g.length;
+          put(lines,at,from,age,g,lineOpacity,node,t);
+          lines[at]=arc[3*k]; lines[at+1]=arc[3*k+1]; lines[at+2]=arc[3*k+2];
+          l+=2*windStride;
+          lines.copyWithin(l,at,at+windStride);
+        }
+      }
       put(lines,l+windStride,node,tail,g,lineOpacity);
       l+=2*windStride;
       if (tail>=1) break;
-      last=node; head=false;
+      last=node;
     }
     return true;
   }
