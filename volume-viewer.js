@@ -1,12 +1,12 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-profiles-v22';
-import { canvasGraphics } from './volume-canvas.js?v=wind-vertical-v29';
+import { canvasGraphics } from './volume-canvas.js?v=wind-range-v31';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=3d-ground-options';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=wind-trails-v26';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-vertical-v29';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-range-v31';
 import { createWindColors, horizontalThreshold, tipDefaults, windStride } from './volume-wind-colors.js?v=wind-vertical-v29';
 
 const phases = elementScale('precipitation_phase');

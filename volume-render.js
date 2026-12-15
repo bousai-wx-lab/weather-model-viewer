@@ -1088,6 +1088,15 @@ function windVisibility(grid,pose,aspect) {
   };
 }
 
+// Mix overlapping footprints so the ground density of tracers falls like
+// (1 + r²)^(-3/2), the solid angle of a patch at horizontal range r in
+// units of layer depth. Integrating the disc weights up to r gives this
+// cumulative share. Unlike disjoint belts, no release edge spans the sky.
+function windDiscShare(r) {
+  const f=1/Math.sqrt(1+r*r);
+  return 1-f*(1.5-.5*f*f);
+}
+
 // One population in geographic space, shared by all terrain bands. Samples
 // behind a tip expire individually. The tip has no lifetime or wrap phase.
 export function windGeometry(grid, style, levels, view, previous=null) {
@@ -1098,6 +1107,7 @@ export function windGeometry(grid, style, levels, view, previous=null) {
   if (immersed) strata.push('eye');
   const [west,south,east,north]=grid.windBounds;
   const limit=grid.step*(grid.ny-1)/2, scale=view.exaggeration/1000;
+  const reach=Math.min(limit,Math.max(-west,-south,east,north));
   const budget=compare ? 7400/Math.max(1,strata.length) :
     immersed ? Math.min(285,5000/strata.length) : 285;
   const groups=new Map(), seeded=new Map();
@@ -1280,21 +1290,33 @@ export function windGeometry(grid, style, levels, view, previous=null) {
     const span=Math.hypot(near,depth*Math.max(1,view.aspect)*1.12/view.lens);
     const index=levels.indexOf(stratum);
     const key=eye ? 1 : stratum==='10m' ? 2 : stratum;
-    let inner=0, ring=0;
-    // Keep the same volume when turning. Surround the column seen looking
-    // straight up/down with a populated belt for oblique lines of sight.
-    for (let radius=Math.min(span,limit);radius>inner;radius=Math.min(limit,radius*(immersed && !ring ? 2.8 : 4)),ring++) {
-      if (inner>=Math.max(-west,-south,east,north)) break;
+    // Keep the same geographic population when looking around. Overlap
+    // scales in flight, keeping the local eye sample and map view separate.
+    const graded=view.mode==='eye' && !eye;
+    const growth=graded ? 1.7 : 4;
+    const regional=graded ? smoothWind(span/reach) : 0;
+    let inner=0, ring=0, cumulative=0;
+    for (let radius=Math.min(span,limit);radius>inner && inner<reach;radius=Math.min(limit,radius*growth),ring++) {
       const x0=Math.max(-radius,west),y0=Math.max(-radius,south);
       const x1=Math.min(radius,east),y1=Math.min(radius,north);
       if (x1<=x0 || y1<=y0) { inner=radius; continue; }
       const id=stratum+'/'+ring;
       const old=carry && previous.groups.get(id);
       const rand=old?.rand ?? randomSource(618937+Math.imul(key,2654435761)+Math.imul(ring,2246822519));
-      const weight=!ring ? 1 : immersed && ring===1 ? 1.25 : .15/(1+.4*ring);
+      let weight=ring ? .15/(1+.4*ring) : 1;
+      if (graded) {
+        // Divide the per-level budget by apparent area. Ease down to a
+        // single sample of the domain as it fits inside the first footprint.
+        const next=windDiscShare(radius*Math.sqrt(growth)/span);
+        const fraction=ring ? smoothWind((reach-inner)/(radius-inner)) : 1;
+        weight=(next-cumulative)*(compare ? 1.35 : 2.55)*fraction*(1-regional);
+        if (!ring) weight+=regional;
+        cumulative=next;
+      }
       const target=Math.ceil((eye ? 180 : budget*share*weight)*style.density);
       const exposure=Math.min(surfaceOnly ? 8900 : 4500,Math.max(.1,radius*(surfaceOnly ? 7.5 : compare ? 5.2 : 3.6)));
-      const g={eye,layer,stratum,above:levels[index+1],below:levels[index-1],inner,radius,
+      const g={eye,layer,stratum,above:levels[index+1],below:levels[index-1],inner:graded ? 0 : inner,radius,
+        radial:graded ? 1-regional : 0,
         x0,y0,x1,y1,target,rand,exposure,interval:exposure/6,particles:[],
         length:exposure*(surfaceOnly ? .49 : 1),check:elapsed+rand()*.5};
       retain(g,old);
@@ -1306,7 +1328,7 @@ export function windGeometry(grid, style, levels, view, previous=null) {
         for (let n=0;n<cols*rows && g.particles.length<target;n++) {
           const x=x0+(n%cols+rand())/cols*(x1-x0);
           const y=y0+(Math.floor(n/cols)+rand())/rows*(y1-y0);
-          if (Math.max(Math.abs(x),Math.abs(y))<inner) continue;
+          if (Math.max(Math.abs(x),Math.abs(y))<g.inner) continue;
           const a=seed(g,x,y);
           if (a) g.particles.push(start(g,a,!fadeIn));
         }
@@ -1355,9 +1377,13 @@ export function windGeometry(grid, style, levels, view, previous=null) {
     const f=b ? (time-a.time)/(b.time-a.time) : 0;
     // Continue moving across the margin into the next footprint. Only
     // actual missing wind / terrain / domain limits stop the moving tip.
-    const distance=Math.max(Math.abs(b ? a.x+(b.x-a.x)*f : a.x),Math.abs(b ? a.y+(b.y-a.y)*f : a.y));
+    const x=b ? a.x+(b.x-a.x)*f : a.x, y=b ? a.y+(b.y-a.y)*f : a.y;
+    const distance=Math.max(Math.abs(x),Math.abs(y));
+    // Fade the entire moving trail with its head. Adjacent scales overlap
+    // well before the edge of the sampling square, in every direction.
+    const taper=g.radial ? g.radial*smoothWind((Math.sqrt(x*x+y*y)/g.radius-.38)/.87) : 0;
     const opacity=merge*smoothWind((elapsed-p.born)/.65)*
-      (1-smoothWind((distance/g.radius-1)*4))*(b ? 1 : 1-smoothWind(age));
+      (1-taper)*(1-smoothWind((distance/g.radius-1)*4))*(b ? 1 : 1-smoothWind(age));
     if (b) {
       put(motion,m,a,0,g,opacity,b,f);
       motion[m+3]=Number.isFinite(motion[m+9]) ? 0 : 1;
