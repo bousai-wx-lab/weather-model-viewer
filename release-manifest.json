@@ -117,8 +117,8 @@
     },
     {
       "path": "layer-stack.js",
-      "bytes": 52935,
-      "sha256": "5dd230f2cdf8c4b0fc8d67efa448812485681db710516ba68fc40fc593907c29",
+      "bytes": 53179,
+      "sha256": "056623987cfaa69b7050e75632e63def29f6028622b0c1ae744fa1390d3032e7",
       "mime_type": "text/javascript"
     },
     {
@@ -225,8 +225,8 @@
     },
     {
       "path": "scripts/prepare-latest.mjs",
-      "bytes": 5146,
-      "sha256": "8e35940492f4cbd7dd961a515dea88d138ba06424c4095812b42465dfa6782e9",
+      "bytes": 5342,
+      "sha256": "fc745a4419d6bee78fb502c48b54f6cf2408f5f4da4e8e8f44368fd2003955ef",
       "mime_type": "text/javascript"
     },
     {
@@ -249,14 +249,14 @@
     },
     {
       "path": "scripts/test_release.py",
-      "bytes": 23175,
-      "sha256": "3342cf7651e74c5c629e6de1ad0f90b2f1f07ae6364254ba5f914902db56fa63",
+      "bytes": 23610,
+      "sha256": "be8d63fed95c11ee6cf02389adb6d7bc03d05a691af6ac623fe55674c07d2ed6",
       "mime_type": "text/x-python"
     },
     {
       "path": "scripts/update_maps.py",
-      "bytes": 13589,
-      "sha256": "ee883689048b56cb103683ac37daf44e8e2034d43b2a87ac8dcc922dd46c174f",
+      "bytes": 14923,
+      "sha256": "3566c5798522d3112f52985a9ef69e3c9ea3a6069e26f179e3e73aabdf905565",
       "mime_type": "text/x-python"
     },
     {

@@ -105,7 +105,8 @@ def candidate(key, now):
 
 def read_release(expected=None):
     for i in range(12):
-        raw = fetch(PUBLISHED + '/release.json' + (f'?snapshot={expected}-{i}' if expected else ''), 500_000)
+        revision = f'{expected}-{i}' if expected else str(int(time.time() // 60))
+        raw = fetch(PUBLISHED + '/release.json?snapshot=' + revision, 500_000)
         if not expected or sha256(raw).hexdigest() == expected:
             return raw
         time.sleep(5)
@@ -206,6 +207,12 @@ def keep_forecast(store, target, files):
     (target / 'forecast.json').write_bytes(raw)
 
 
+def advances(old, latest):
+    times = old['times']
+    return bool(latest and latest['run'] == old['run'] and len(latest['times']) > len(times)
+                and latest['times'][:len(times)] == times)
+
+
 def build(root, commit, phase):
     store, target = root / 'stored', root / 'snapshot'
     target.mkdir()
@@ -238,6 +245,16 @@ def build(root, commit, phase):
         reused = ifs_upper.copy_previous(manifest, files, target, store)
         print('Reused verified ECMWF upper-air bytes', reused)
 
+    def extract(key, wave):
+        cmd = ['node', '--max-old-space-size=4096', 'scripts/prepare-latest.mjs',
+               key, str(target), str(root / 'plan.json'), wave]
+        try:
+            status = subprocess.run(cmd, timeout=105 if wave == 'first' else 1800)
+            if status.returncode:
+                print(key, 'preparation incomplete; serving verified frames only')
+        except subprocess.TimeoutExpired:
+            print(key, 'preparation timed out; retaining checkpoint')
+
     def prepare(key):
         source = models.get(key)
         copy_frames(store, target, files, key, source and source['run'])
@@ -245,21 +262,35 @@ def build(root, commit, phase):
             return
         if key == 'ecmwf':
             atmosphere.result()
-        cmd = ['node', '--max-old-space-size=4096', 'scripts/prepare-latest.mjs',
-               key, str(target), str(root / 'plan.json'), phase]
-        try:
-            status = subprocess.run(cmd, timeout=180 if phase == 'first' else 1800)
-            if status.returncode:
-                print(key, 'preparation incomplete; serving verified frames only')
-        except subprocess.TimeoutExpired:
-            print(key, 'preparation timed out; retaining checkpoint')
+        extract(key, phase)
 
+    started = time.monotonic()
     with ThreadPoolExecutor(max_workers=6) as pool:
         atmosphere = pool.submit(regional)
         ordinary = pool.submit(base)
         list(pool.map(prepare, DATASETS))
         ordinary.result()
         atmosphere.result()
+        # A long upper-air conversion can overlap further arrivals on another
+        # feed. Extend only the same initialization and keep prior frames.
+        if phase == 'finish' and time.monotonic() - started >= 90:
+            checks = {k: pool.submit(candidate, k, datetime.now(timezone.utc))
+                      for k, m in models.items() if not m['complete']}
+            extended = []
+            for key, task in checks.items():
+                try:
+                    latest = task.result()
+                except RETRYABLE:
+                    continue
+                old = models[key]
+                if not advances(old, latest):
+                    continue
+                print(key, 'additional native times', len(latest['times']) - len(old['times']))
+                old.update(latest)
+                extended.append(key)
+            if extended:
+                save(root / 'plan.json', config)
+                list(pool.map(lambda k: extract(k, 'first'), extended))
     payload = json.loads(forecast.read_bytes())
     regional_run = json.loads((target / 'ifs-upper.json').read_bytes())['run']
     more = config['regional'] > regional_run or config['refresh']

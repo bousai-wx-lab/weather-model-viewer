@@ -21,6 +21,14 @@ from privacy_gate import ROOT, scan_text
 
 
 class ArrivalTests(unittest.TestCase):
+    def test_extend_only_the_identical_cycle_and_prefix(self):
+        from update_maps import advances
+        old = dict(run='2026-12-16T00:00Z', times=['a', 'b'])
+        self.assertTrue(advances(old, dict(old, times=['a', 'b', 'c'])))
+        for other in [None, old, dict(old, times=['a', 'c', 'd']),
+                      dict(run='2026-12-16T06:00Z', times=['a', 'b', 'c'])]:
+            self.assertFalse(advances(old, other))
+
     def test_first_gap_and_upper_brackets(self):
         from update_maps import paired_times
         run = instant('2026-12-15T12:00Z')

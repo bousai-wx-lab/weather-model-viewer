@@ -28,9 +28,11 @@ function report(event, info = {}) {
   console.log(JSON.stringify({ key, event, seconds: Math.round((performance.now() - start) / 1000), requests, bytes, ...info }));
 }
 const lead = t => (Date.parse(t) - Date.parse(run)) / 3600000;
-const missing = times.filter(end => !model.frames[end]?.[upper ? 'upper' : 'surface']);
+const queue = times.filter(end => !model.frames[end]?.[upper ? 'upper' : 'surface']);
 const first = phase === 'first';
-const queue = first ? missing.slice(0, key === 'gsm' ? 3 : 7) : missing;
+// Let short runs finish in the first deployment while long ones keep
+// checkpointing. Include completed frames up to a time budget, not an FT cap.
+const firstBudget = 45000;
 if (!queue.length) process.exit(0);
 installReader(directory);
 const transport = globalThis.fetch;
@@ -64,7 +66,7 @@ globalThis.fetch = async (input, options) => {
 
 report('begin', { run, hours: queue.length, upper });
 let series;
-if (!first && complete && key !== 'msm' && queue.length > 6) {
+if ((!first || key === 'gsm') && complete && key !== 'msm' && queue.length > 6) {
   // Prefer one regional extraction per variable. Newly arriving runs may
   // have spatial objects before a matching series; keep the spatial route.
   try {
@@ -76,6 +78,7 @@ if (!first && complete && key !== 'msm' && queue.length > 6) {
 let next = 0, ready = 0, failed = 0, publishing = Promise.resolve();
 async function work() {
   while (next < queue.length && failed < 4) {
+    if (first && ready && performance.now() - start >= firstBudget) return;
     const end = queue[next++];
     let input;
     for (let i = 0; i < 2 && !input; i++) {

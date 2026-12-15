@@ -244,10 +244,11 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
 
   function unavailable({ field }, domain, level, state) {
     const forecast = state?.[domain];
-    if (!forecast) return 'この初期値では配信なし';
+    const waiting = state?.surface?.archive?.prepared && !state.upper;
+    if (!forecast) return waiting ? '上層データを準備中' : 'この初期値では配信なし';
     if (field === 'weather') return '';
     if (usesUpperSnow(field)) {
-      if (!state.upper && !combinedSnowField(field)) return '同じ初期値の上層データなし';
+      if (!state.upper && !combinedSnowField(field)) return waiting ? '上層データを準備中' : '同じ初期値の上層データなし';
       return forecast.archive?.reason(undefined, 'rain') ?? '';
     }
     if (domain === 'indices') {
@@ -911,6 +912,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       return null;
     }
     setStatus(entry, !entry.load.fields && !entry.load.failed ? '降水量を先に表示 · 上空の降雪を計算中'
+      : request.awaitingUpper ? '上層データを準備中。降水量を先に表示'
       : fields.snowUnavailable ? '降雪量は判定不能。降水量を表示' : fields.weatherStatus ?? '');
     // Cached app versions still use name for the map tooltip.
     return {
