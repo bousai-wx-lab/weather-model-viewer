@@ -3,7 +3,7 @@ import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-pro
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
 import { gradientDirections } from './volume-clouds.js?v=cloud-profiles-v22';
 import { windStride } from './volume-wind-colors.js?v=air-motion-v25';
-import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, windNode, windStep } from './volume-data.js?v=air-motion-v25';
+import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, windNode, windStep } from './volume-data.js?v=wind-trails-v26';
 
 const stationNear=120, stationFar=1400, stationShrink=.40;
 
@@ -20,6 +20,7 @@ uniform vec2 originDelta, radiansPerKm, meridian, lens, clip, extent;
 varying vec2 localPoint;
 varying vec2 uv;
 uniform float kind, clock, pixels, focusHeight, solarLight;
+uniform float verticalFlow;
 uniform vec3 sun;
 varying vec3 ink;
 varying float elapsed, glyph, distanceFade;
@@ -73,7 +74,8 @@ void main() {
     distanceFade=clamp(2.15*camera.z/max(camera.z*.25,gl_Position.w),.12,1.);
   }
   if (kind == 6.) {
-    gl_PointSize = max(1.25,pixels*mix(.78,1.,distanceFade));
+    bool mark=verticalFlow>.5 && color.x<.5;
+    gl_PointSize = pixels*(mark ? mix(3.9,4.15,distanceFade) : mix(1.55,1.85,distanceFade));
     elapsed = color.x>.5 ? 0. : extra.w;
   }
   if (kind == 9.) {
@@ -442,7 +444,8 @@ void main() {
     vec3 glow = elapsed > .01 ? vec3(1.,.388,.322) : elapsed < -.01 ? vec3(.282,.600,1.) : vec3(.329,.875,.525);
     pigment=ink.x>.5 || verticalFlow<.5 ? vec3(.9,.94,1.) : glow;
   }
-  if (kind == 1. || kind == 6. || kind == 14.) a *= glyph*mix(.68,1.,distanceFade);
+  if (kind == 6.) a *= glyph;
+  if (kind == 1. || kind == 14.) a *= glyph*mix(.68,1.,distanceFade);
   if (kind == 1. || kind == 14.) {
     if (elapsed<0. || elapsed>=1.) discard;
     a *= 1.-smoothstep(.01,1.,elapsed);
@@ -460,6 +463,10 @@ void main() {
     float r = length(xy);
     if (r > 1.) discard;
     if (kind == 2.) a *= (1. - smoothstep(.05,1.,r));
+    else if (kind == 6. && verticalFlow>.5 && ink.x<.5) {
+      pigment=mix(pigment,vec3(.03,.08,.14),smoothstep(.66,.80,r));
+      a *= 1.-smoothstep(.80,1.,r);
+    }
     else if (kind == 6. || kind == 7.) a *= (1. - smoothstep(.6,1.,r));
     else if (glyph == 1. || glyph == 4. || glyph == 5.) {
       if (abs(xy.x + xy.y*.2) > .20 + .18 * gl_PointCoord.y) discard;
@@ -946,7 +953,7 @@ function createRenderer(gl,notify) {
       gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
       gl.enable(gl.DEPTH_TEST);
     }
-    for (const layer of ['freezing','wet','clouds','wind','windMotion','rain']) {
+    for (const layer of ['freezing','wet','clouds','wind','rain','windMotion']) {
       const style=layers[layer==='windMotion' ? 'wind' : layer];
       if (!style?.on) continue;
       if (layer==='clouds') {
@@ -958,7 +965,7 @@ function createRenderer(gl,notify) {
         if (!bands[i].weather) continue;
         selectBand(bands[i]);
         if (layer==='wind') draw(layer,1,style.opacity);
-        else if (layer==='windMotion') draw(layer,6,style.opacity*.88,1.55);
+        else if (layer==='windMotion') draw(layer,6,style.opacity);
         else if (layer==='rain') draw(layer,4,style.opacity,14);
         else draw(layer,3,style.opacity*(layer==='wet' ? .72 : 1));
       }
@@ -1090,19 +1097,46 @@ export function windGeometry(grid, style, levels, view, previous=null) {
     return a && a.speed>.01 ? a : null;
   }
 
-  function start(g,a,initial) {
-    const history=[a];
-    // Start with real upstream samples, including in reduced-motion mode.
-    // No synthetic past is used for newly entering particles.
-    if (initial) {
-      let node=a;
-      for (let k=0;k<6 && node;k++) {
-        node=windStep(grid,g.layer,node,-g.exposure/6,evolve);
-        if (node) history.push(node);
+  // The head still advances on model time. Measure the tail along the
+  // actual streamline, with a gentle speed dependence instead of a fixed
+  // lifetime. In steady flow 5 m/s gives ~81% of the length at 65 m/s.
+  function trailRate(speed) {
+    return Math.max(.6,speed)/(62+.25*speed+.87*Math.max(0,speed-70));
+  }
+  function trace(g,a,dt) {
+    const b=windStep(grid,g.layer,a,dt,evolve);
+    if (b) b.trail=a.trail+(b.time-a.time)*trailRate((a.speed+b.speed)*.5);
+    return b;
+  }
+  function keepNode(g,a,b) {
+    const span=Math.abs(a.trail-b.trail)/g.length;
+    return span>=.124 || (span>.025 && a.u*b.u+a.v*b.v+a.w*b.w<.96*a.speed*b.speed);
+  }
+  // Fill the windward end in small batches. Each step samples the field,
+  // including curves and gaps. Nothing here changes the moving tip.
+  function extend(g,p,steps) {
+    while (p.back && steps-- > 0) {
+      const a=p.back;
+      if (p.a.trail-a.trail>=g.length || p.history.length>=maxHistory-1 || a.speed<.01) {
+        p.back=null;
+        break;
       }
+      const b=trace(g,a,-g.length/(8*trailRate(a.speed)));
+      if (!b) {
+        if (p.history.at(-1)!==a) p.history.push(a);
+        p.back=null;
+        break;
+      }
+      if (keepNode(g,p.history.at(-1),b) || p.a.trail-b.trail>=g.length) p.history.push(b);
+      p.back=b;
     }
-    const b=windStep(grid,g.layer,a,g.interval*(.1+.9*g.rand()),evolve);
-    return {a,b,history,born:initial ? -Infinity : elapsed};
+  }
+  function start(g,a,initial) {
+    a.trail=0;
+    const b=trace(g,a,g.interval*(.1+.9*g.rand()));
+    const p={a,b,history:[a],back:a,born:initial ? -Infinity : elapsed};
+    extend(g,p,style.lineSpeed===0 || view.still ? 512 : 8);
+    return p;
   }
 
   // Closed or converging winds trap tracers indefinitely. Only thin nearly
@@ -1178,16 +1212,28 @@ export function windGeometry(grid, style, levels, view, previous=null) {
       if (d>g.radius*1.25 || d<g.inner*.8) continue;
       if (g.eye && Math.abs(p.a.z-view.focusHeight)*scale>g.radius) continue;
       if (dx || dy) {
-        for (const node of new Set([p.a,p.b,...p.history])) {
+        for (const node of new Set([p.a,p.b,p.back,...p.history])) {
           if (!node) continue;
           node.x=dx+node.x*grid.kx/origin.kx;
           node.y+=dy;
         }
       }
+      // When pulling back, make room for older points without moving the
+      // tip. A weak current could otherwise take minutes to refill the tail.
+      if (g.length>old.length && p.a.trail-p.history.at(-1).trail<g.length) {
+        const keep=[p.history[0]];
+        for (const node of p.history.slice(1)) {
+          if (keepNode(g,keep.at(-1),node)) keep.push(node);
+        }
+        p.history=keep;
+        p.back=keep.at(-1);
+        if (view.still || style.lineSpeed===0) extend(g,p,512);
+      }
       g.particles.push(p);
     }
   }
 
+  const maxHistory=11;
   for (const stratum of strata) {
     const eye=stratum==='eye', layer=compare || stratum==='10m' ? stratum : null;
     const center=eye ? view.focusHeight : grid.layerWind(0,0,stratum)?.z;
@@ -1214,7 +1260,7 @@ export function windGeometry(grid, style, levels, view, previous=null) {
       const rate=evolve ? pace : Math.min(surfaceOnly ? 4300 : 1800,clamp(pace,span*1.45,span*6));
       const g={eye,layer,stratum,above:levels[index+1],below:levels[index-1],inner,radius,
         x0,y0,x1,y1,target,rand,exposure,interval:exposure/6,particles:[],
-        rate,time:old?.time ?? time,check:elapsed+rand()*.5};
+        length:exposure*(surfaceOnly ? .49 : 1),rate,time:old?.time ?? time,check:elapsed+rand()*.5};
       retain(g,old);
       const needed=target-g.particles.length;
       if (needed) {
@@ -1239,7 +1285,6 @@ export function windGeometry(grid, style, levels, view, previous=null) {
   }
 
   previous=null;
-  const maxHistory=9;
   const lines=new Float32Array(count*maxHistory*2*windStride);
   const motion=new Float32Array(count*windStride);
   let l=0,m=0;
@@ -1262,11 +1307,11 @@ export function windGeometry(grid, style, levels, view, previous=null) {
       p.a=p.b;
       const {x,y}=p.a;
       if (Math.max(Math.abs(x),Math.abs(y))>g.radius*1.25) return false;
-      if (p.a.time-p.history[0].time>=g.interval*.95) {
+      if (keepNode(g,p.a,p.history[0])) {
         p.history.unshift(p.a);
         if (p.history.length>maxHistory-1) p.history.pop();
       }
-      p.b=windStep(grid,g.layer,p.a,g.interval,evolve);
+      p.b=trace(g,p.a,g.interval);
     }
     const {a,b,history}=p;
     const age=(time-a.time)/g.exposure;
@@ -1282,14 +1327,20 @@ export function windGeometry(grid, style, levels, view, previous=null) {
       motion[m+3]=g.layer ? 1 : 0;
       m+=windStride;
     }
+    if (p.back) extend(g,p,2);
+    const tip=b ? a.trail+(b.trail-a.trail)*f : a.trail;
+    const fade=b ? 0 : age;
+    // At regional scale many levels overlap. Keep the coloured tips
+    // crisp while letting the terrain and the other levels show through.
+    const lineOpacity=compare ? opacity : opacity*(1-.19*smoothWind(view.radius/400));
     let last=a,head=true;
     for (let j=history[0]===a ? 0 : -1;j<history.length;j++) {
       const node=j<0 ? a : history[j];
       if (head && node===a && f===0) continue;
-      if (head) put(lines,l,a,b ? 0 : age,g,opacity,b ?? a,f);
-      else put(lines,l,last,(time-last.time)/g.exposure,g,opacity);
-      const tail=(time-node.time)/g.exposure;
-      put(lines,l+windStride,node,tail,g,opacity);
+      if (head) put(lines,l,a,fade,g,lineOpacity,b ?? a,f);
+      else put(lines,l,last,fade+(tip-last.trail)/g.length,g,lineOpacity);
+      const tail=fade+(tip-node.trail)/g.length;
+      put(lines,l+windStride,node,tail,g,lineOpacity);
       l+=2*windStride;
       if (tail>=1) break;
       last=node; head=false;
@@ -1425,7 +1476,6 @@ export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock) {
     const prefix = band.index + '/';
     const lines = buffers.get(prefix + 'wind');
     if (wind.on && wind.opacity && lines) {
-      const motion = buffers.get(prefix + 'windMotion');
       const paths = new Map();
       ctx.globalAlpha = wind.opacity;
       for (let i=0;i<lines.length;i+=segmentSize) {
@@ -1447,15 +1497,6 @@ export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock) {
         ctx.strokeStyle=color;
         ctx.stroke(path);
       }
-      for (let j=0;j<motion.length;j+=windStride) {
-        const p=project(band,motion[j],motion[j+1],motion[j+2]);
-        if (!p) continue;
-        const vertical=motion[j+9];
-        ctx.fillStyle=!wind.verticalFlow || motion[j+3] ? '#e6f0ff' :
-          vertical>.01 ? '#ff6352' : vertical<-.01 ? '#4899ff' : '#54df86';
-        ctx.globalAlpha=wind.opacity*motion[j+10]*.88;
-        dot(p,.82);
-      }
     }
     const drops = buffers.get(prefix + 'rain');
     if (rain.on && rain.opacity && drops?.length) {
@@ -1475,6 +1516,22 @@ export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock) {
         if (phase === 1 || phase === 4 || phase === 5) ctx.fillRect(p.x - 1, p.y - 4, 2, 8);
         else dot(p, 2.5);
       }
+    }
+  }
+  const motion=buffers.get('0/windMotion');
+  if (wind.on && wind.opacity && motion) {
+    for (let j=0;j<motion.length;j+=windStride) {
+      const p=project(bands[0],motion[j],motion[j+1],motion[j+2]);
+      if (!p) continue;
+      const vertical=motion[j+9],mark=wind.verticalFlow && !motion[j+3];
+      ctx.globalAlpha=wind.opacity*motion[j+10];
+      if (mark) {
+        ctx.fillStyle='#081423';
+        dot(p,2.05);
+      }
+      ctx.fillStyle=!mark ? '#e6f0ff' :
+        vertical>.01 ? '#ff6352' : vertical<-.01 ? '#4899ff' : '#54df86';
+      dot(p,mark ? 1.5 : .92);
     }
   }
   ctx.globalAlpha = 1;

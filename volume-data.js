@@ -242,7 +242,11 @@ export function windNode(grid,layer,x,y,z,time,evolve) {
 // Second-order midpoint step, in model seconds. Never bridge missing cells,
 // a terrain intersection or the top of the column to reconnect a trail.
 export function windStep(grid,layer,a,interval,evolve) {
-  const dt=Math.sign(interval)*Math.min(Math.abs(interval),300,
+  // Upstream samples of a frozen field are spatial streamlines. Retain
+  // the cell and height limits, but don't stall in a slow current. During
+  // forecast interpolation, never step over the selected time.
+  const limit=interval>0 ? 300 : evolve && a.time>0 ? Math.min(300,a.time) : Infinity;
+  const dt=Math.sign(interval)*Math.min(Math.abs(interval),limit,
     350*grid.nativeStep/Math.max(.01,a.speed),75/Math.max(.001,Math.abs(a.w)));
   const mid=windNode(grid,layer,a.x+a.u*dt*.0005*grid.kx/kmLongitude(grid.lat+a.y/KM_LAT),
     a.y+a.v*dt*.0005,a.z+a.w*dt*.5,a.time+dt*.5,evolve);

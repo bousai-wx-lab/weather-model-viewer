@@ -1,12 +1,12 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-profiles-v22';
-import { canvasGraphics } from './volume-canvas.js?v=air-motion-v25';
+import { canvasGraphics } from './volume-canvas.js?v=wind-trails-v26';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=3d-ground-options';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
-import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=air-motion-v25';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=air-motion-v25';
+import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=wind-trails-v26';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-trails-v26';
 import { createWindColors, windStride } from './volume-wind-colors.js?v=air-motion-v25';
 
 const phases = elementScale('precipitation_phase');
@@ -391,7 +391,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       if (get('wind-color-mode').value==='vertical') entry('鉛直風速は上昇が正。水平風だけの面は灰色です。');
       if (compare) entry(layers.wind.scope.length ? '選択時刻の水平風 · 白い粒は進む向き' : '表示する風の層が選ばれていません');
       if (grid && windStrata.size) {
-        entry('粒の後ろの尾は風が強いほど長く、弱いほど短くなります。');
+        entry('弱い風でも尾が残ります。風の強さは粒の速さで見分けられます。');
         const pressures=data.levels.filter(p=>windStrata.has(p));
         const description=compare || pressures.length===1 ? pressures.map(windLayerName).join('・')
           : pressures.length ? pressures.length+'気圧面（'+pressures[0]+'～'+pressures.at(-1)+' hPa）' : '';
@@ -483,7 +483,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   function windCoverage() {
     const {mode,radius,lens,focusHeight,exaggeration}=view;
-    return {mode,radius,lens,focusHeight,exaggeration,aspect:canvas.clientWidth/Math.max(1,canvas.clientHeight)};
+    return {mode,radius,lens,focusHeight,exaggeration,still:reduceMotion.matches,aspect:canvas.clientWidth/Math.max(1,canvas.clientHeight)};
   }
   function updateWindCoverage() {
     if (!grid || !layers.wind.on || !windView) return;
