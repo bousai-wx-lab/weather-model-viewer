@@ -1037,10 +1037,30 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
   border: 1px solid #33424d; border-radius: 5px; background: #19242d;
 }
 #volume-colors input + span { min-width: 0; }
-#volume-colors input[type="color"] {
+#volume-colors input[type="color"], #volume-tip-colors input[type="color"] {
   flex: none; width: 25px; height: 19px; padding: 2px;
   border: 1px solid #495d6b; border-radius: 4px; background: #17232c; cursor: pointer;
 }
+#volume-wind-presets {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; margin: 6px 0 9px;
+}
+#volume-wind-presets button {
+  display: flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 6px;
+  min-height: 27px; font-size: 11px; color: #c6d2db; border-color: #394955;
+}
+#volume-wind-presets button:last-child { grid-column: 1 / -1; }
+#volume-wind-presets button:hover { border-color: #71919a; }
+#volume-wind-presets button[aria-pressed="true"] {
+  background: #213a38; border-color: var(--accent); color: #c2faf6; font-weight: 700;
+}
+#volume-wind-presets i { flex: 1; height: 7px; border-radius: 3px; }
+#volume-tip-colors {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 3px 5px; padding: 2px 0 3px; font-size: 11px;
+}
+#volume-tip-colors label { gap: 3px; margin: 0; cursor: pointer; }
+#volume-tip-colors input[type="color"] { width: 22px; height: 21px; }
+#volume-tip-reset { margin-inline-start: auto; padding: 2px 6px; color: #c6d2db; }
 #volume-wind-palette { position: relative; height: 7px; margin: 6px 2px 3px; }
 #volume-wind-palette i {
   position: absolute; top: -2px; width: 2px; height: 11px; translate: -50% 0;
@@ -1088,7 +1108,8 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 @media (hover: none) and (pointer: coarse) {
   #volume-touch-zoom { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
   #volume-look button, #volume-touch-zoom button { min-height: 38px; }
-  #volume-layers label, #volume-wind-levels label, .volume-controls summary { min-height: 34px; }
+  #volume-layers label, #volume-wind-levels label, .volume-controls summary,
+  #volume-wind-presets button, #volume-tip-colors label, #volume-tip-reset { min-height: 34px; }
   .volume-controls :is(select,input[type="range"]) { min-height: 30px; }
   .volume-controls input[type="checkbox"] { width: 16px; height: 16px; }
 }

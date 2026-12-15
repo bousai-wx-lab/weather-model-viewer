@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=3d-ground-options">
-  <script src="app.js?v=wind-trails-v26" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=wind-palettes-v27">
+  <script src="app.js?v=wind-palettes-v27" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -433,10 +433,11 @@
           <div id="volume-colors"></div>
           <div id="volume-wind-color-control">
             <label class="volume-control-row">色分け <select id="volume-wind-color-mode"></select></label>
+            <div id="volume-wind-presets" role="group" aria-label="流線のおすすめ配色"></div>
             <div class="volume-ramp" id="volume-wind-palette" aria-hidden="true"></div>
             <div class="volume-wind-scale"><span id="volume-wind-scale-min"></span><span id="volume-wind-scale-max"></span></div>
             <details id="volume-wind-gradient">
-              <summary>グラデーション <span id="volume-wind-color-summary"></span></summary>
+              <summary>色と値をカスタマイズ <span id="volume-wind-color-summary"></span></summary>
               <div id="volume-wind-stops" aria-label="グラデーションの色のポイント" role="group"></div>
               <div class="volume-wind-stop-actions">
                 <button type="button" id="volume-wind-stop-add">＋ 色を追加</button>
@@ -455,7 +456,12 @@
             <div id="volume-wind-levels" role="group" aria-label="表示する風の層" hidden></div>
           </details>
           <button id="volume-plan" hidden>北を上にして面を俯瞰</button>
-          <label id="volume-vertical-flow-control"><input type="checkbox" id="volume-vertical-flow" checked> 鉛直流の情報を表示</label>
+          <div id="volume-vertical-flow-control">
+            <label><input type="checkbox" id="volume-vertical-flow" checked> 鉛直流の情報を表示</label>
+            <div id="volume-tip-colors" role="group" aria-label="鉛直流の印の色">
+              <button type="button" id="volume-tip-reset">印の色を戻す</button>
+            </div>
+          </div>
           <label id="volume-wet-control" class="volume-control-row" hidden>湿数の上限 <span><input type="number" id="volume-threshold" value="3" min="0" max="30" step="0.5"> ℃</span></label>
         </section>
         <section class="volume-control-section" aria-labelledby="volume-ground-heading">
@@ -496,8 +502,9 @@
         <details><summary>操作・データの読み方</summary>
           <p>ホイールで向きを保ったまま、視線に沿って前進・後退します。「真下」を押して前進すると、地表近くまでまっすぐ降りられます。地面をドラッグすると、地表からの高さを保ちながら、つかんだ地点が指やポインターに付いてきます。Shift＋ドラッグで見回せます。タッチは1本指で移動、2本指で拡大・縮小します。矢印キーまたはW・A・S・Dでも移動できます。地面をダブルクリックすると、その地点の同じ対地高度へ移動します。</p>
           <p>「全域」でモデル全体を真上から見渡せます。「北↑」で北を上にし、「初期視点」で最初の位置に戻ります。タッチ画面では「＋」「−」やピンチで拡大・縮小できます。</p>
-          <p>全層では、地上10 mと上空の各気圧面・層間から粒を出します。上空では粒の位置と経過時間に応じて東西風・南北風・鉛直風を補間します。次の予報があるときは、その時刻までの風の変化も使います。線の色は風速・気圧・海抜高度から選べます。グラデーションに色を追加し、色が変わる値を設定できます。粒は風が強い区間ほど速く進み、上昇で赤、下降で青、ほぼ水平で緑になります。各粒は出発の位相をずらして経路を繰り返します。</p>
-          <p>「層を個別に選ぶ」では、地上10 mや複数の気圧面を重ねて表示できます。白い粒はその面に沿った水平風です。</p>
+          <p>全層では、地上10 mと上空の各気圧面・層間から粒を出します。上空では粒の位置と経過時間に応じて東西風・南北風・鉛直風を補間します。次の予報があるときは、その時刻までの風の変化も使います。風が強い区間ほど粒は速く進みます。</p>
+          <p>風速・高度・気圧には2色、3色、5色、7色のグラデーションがあります。「色と値をカスタマイズ」で各色と基準値を調整できます。鉛直風速のグラデーションも編集できます。</p>
+          <p>「鉛直流の情報を表示」で上昇・ほぼ水平・下降の印の色を個別に変更できます。白丸は地上10 mや個別に選んだ気圧面の水平風を示します。オフにすると白丸を含む先端の印が消えます。</p>
           <p>湿数では、モデルの気温と相対湿度から求めた湿数が指定値以下の領域を表示します。</p>
           <p>地形には国土地理院の標高を使い、未提供域はモデル標高で補います。等圧線は海面更正気圧です。街区まで拡大すると建物の外形と高さを立体表示します。高さには推定値を含み、建物の周囲の風は予報モデルの解像度です。</p>
           <p>アメダス地点は<a href="https://www.jma.go.jp/bosai/amedas/const/amedastable.json">気象庁の地点一覧</a>の座標をもとに、地表に黄色い丸で示します。遠くでは丸を小さく描き、近くでは地点名も表示します。</p>

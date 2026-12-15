@@ -1,15 +1,16 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-profiles-v22';
-import { canvasGraphics } from './volume-canvas.js?v=wind-trails-v26';
+import { canvasGraphics } from './volume-canvas.js?v=wind-palettes-v27';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=3d-ground-options';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=wind-trails-v26';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-trails-v26';
-import { createWindColors, windStride } from './volume-wind-colors.js?v=air-motion-v25';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-palettes-v27';
+import { createWindColors, windStride } from './volume-wind-colors.js?v=wind-palettes-v27';
 
 const phases = elementScale('precipitation_phase');
+const tipDefaults=[['上昇','#ff6352'],['ほぼ水平','#54df86'],['下降','#4899ff']];
 const definitions = {
   wind: ['風', [], [], .95],
   rain: ['降水', phases.colors, phases.labels, .92],
@@ -389,7 +390,10 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         } else entry('選択時刻の風に沿って粒が移動します。遠くの層は動きが見えるように時間を速めています。');
       }
       if (get('wind-color-mode').value==='vertical') entry('鉛直風速は上昇が正。水平風だけの面は灰色です。');
-      if (compare) entry(layers.wind.scope.length ? '選択時刻の水平風 · 白い粒は進む向き' : '表示する風の層が選ばれていません');
+      if (compare) {
+        const text=layers.wind.verticalFlow ? '選択時刻の水平風 · 白い粒は進む向き' : '選択時刻の水平風';
+        entry(layers.wind.scope.length ? text : '表示する風の層が選ばれていません');
+      }
       if (grid && windStrata.size) {
         entry('弱い風でも尾が残ります。風の強さは粒の速さで見分けられます。');
         const pressures=data.levels.filter(p=>windStrata.has(p));
@@ -400,11 +404,11 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       if (!compare && layers.wind.verticalFlow) {
         const key=entry('');
         key.className='volume-phase-key';
-        for (const [name,color] of [['上昇','#ff6352'],['ほぼ水平','#54df86'],['下降','#4899ff']]) {
+        for (const [i,[name]] of tipDefaults.entries()) {
           const item=document.createElement('span'),swatch=document.createElement('i');
-          swatch.style.background=color; item.append(swatch,name); key.append(item);
+          swatch.style.background=layers.wind.tipColors[i]; item.append(swatch,name); key.append(item);
         }
-        entry('緑は鉛直風速 ±1 cm/s 以内 · 白は地上10 mの水平風');
+        entry('ほぼ水平は鉛直風速 ±1 cm/s 以内 · 白は地上10 mの水平風');
       }
     }
     if (layers.rain.on) {
@@ -622,6 +626,25 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   };
   const verticalFlow=get('vertical-flow');
   layers.wind.verticalFlow=verticalFlow.checked;
+  const tipColors=get('tip-colors'), tipReset=get('tip-reset');
+  tipColors.hidden=!verticalFlow.checked;
+  const tipInputs=tipDefaults.map(([name,color])=>{
+    const label=document.createElement('label'), input=document.createElement('input');
+    input.type='color'; input.value=color;
+    input.setAttribute('aria-label',name+'の印の色');
+    label.append(input,name); tipReset.before(label);
+    input.oninput=updateTips;
+    return input;
+  });
+  layers.wind.tipColors=tipInputs.map(input=>input.value);
+  function updateTips() {
+    layers.wind.tipColors=tipInputs.map(input=>input.value);
+    legend(); refresh();
+  }
+  tipReset.onclick=()=>{
+    tipInputs.forEach((input,i)=>{ input.value=tipDefaults[i][1]; });
+    updateTips();
+  };
   const lineSpeed=get('line-speed');
   function updateLineSpeed() {
     layers.wind.lineSpeed=lineSpeed.valueAsNumber/100;
@@ -634,6 +657,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   updateLineSpeed();
   verticalFlow.onchange=()=>{
     layers.wind.verticalFlow=verticalFlow.checked;
+    tipColors.hidden=!verticalFlow.checked;
     legend(); refresh();
   };
   editor.onchange=showStyle;

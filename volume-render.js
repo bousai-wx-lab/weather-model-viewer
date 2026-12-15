@@ -2,7 +2,7 @@ import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-prof
 import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-profiles-v22';
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
 import { gradientDirections } from './volume-clouds.js?v=cloud-profiles-v22';
-import { windStride } from './volume-wind-colors.js?v=air-motion-v25';
+import { windStride } from './volume-wind-colors.js?v=wind-palettes-v27';
 import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, windNode, windStep } from './volume-data.js?v=wind-trails-v26';
 
 const stationNear=120, stationFar=1400, stationShrink=.40;
@@ -20,7 +20,6 @@ uniform vec2 originDelta, radiansPerKm, meridian, lens, clip, extent;
 varying vec2 localPoint;
 varying vec2 uv;
 uniform float kind, clock, pixels, focusHeight, solarLight;
-uniform float verticalFlow;
 uniform vec3 sun;
 varying vec3 ink;
 varying float elapsed, glyph, distanceFade;
@@ -74,7 +73,7 @@ void main() {
     distanceFade=clamp(2.15*camera.z/max(camera.z*.25,gl_Position.w),.12,1.);
   }
   if (kind == 6.) {
-    bool mark=verticalFlow>.5 && color.x<.5;
+    bool mark=color.x<.5;
     gl_PointSize = pixels*(mark ? mix(3.9,4.15,distanceFade) : mix(1.55,1.85,distanceFade));
     elapsed = color.x>.5 ? 0. : extra.w;
   }
@@ -126,7 +125,8 @@ precision highp sampler2D;
 uniform sampler2D basemap, outerBasemap;
 uniform vec4 outerUV;
 varying vec2 uv;
-uniform float kind, alpha, verticalFlow;
+uniform float kind, alpha;
+uniform vec3 tipColors[3];
 uniform vec2 innerCenter, innerExtent, profileSize, cloudPixel;
 varying vec2 localPoint;
 varying vec3 ink;
@@ -441,8 +441,8 @@ void main() {
   }
   vec3 pigment=ink;
   if (kind == 6.) {
-    vec3 glow = elapsed > .01 ? vec3(1.,.388,.322) : elapsed < -.01 ? vec3(.282,.600,1.) : vec3(.329,.875,.525);
-    pigment=ink.x>.5 || verticalFlow<.5 ? vec3(.9,.94,1.) : glow;
+    vec3 glow = elapsed > .01 ? tipColors[0] : elapsed < -.01 ? tipColors[2] : tipColors[1];
+    pigment=ink.x>.5 ? vec3(.9,.94,1.) : glow;
   }
   if (kind == 6.) a *= glyph;
   if (kind == 1. || kind == 14.) a *= glyph*mix(.68,1.,distanceFade);
@@ -463,7 +463,7 @@ void main() {
     float r = length(xy);
     if (r > 1.) discard;
     if (kind == 2.) a *= (1. - smoothstep(.05,1.,r));
-    else if (kind == 6. && verticalFlow>.5 && ink.x<.5) {
+    else if (kind == 6. && ink.x<.5) {
       pigment=mix(pigment,vec3(.03,.08,.14),smoothstep(.66,.80,r));
       a *= 1.-smoothstep(.80,1.,r);
     }
@@ -604,9 +604,9 @@ function createRenderer(gl,notify) {
       gl.disableVertexAttribArray(index);
     }
   }
-  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','verticalFlow','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','bakeBox','bakeHeight','sunWorld','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','layerUV','amountUV','formUV','profileSize','cloudPixel']
+  const uniforms = Object.fromEntries(['camera','originDelta','radiansPerKm','meridian','innerCenter','innerExtent','clip','lens','kind','clock','tipColors','pixels','alpha','extent','basemap','outerBasemap','outerUV','sun','solarLight','focusHeight','worldUV','bakeBox','bakeHeight','sunWorld','gradients','cloudAmount','overviewForm','overviewOptics','cloudWeather','overviewMotifs','layerUV','amountUV','formUV','profileSize','cloudPixel']
     .map(k => [k,gl.getUniformLocation(program,k)]));
-  let directionsTexture;
+  let directionsTexture,previousTips;
   function bindGradients() {
     gl.activeTexture(gl.TEXTURE2);
     if (!directionsTexture) {
@@ -824,7 +824,10 @@ function createRenderer(gl,notify) {
         cutout ? edge*previous.step*(previous.ny-1)*.5 : 0);
     }
     gl.uniform1f(uniforms.clock,clock);
-    gl.uniform1f(uniforms.verticalFlow,layers.wind.verticalFlow ? 1 : 0);
+    if (previousTips!==layers.wind.tipColors) {
+      previousTips=layers.wind.tipColors;
+      gl.uniform3fv(uniforms.tipColors,previousTips.flatMap(rgb));
+    }
     const draw = (name,kind,alpha,pixels=1) => {
       const batch = buffers.get(activeBand+'/'+name);
       if (!batch?.count || !alpha) return;
@@ -955,7 +958,7 @@ function createRenderer(gl,notify) {
     }
     for (const layer of ['freezing','wet','clouds','wind','rain','windMotion']) {
       const style=layers[layer==='windMotion' ? 'wind' : layer];
-      if (!style?.on) continue;
+      if (!style?.on || (layer==='windMotion' && !style.verticalFlow)) continue;
       if (layer==='clouds') {
         if (style.opacity>0 && overview?.volumeTop>0) drawAtmosphere();
         continue;
@@ -1519,18 +1522,17 @@ export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock) {
     }
   }
   const motion=buffers.get('0/windMotion');
-  if (wind.on && wind.opacity && motion) {
+  if (wind.on && wind.opacity && wind.verticalFlow && motion) {
     for (let j=0;j<motion.length;j+=windStride) {
       const p=project(bands[0],motion[j],motion[j+1],motion[j+2]);
       if (!p) continue;
-      const vertical=motion[j+9],mark=wind.verticalFlow && !motion[j+3];
+      const vertical=motion[j+9],mark=!motion[j+3];
       ctx.globalAlpha=wind.opacity*motion[j+10];
       if (mark) {
         ctx.fillStyle='#081423';
         dot(p,2.05);
       }
-      ctx.fillStyle=!mark ? '#e6f0ff' :
-        vertical>.01 ? '#ff6352' : vertical<-.01 ? '#4899ff' : '#54df86';
+      ctx.fillStyle=!mark ? '#e6f0ff' : wind.tipColors[vertical>.01 ? 0 : vertical<-.01 ? 2 : 1];
       dot(p,mark ? 1.5 : .92);
     }
   }
