@@ -32,7 +32,7 @@ function linePoints(lines) {
   });
 }
 
-function linePath(lines,view,width,height,heightOf) {
+function lineSegments(lines,view,width,height,heightOf,heightAt) {
   const {point,altitude}=cameraPosition(view);
   const eye=linePoint(...point), relief=view.exaggeration/1000;
   const eyeCos=earthRadius/(earthRadius+Math.max(0,altitude*relief));
@@ -46,10 +46,10 @@ function linePath(lines,view,width,height,heightOf) {
     const horizon=eyeCos*cos-eyeSin*Math.sqrt(1-cos*cos);
     return p.x*eye.x+p.y*eye.y+p.z*eye.z-horizon;
   };
-  const path=new Path2D();
-  const insideMargin=4;
-
-  function draw(a,b) {
+  const segments=[];
+  // Clip in screen coordinates before expanding the strokes. Depth in km
+  // is reciprocal-linear after projection, including at both clipped ends.
+  function draw(a,b,level=0) {
     if (a.depth<view.near && b.depth<view.near) return;
     if (a.depth<view.near || b.depth<view.near) {
       const t=(view.near-a.depth)/(b.depth-a.depth);
@@ -58,16 +58,45 @@ function linePath(lines,view,width,height,heightOf) {
       else b=edge;
     }
     const start=projection.screen(a), end=projection.screen(b);
-    if (Math.max(start.x,end.x)<-insideMargin || Math.min(start.x,end.x)>width+insideMargin ||
-        Math.max(start.y,end.y)<-insideMargin || Math.min(start.y,end.y)>height+insideMargin) return;
-    path.moveTo(start.x,start.y);
-    path.lineTo(end.x,end.y);
+    const dx=end.x-start.x, dy=end.y-start.y;
+    let lo=0, hi=1;
+    for (const [value,delta,limit] of [[start.x,dx,width],[start.y,dy,height]]) {
+      if (!delta) {
+        if (value< -5 || value>limit+5) return;
+        continue;
+      }
+      const u=(-5-value)/delta, v=(limit+5-value)/delta;
+      lo=Math.max(lo,Math.min(u,v)); hi=Math.min(hi,Math.max(u,v));
+      if (lo>=hi) return;
+    }
+    const span=(hi-lo)*Math.max(Math.abs(dx),Math.abs(dy));
+    if (span<.04) return;
+    // Long projected segments must follow the ground instead of spanning
+    // valleys at the height of the two endpoints.
+    if (span>8 && level<9 && a.x!==undefined && b.x!==undefined) {
+      const lon=view.lon+(a.x+b.x)/(2*KM_LAT), lat=view.lat+(a.y+b.y)/(2*KM_LAT);
+      const h=heightAt([lon,lat]);
+      const mid=project(lon,lat,Number.isFinite(h) ? h : 0);
+      draw(a,mid,level+1);
+      draw(mid,b,level+1);
+      return;
+    }
+    for (const t of [lo,hi]) {
+      segments.push(start.x+t*dx,start.y+t*dy,1/((1-t)/start.depth+t/end.depth));
+    }
   }
 
+  // Reject arcs even a 10 km summit could not lift above the horizon
+  // before sampling the terrain of off-screen continents.
+  const peak=earthRadius/(earthRadius+10000*relief);
+  const limit=eyeCos*peak-eyeSin*Math.sqrt(1-peak*peak)-.002;
   for (const line of lines) {
     let previous,previousHeight,previousMargin,previousProjection;
     for (const current of line) {
-      if (!current) { previous=null; continue; }
+      if (!current || current.x*eye.x+current.y*eye.y+current.z*eye.z<limit) {
+        previous=null;
+        continue;
+      }
       const currentHeight=heightOf(current);
       const currentMargin=margin(current,currentHeight);
       const currentProjection=currentMargin>=0 ? project(current.lon,current.lat,currentHeight) : null;
@@ -86,14 +115,21 @@ function linePath(lines,view,width,height,heightOf) {
       previousProjection=currentProjection;
     }
   }
-  return path;
+  return new Float32Array(segments);
+}
+
+// A shallow view compresses distant lines into a stripe at the horizon.
+// Fade them in as the eye turns down. Clouds do not participate in the
+// ground depth test, but terrain between the eye and the line does.
+export function groundLineOpacity(pitch) {
+  const t=clamp((pitch/radians-10)/15,0,1);
+  return t*t*(3-2*t);
 }
 
 export function createGroundLineOverlay(canvas,heightAt) {
-  let source,lines,pose,path,painted;
+  let source,lines,pose,segments;
   let heights=new WeakMap();
   function heightOf(point) {
-    if (!heightAt) return 0;
     if (!heights.has(point)) {
       const value=heightAt([point.lon,point.lat]);
       heights.set(point,Number.isFinite(value) ? value : 0);
@@ -102,20 +138,17 @@ export function createGroundLineOverlay(canvas,heightAt) {
   }
   return {
     hide() {
-      canvas.hidden=true;
-      canvas.width=canvas.height=1;
-      painted=null;
+      source=lines=pose=segments=null;
+      heights=new WeakMap();
     },
     invalidateTerrain() {
       heights=new WeakMap();
       pose=null;
     },
-    draw(view,geometry,color,lineWidth) {
-      if (!geometry?.length) return;
-      canvas.hidden=false;
+    draw(graphics,view,geometry,color,lineWidth,opacity) {
+      if (!geometry?.length || !opacity) return;
       const width=canvas.clientWidth, height=canvas.clientHeight;
       if (!width || !height) return;
-      const ratio=Math.min(devicePixelRatio || 1,2);
       const nextPose=[width,height,view.lon,view.lat,view.yaw,view.pitch,view.distance,view.near,
         view.lens,view.focusHeight,view.exaggeration].join('/');
       if (geometry!==source) {
@@ -124,26 +157,10 @@ export function createGroundLineOverlay(canvas,heightAt) {
         pose=null;
       }
       if (pose!==nextPose) {
-        path=linePath(lines,view,width,height,heightOf);
+        segments=lineSegments(lines,view,width,height,heightOf,heightAt);
         pose=nextPose;
-        painted=null;
       }
-      const style=[color,lineWidth,ratio].join('/');
-      if (painted===style) return;
-      canvas.width=Math.round(width*ratio);
-      canvas.height=Math.round(height*ratio);
-      const ctx=canvas.getContext('2d');
-      ctx.setTransform(ratio,0,0,ratio,0,0);
-      ctx.lineCap='round';
-      const [r,g,b]=color.slice(1).match(/../g).map(channel=>parseInt(channel,16));
-      // A fine contrasting edge keeps the selected colour visible over dark land and white cloud.
-      ctx.strokeStyle=.2126*r+.7152*g+.0722*b<128 ? '#ffffff85' : '#101921a6';
-      ctx.lineWidth=lineWidth+1.5;
-      ctx.stroke(path);
-      ctx.strokeStyle=color;
-      ctx.lineWidth=lineWidth;
-      ctx.stroke(path);
-      painted=style;
+      graphics.drawGroundLines(segments,color,lineWidth,opacity,view);
     },
   };
 }

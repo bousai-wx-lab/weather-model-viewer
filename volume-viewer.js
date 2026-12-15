@@ -1,12 +1,12 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-profiles-v22';
-import { canvasGraphics } from './volume-canvas.js?v=near-wind-v33';
+import { canvasGraphics } from './volume-canvas.js?v=terrain-lines-1';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
-import { createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=3d-ground-options';
+import { groundLineOpacity,createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=terrain-lines-1';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=wind-trails-v26';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=near-wind-v33';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=terrain-lines-1';
 import { createWindColors, horizontalThreshold, tipDefaults, windStride } from './volume-wind-colors.js?v=wind-vertical-v29';
 
 const phases = elementScale('precipitation_phase');
@@ -28,8 +28,8 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const pressureInterval=get('pressure-interval'), pressureColor=get('pressure-color');
   let pressureStep=Number(pressureInterval.defaultValue), pressureLineColor;
   const canvas = get('canvas'), time = get('time'), editor = get('edit');
-  const borders=createGroundLineOverlay(get('prefectures-canvas'),renderedHeight);
-  const coastline=createGroundLineOverlay(get('coast-canvas'));
+  const borders=createGroundLineOverlay(canvas,renderedHeight);
+  const coastline=createGroundLineOverlay(canvas,renderedHeight);
   const coastData=createVolumeCoast(()=>{
     updateCoastDetail();
     refresh();
@@ -320,10 +320,11 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     if (dialog.open && graphics) {
       const refiningClouds=graphics.render(view,grid,layers,elapsed,scene?.bands,data?.overview);
       if (refiningClouds) redraw=true;
-      if (grid) for (const {toggle,color,width,id,overlay} of groundLines) {
+      const opacity=grid ? groundLineOpacity(view.pitch) : 0;
+      if (opacity) for (const {toggle,color,width,id,overlay} of groundLines) {
         if (!toggle.checked) continue;
         const lines=id==='prefectures' ? prefectureLines : coastData.lines(view,canvas.clientWidth,canvas.clientHeight);
-        overlay.draw(view,lines,color.value,width.valueAsNumber);
+        overlay.draw(graphics,view,lines,color.value,width.valueAsNumber,opacity);
       }
       if (scene) places.draw(view);
     }
@@ -719,6 +720,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const target={controller:new AbortController(),bands:[]};
     scene=target;
     borders.invalidateTerrain();
+    coastline.invalidateTerrain();
     function addBand(g,size,weather,inner,world=false) {
       const index=target.bands.length, map=groundMap(g,size);
       const fallback=baseImage(g,context.geometry,size);
@@ -739,6 +741,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         band.dem=dem; places.invalidate();
         uploadTerrain(graphics.software ? (index===0 ? 72 : 32) : (index===0 ? 144 : 64));
         borders.invalidateTerrain();
+        coastline.invalidateTerrain();
         focusHeight();
         if (index===0) {uploadBuildings();readout();updateWindCoverage();}
         else readCameraHeight();

@@ -39,8 +39,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 93741,
-      "sha256": "8ab437432cdc60498188fa34e1184edcf118e8c76e1a8cf720e149a2f811977b",
+      "bytes": 93743,
+      "sha256": "392e8ecf1cc58343b4c65e68452fe4daef44c2128ab705000045bd95e96f2396",
       "mime_type": "text/javascript"
     },
     {
@@ -111,8 +111,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 92384,
-      "sha256": "a42f9e1ed80f7ea4f63109af1e5f7aa9cc79a6e8abe12249661ccd3f7e8e45f7",
+      "bytes": 92288,
+      "sha256": "dde2b56c97f0c79bfa3b41addd006efc476223fd2aeb85f773588eb3948afd10",
       "mime_type": "text/html"
     },
     {
@@ -249,8 +249,8 @@
     },
     {
       "path": "style.css",
-      "bytes": 69947,
-      "sha256": "41eb7320ab0faa953fa9d94f1150b0cda90b3f3c9c1280540390903326623f08",
+      "bytes": 69843,
+      "sha256": "432af0677f8e3c856dda22203cb312ac8220350957821b6add0eca6e3a4e97f7",
       "mime_type": "text/css"
     },
     {
@@ -273,8 +273,8 @@
     },
     {
       "path": "volume-canvas.js",
-      "bytes": 5502,
-      "sha256": "ba7efa16b593ec26c9e7c9bd6c34ba49c076a6893df66621011540bd5bbdb97f",
+      "bytes": 7027,
+      "sha256": "66c8e00b12957cdc98f6c9fab678ac1e411383f43e05df9bc2512b9142cb8e95",
       "mime_type": "text/javascript"
     },
     {
@@ -339,8 +339,8 @@
     },
     {
       "path": "volume-ground.js",
-      "bytes": 13643,
-      "sha256": "e3364c460e83aded5c89080af38ec89a2990942f89e17dcd0304af80ea918fe4",
+      "bytes": 14492,
+      "sha256": "ca742cb7ab412f7bca170e1d0079a50856294ed33ac77e40741b525243341b4a",
       "mime_type": "text/javascript"
     },
     {
@@ -357,8 +357,8 @@
     },
     {
       "path": "volume-render.js",
-      "bytes": 76335,
-      "sha256": "5da7b6cc9194006b93eeb5f2107f20dfbcc7cdfa861e900eeeeea1b295715098",
+      "bytes": 80390,
+      "sha256": "5cc0e06b40e07f45f88366706c0ba964edd3ccf7feed1faaa166f5108380936c",
       "mime_type": "text/javascript"
     },
     {
@@ -369,8 +369,8 @@
     },
     {
       "path": "volume-viewer.js",
-      "bytes": 57351,
-      "sha256": "4c4f92654e8ec559057b47e78f260f6806f8f6a704da12bf839fa435081cb058",
+      "bytes": 57510,
+      "sha256": "a458b464cf16b2d4f11cafaf78a625bb70aab75f69030cff7fd7ca033d544f5d",
       "mime_type": "text/javascript"
     },
     {

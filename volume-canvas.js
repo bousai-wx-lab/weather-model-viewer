@@ -1,6 +1,6 @@
 // Software rendering uses one camera and one resolution for every pose.
 import { clamp } from './volume-data.js?v=camera-height';
-import { drawCanvasWeather } from './volume-render.js?v=near-wind-v33';
+import { drawCanvasWeather } from './volume-render.js?v=terrain-lines-1';
 import { camera, paintMesh } from './volume-ground-cpu.js?v=cloud-steady-v15';
 import { paintClouds } from './volume-cloud-cpu.js?v=cloud-profiles-v22';
 
@@ -120,5 +120,41 @@ export function canvasGraphics(canvas) {
     drawCanvasWeather(ctx,bands,layers,buffers,project,clock);
     return false;
   }
-  return {clear,upload,setBasemap,render,software:true};
+  function drawGroundLines(segments,color,width,opacity,view) {
+    if (!scene?.key || !segments?.length || !(width>0 && opacity>0)) return;
+    const {width:w,height:h,depth}=scene;
+    ctx.save();
+    ctx.beginPath();
+    // At most one pixel between tests. A hidden interval breaks the path
+    // even if both endpoints are visible on either side of a ridge.
+    for (let i=0;i<segments.length;i+=6) {
+      const x=segments[i], y=segments[i+1], z=segments[i+2];
+      const dx=segments[i+3]-x, dy=segments[i+4]-y, end=segments[i+5];
+      if (!(z>0 && end>0)) continue;
+      const n=Math.max(1,Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))));
+      const inv=1/z, slope=1/end-inv;
+      let drawing=false;
+      for (let j=0;j<n;j++) {
+        const t=(j+.5)/n, u=Math.floor(x+dx*t), v=Math.floor(y+dy*t);
+        const d=1/(inv+slope*t);
+        const visible=u>=0 && u<w && v>=0 && v<h && d>=view.near && d<=depth[v*w+u]*1.003;
+        if (visible===drawing) continue;
+        if (visible) ctx.moveTo(x+dx*j/n,y+dy*j/n);
+        else ctx.lineTo(x+dx*j/n,y+dy*j/n);
+        drawing=visible;
+      }
+      if (drawing) ctx.lineTo(x+dx,y+dy);
+    }
+    ctx.globalAlpha=opacity;
+    ctx.lineCap='round';
+    const [r,g,b]=color.slice(1).match(/../g).map(channel=>parseInt(channel,16));
+    ctx.strokeStyle=.2126*r+.7152*g+.0722*b<128 ? '#ffffff85' : '#101921a6';
+    ctx.lineWidth=width+1.5;
+    ctx.stroke();
+    ctx.strokeStyle=color;
+    ctx.lineWidth=width;
+    ctx.stroke();
+    ctx.restore();
+  }
+  return {clear,upload,setBasemap,render,drawGroundLines,software:true};
 }

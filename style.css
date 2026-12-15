@@ -948,7 +948,6 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .volume-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) 228px; }
 .volume-stage { position: relative; min-width: 0; min-height: 0; background: #0b131c; overflow: hidden; }
 #volume-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
-.volume-ground-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #volume-names { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 #volume-names span { position: absolute; white-space: nowrap; line-height: 18px; font-weight: 650; color: #fff; text-shadow: -1px -1px 2px #11202b, 1px -1px 2px #11202b, -1px 1px 2px #11202b, 1px 1px 2px #11202b; }
 #volume-names span::before { content: ""; display: inline-block; vertical-align: middle; width: 4px; height: 4px; margin-right: 3px; border-radius: 50%; background: currentColor; box-shadow: 0 0 2px 1px #14212c; }

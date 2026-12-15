@@ -16,6 +16,7 @@ attribute vec3 destination;
 attribute vec4 endInk;
 attribute vec2 corner;
 uniform vec2 windPixel;
+uniform vec3 linePixel;
 uniform vec4 camera; // yaw, pitch, view radius in km, vertical exaggeration
 uniform vec2 originDelta, radiansPerKm, meridian, lens, clip, extent;
 varying vec2 localPoint;
@@ -50,6 +51,23 @@ vec4 project(vec3 p) {
   return vec4(vec2(right,up)*lens, dist-2.*clip.y, dist);
 }
 void main() {
+  if (kind == 15.) {
+    // Expand each projected segment in CSS pixels. The terrain projection
+    // stores 1-near/depth in the depth buffer. Its reciprocal depth, not
+    // the distance itself, interpolates linearly across a screen segment.
+    vec2 delta=destination.xy-position.xy;
+    float span=length(delta);
+    vec2 tangent=span>.0001 ? delta/span : vec2(1.,0.);
+    float radius=pixels*.5, pad=radius+.5*linePixel.z;
+    uv=vec2(mix(-pad,span+pad,corner.x),pad*corner.y);
+    vec2 p=position.xy+tangent*uv.x+vec2(-tangent.y,tangent.x)*uv.y;
+    float t=span>.0001 ? uv.x/span : 0.;
+    float invDepth=mix(1./position.z,1./destination.z,t);
+    float z=clamp(1.-2.*clip.y*invDepth*1.003,-1.,1.);
+    gl_Position=vec4(p*linePixel.xy+vec2(-1.,1.),z,1.);
+    ink=color; glyph=span; elapsed=radius; distanceFade=linePixel.z;
+    return;
+  }
   if (kind == 12. || kind == 13.) {
     uv=position.xy;
     gl_Position=vec4(position.xy,0.,1.);
@@ -441,6 +459,13 @@ void main() {
     gl_FragColor=c;
     return;
   }
+  if (kind == 15.) {
+    // Round caps join independent line segments without corner gaps.
+    float along=uv.x-clamp(uv.x,0.,glyph);
+    float d=length(vec2(along,uv.y));
+    gl_FragColor=vec4(ink,alpha*clamp(.5+(elapsed-d)/distanceFade,0.,1.));
+    return;
+  }
   float a = alpha;
   if (all(lessThan(abs(localPoint-innerCenter),innerExtent))) discard;
   if (kind == 11.) {
@@ -583,11 +608,72 @@ function createRenderer(gl,notify) {
   const attrs = ['position','color','extra','symbol'].map(k => gl.getAttribLocation(program,k));
   const ribbonAttrs=[...attrs,...['destination','endInk','corner'].map(k=>gl.getAttribLocation(program,k))];
   const pixelSize=gl.getUniformLocation(program,'windPixel');
+  const linePixel=gl.getUniformLocation(program,'linePixel');
   const angle=gl.drawArraysInstanced ? null : gl.getExtension('ANGLE_instanced_arrays');
   const instanced=gl.drawArraysInstanced || angle;
   const corners=gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER,corners);
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,-1,0,1,1,-1,1,1]),gl.STATIC_DRAW);
+  let lineBuffer, groundReady=false;
+  const lineCorners=[0,-1,0,1,1,-1,1,-1,0,1,1,1];
+  function drawGroundLines(segments,color,width,opacity,view) {
+    if (!groundReady || !segments?.length || !(width>0 && opacity>0)) return;
+    const count=segments.length/6;
+    const start=attrs[0], end=ribbonAttrs[4], corner=ribbonAttrs[6];
+    const divisor=(i,n)=>angle ? angle.vertexAttribDivisorANGLE(i,n) : gl.vertexAttribDivisor(i,n);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform1f(uniforms.kind,15);
+    gl.uniform2f(uniforms.clip,view.distance,view.near);
+    gl.uniform3f(linePixel,2/canvas.clientWidth,-2/canvas.clientHeight,canvas.clientWidth/canvas.width);
+    for (const i of attrs) gl.disableVertexAttribArray(i);
+    lineBuffer ??=gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,lineBuffer);
+    if (instanced) {
+      gl.bufferData(gl.ARRAY_BUFFER,segments,gl.STREAM_DRAW);
+      divisor(start,1);
+      divisor(end,1);
+    } else {
+      // WebGL 1 without ANGLE_instanced_arrays still needs wide strokes.
+      const vertices=new Float32Array(count*48);
+      let at=0;
+      for (let i=0;i<segments.length;i+=6) {
+        for (let j=0;j<12;j+=2) {
+          for (let k=0;k<6;k++) vertices[at++]=segments[i+k];
+          vertices[at++]=lineCorners[j];
+          vertices[at++]=lineCorners[j+1];
+        }
+      }
+      gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STREAM_DRAW);
+    }
+    const stride=instanced ? 24 : 32;
+    gl.enableVertexAttribArray(start);
+    gl.enableVertexAttribArray(end);
+    gl.enableVertexAttribArray(corner);
+    gl.vertexAttribPointer(start,3,gl.FLOAT,false,stride,0);
+    gl.vertexAttribPointer(end,3,gl.FLOAT,false,stride,12);
+    if (instanced) gl.bindBuffer(gl.ARRAY_BUFFER,corners);
+    gl.vertexAttribPointer(corner,2,gl.FLOAT,false,instanced?0:32,instanced?0:24);
+    function stroke(size,r,g,b,a) {
+      gl.vertexAttrib3f(attrs[1],r,g,b);
+      gl.uniform1f(uniforms.pixels,size);
+      gl.uniform1f(uniforms.alpha,opacity*a);
+      if (!instanced) gl.drawArrays(gl.TRIANGLES,0,count*6);
+      else if (angle) angle.drawArraysInstancedANGLE(gl.TRIANGLE_STRIP,0,4,count);
+      else gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,count);
+    }
+    const [r,g,b]=rgb(color);
+    if (.2126*r+.7152*g+.0722*b<128/255) stroke(width+1.5,1,1,1,133/255);
+    else stroke(width+1.5,16/255,25/255,33/255,166/255);
+    stroke(width,r,g,b,1);
+    if (instanced) { divisor(start,0); divisor(end,0); }
+    gl.disableVertexAttribArray(start);
+    gl.disableVertexAttribArray(end);
+    gl.disableVertexAttribArray(corner);
+  }
   function drawRibbons(batch,opacity,width,height) {
     const divisor=(index,n)=>angle ? angle.vertexAttribDivisorANGLE(index,n) : gl.vertexAttribDivisor(index,n);
     gl.uniform1f(uniforms.kind,14);
@@ -754,6 +840,8 @@ function createRenderer(gl,notify) {
     gl.drawArrays(gl.TRIANGLES,0,3);
   }
   function clear(close=false) {
+    groundReady=false;
+    if (close && lineBuffer) { gl.deleteBuffer(lineBuffer); lineBuffer=null; }
     cloudKey=null;
     notify('');
     if (close) {
@@ -789,6 +877,7 @@ function createRenderer(gl,notify) {
     buffers.set(name,batch);
   }
   function render(view, grid, layers, clock, bands, overview) {
+    groundReady=false;
     if (scheduler.busy()) return true;
     const ratio = Math.min(devicePixelRatio || 1, 2);
     const width = Math.max(1,Math.round(canvas.clientWidth * ratio));
@@ -989,9 +1078,10 @@ function createRenderer(gl,notify) {
     }
     selectBand(bands[0]);
     draw('probe',0,.9);
+    groundReady=true;
     return refiningClouds;
   }
-  return { clear, upload, render, setBasemap };
+  return { clear, upload, render, setBasemap, drawGroundLines };
 }
 
 export function baseImage(grid,geometry,size) {
