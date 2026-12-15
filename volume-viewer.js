@@ -1,12 +1,12 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-profiles-v22';
-import { canvasGraphics } from './volume-canvas.js?v=cloud-profiles-v22';
+import { canvasGraphics } from './volume-canvas.js?v=wind-flow-v23';
 import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
 import { createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=3d-ground-options';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
 import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
-import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=3d-coast-wind-scale';
-import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry } from './volume-render.js?v=cloud-profiles-v22';
+import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=wind-flow-v23';
+import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-flow-v23';
 import { createWindColors } from './volume-wind-colors.js?v=3d-coast-wind-scale';
 
 const phases = elementScale('precipitation_phase');
@@ -74,7 +74,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   });
   const selectedWindLayers=new Set(['10m']);
   let availableWindLayers=[];
-  let seededHeight;
+  let windView;
   const minRadius=.12;
   const maxRadius=()=>Math.max(7500,6000*canvas.clientHeight/Math.max(1,canvas.clientWidth));
   let scene, solarTimer, clockStart=0, gesture, grab;
@@ -384,6 +384,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       ramp.style.background = scale.background;
       const compare=layers.wind.scope!=='all';
       if (data && !compare) entry(data.nextWind ? '追跡区間 '+context.formatTime(time.value)+' → '+context.formatTime(data.windEnd)+' JST' : '次の予報なし · 選択時刻の流線');
+      if (data?.nextWind && !compare) entry('粒は予報の風で移動します。始点から風上へは選択時刻の風に沿って線を延ばしています。');
       if (compare) entry(layers.wind.scope.length ? '選択時刻の水平風 · 白い粒は進む向き' : '表示する風の層が選ばれていません');
       if (grid && windStrata.size) {
         const pressures=data.levels.filter(p=>windStrata.has(p));
@@ -475,6 +476,17 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     }
     legend(); refresh();
   }
+  function windCoverage() {
+    const {mode,radius,lens,focusHeight,exaggeration}=view;
+    return {mode,radius,lens,focusHeight,exaggeration,aspect:canvas.clientWidth/Math.max(1,canvas.clientHeight)};
+  }
+  function updateWindCoverage() {
+    if (!grid || !layers.wind.on || !windView) return;
+    const current=windCoverage();
+    if (Object.keys(current).some(k=>current[k]!==windView[k])) {
+      buildLayer('wind'); legend(); refresh();
+    }
+  }
   function buildLayer(id) {
     if (!grid || !layers[id].on) return;
     counts[id]=0;
@@ -485,22 +497,22 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     }
     if (id==='wind') {
       windStrata.clear(); windBatches.clear();
-      seededHeight=get('height').valueAsNumber;
+      windView=windCoverage();
+      const domain=scene.bands.findLast(band=>band.weather).grid;
+      const vertices=windGeometry(domain,layers.wind,data.levels,windView);
+      counts.wind=vertices.lines.length/11;
+      for (const layer of vertices.seeded.keys()) windStrata.add(layer);
+      windBatches.set(0,Float32Array.from(vertices.lines));
+      graphics.upload('windMotion',vertices.motion,'POINTS',0);
+      windColors.setLines([...windBatches.values()]);
+      paintWind();
+      return;
     }
     for (const band of scene?.bands ?? []) {
       if (!band.weather) continue;
-      const vertices=weatherGeometry(id,band.grid,layers[id],data.levels,get('threshold').valueAsNumber,band.inner,view.mode==='eye' ? view.focusHeight : NaN);
-      const primary=id==='wind' ? vertices.lines : vertices;
-      counts[id]+=primary.length/11;
-      if (id==='wind') {
-        for (const layer of vertices.seeded.keys()) windStrata.add(layer);
-        windBatches.set(band.index,Float32Array.from(vertices.lines));
-        graphics.upload('windMotion',vertices.motion,'POINTS',band.index);
-      } else graphics.upload(id,primary,modes[id],band.index);
-    }
-    if (id==='wind') {
-      windColors.setLines([...windBatches.values()]);
-      paintWind();
+      const vertices=weatherGeometry(id,band.grid,layers[id],data.levels,get('threshold').valueAsNumber);
+      counts[id]+=vertices.length/11;
+      graphics.upload(id,vertices,modes[id],band.index);
     }
   }
   function paintWind() {
@@ -698,7 +710,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         uploadTerrain(graphics.software ? (index===0 ? 72 : 32) : (index===0 ? 144 : 64));
         borders.invalidateTerrain();
         focusHeight();
-        if (index===0) {uploadBuildings();readout();}
+        if (index===0) {uploadBuildings();readout();updateWindCoverage();}
         else readCameraHeight();
         refresh();
       });
@@ -765,9 +777,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     settled=setTimeout(()=>{
       if (!dialog.open) return;
       updateCoastDetail();
-      if (grid && eye && layers.wind.on && seededHeight!==get('height').valueAsNumber) {
-        buildLayer('wind'); legend(); refresh();
-      }
+      updateWindCoverage();
       if (!cityPoint || cityPoint[0]!==view.lon || cityPoint[1]!==view.lat) resolveLocation();
     },220);
   }

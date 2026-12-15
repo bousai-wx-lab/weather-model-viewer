@@ -220,8 +220,11 @@ function windField(fields,lon,lat,kx) {
 
 // Integrate in physical seconds. A comparison surface follows its model height
 // and the selected instant's horizontal vector, as on the plan-view map.
-export function traceWind(grid,start,spacing,layer=null,fixed=false,maxSteps=96) {
+export function traceWind(grid,start,spacing,layer=null,fixed=false,maxSteps=96,reach=Infinity,upstream=false) {
   const path=[];
+  // A backward streamline samples only the selected wind field. Negative
+  // times are travel coordinates for animation, never forecast timestamps.
+  if (upstream) fixed=true;
   const horizon=fixed ? Infinity : grid.duration ?? Infinity;
   let point=start, time=0;
   function sample(p,t) {
@@ -241,11 +244,13 @@ export function traceWind(grid,start,spacing,layer=null,fixed=false,maxSteps=96)
     const speed=Math.hypot(wind[0],wind[1],wind[2]);
     if (speed<.01 && !Number.isFinite(horizon)) break;
     path.push({point,speed,time,vertical:layer ? NaN : wind[2],pressure:wind[3]});
-    const dt=Math.min(horizon-time, 300, 1000*Math.min(spacing,grid.nativeStep*.35)/Math.max(.01,speed), 75/Math.max(.001,Math.abs(wind[2])));
-    if (dt<.001) break;
+    const step=Math.min(horizon-time, upstream ? 900 : 300, 1000*Math.min(reach,spacing,grid.nativeStep*.35)/Math.max(.01,speed), 75/Math.max(.001,Math.abs(wind[2])));
+    if (step<.001) break;
+    const dt=upstream ? -step : step;
     const middle=sample(advance(point,wind,dt/2),time+dt/2);
     if (!middle) break;
     point=advance(point,middle,dt);
+    reach-=step*Math.hypot(middle[0],middle[1],middle[2])/1000;
     time+=dt;
   }
   return path;

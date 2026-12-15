@@ -2,9 +2,8 @@ import { cloudSpace, cloudSpaceGLSL } from './volume-cloud-space.js?v=cloud-prof
 import { cloudProjection, coverGLSL } from './volume-reprojection.js?v=cloud-profiles-v22';
 import { cloudScheduler } from './volume-gpu.js?v=cloud-steady-v15';
 import { gradientDirections } from './volume-clouds.js?v=cloud-profiles-v22';
-import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=3d-coast-wind-scale';
+import { atHeight, clamp, earthRadius, freezingPolygon, KM_LAT, rainSource, traceWind } from './volume-data.js?v=wind-flow-v23';
 
-const windPulseSeconds = 600;
 const stationNear=120, stationFar=1400, stationShrink=.40;
 
 const vertex = `
@@ -437,9 +436,9 @@ void main() {
   }
   if (kind == 1. || kind == 6.) a *= mix(.38,1.,distanceFade);
   if (kind == 1. && windPhase >= 0.) {
-    float phase = fract(elapsed-windPhase);
+    float phase = fract(elapsed-windPhase*glyph);
     float pulse = smoothstep(.04,.40,phase)*(1.-smoothstep(.40,.55,phase));
-    a *= mix(.35,1.,pulse);
+    a *= mix(.64,1.,pulse);
     pigment = mix(pigment,vec3(1.),.30*pulse);
   }
   if (kind == 2. || kind == 4. || kind == 6. || kind == 7.) {
@@ -477,8 +476,7 @@ const basic = [0,0,0,0];
 function add(out, p, color, extra = basic, shape = 0) {
   out.push(...p, ...color, ...extra, shape);
 }
-function randomSource() {
-  let n = 618937;
+function randomSource(n=618937) {
   return () => ((n = (Math.imul(1664525, n) + 1013904223) >>> 0) / 4294967296);
 }
 
@@ -766,7 +764,7 @@ function createRenderer(gl,notify) {
         cutout ? edge*previous.step*(previous.ny-1)*.5 : 0);
     }
     gl.uniform1f(uniforms.clock,clock);
-    gl.uniform1f(uniforms.windPhase,showWindHighlight ? (windClock % windPulseSeconds)/windPulseSeconds : -1);
+    gl.uniform1f(uniforms.windPhase,showWindHighlight ? windClock : -1);
     gl.uniform1f(uniforms.verticalFlow,layers.wind.verticalFlow ? 1 : 0);
     const draw = (name,kind,alpha,pixels=1) => {
       const batch = buffers.get(activeBand+'/'+name);
@@ -1011,63 +1009,100 @@ export function terrainMesh(grid,elevation,subdivisions) {
   return {vertices:terrain.subarray(0,at),heightAt};
 }
 
-export function weatherGeometry(id, grid, style, levels, threshold, inner, eyeHeight) {
-  const out=[], rand=randomSource(), colors=style.colors.map(rgb), { rows,nx,ny,step }=grid;
-  const density=style.density;
-  if (id === 'wind') {
-    const motion=[], seeded=new Map();
-    // Give every supplied pressure surface its own seeds at every zoom.
-    // The additional eye-height seeds make nearby air visible even in a wide layer.
-    const compare=Array.isArray(style.scope);
-    const strata=compare ? style.scope : ['10m', ...levels];
-    if (!compare && !inner && Number.isFinite(eyeHeight)) strata.push('eye');
-    const rx=(nx-1)*step/2, ry=(ny-1)*step/2;
-    const [west,south,east,north]=grid.windBounds;
-    const x0=Math.max(-rx,west), y0=Math.max(-ry,south), x1=Math.min(rx,east), y1=Math.min(ry,north);
-    if (x1<=x0 || y1<=y0) return {lines:out,motion,seeded};
-    // Keep the density of a single comparison surface. Share a bounded
-    // seed budget when many surfaces are displayed together.
-    const comparisonBudget=(inner ? 280 : 840)/Math.max(1,strata.length);
-    const perSurface=compare ? Math.min(inner ? 140 : 420,comparisonBudget) : (inner ? 26 : 60);
-    for (const stratum of strata) {
-      const budget=stratum==='eye' ? 48 : perSurface;
-      const attempts=Math.max(inner ? 6 : 12,Math.ceil(budget*density));
+// All map bands use the same geographic origin. Trace on the widest grid,
+// then draw in one pass without cutting paths at terrain resolution changes.
+export function windGeometry(grid, style, levels, view) {
+  const lines=[], motion=[], seeded=new Map();
+  const compare=Array.isArray(style.scope);
+  const fixed=compare || !grid.duration;
+  const strata=compare ? style.scope : ['10m', ...levels];
+  if (!compare && view.mode==='eye') strata.push('eye');
+  const [west,south,east,north]=grid.windBounds;
+  const limit=Math.min(grid.step*(grid.ny-1)/2,Math.max(-west,-south,east,north));
+  const perSurface=compare ? Math.min(210,480/Math.max(1,strata.length)) : 26;
+  const verticalScale=view.exaggeration/1000;
+
+  function append(x,y,z,layer,radius,offset) {
+    const spacing=radius/18;
+    const start=[x,y,z];
+    const forward=traceWind(grid,start,spacing,layer,fixed,96,radius*.80);
+    if (forward.length<2) return false;
+    // Follow the same vector at the join. The upstream part is an
+    // instantaneous streamline, not a forecast extrapolated into the past.
+    const back=traceWind(grid,start,spacing,layer,true,160,radius*.52,true);
+    back.reverse().pop();
+    const path=back.concat(forward);
+    const first=fixed ? path[0].time : 0;
+    const total=forward.at(-1).time-first;
+    // Widen the spacing of highlights at a distance without changing speed.
+    const rate=1/clamp(260*radius/Math.max(3,forward[0].speed),10,24000);
+    for (let i=1; i<path.length; i++) {
+      const a=path[i-1], b=path[i];
+      const marker=a.time>=first ? motion.length : -1;
+      for (const v of [a,b]) add(lines,v.point,[0,0,0],[v.time*rate+offset,v.speed,v.pressure,marker],rate);
+      if (marker<0) continue;
+      const delta=b.point.map((value,k)=>value-a.point[k]);
+      add(motion,a.point,layer ? [0,0,1] : [a.vertical,b.vertical,0],[...delta,(a.time-first)/total+offset],(b.time-a.time)/total);
+      motion.push(1/total);
+    }
+    return true;
+  }
+
+  for (const stratum of strata) {
+    const eye=stratum==='eye';
+    const layer=compare || stratum==='10m' ? stratum : null;
+    // A distant surface needs a wider footprint even when the viewer is at
+    // street level. Size it before sampling, independently of look direction.
+    const center=eye ? view.focusHeight : grid.layerWind(0,0,stratum)?.z;
+    // When a pressure surface intersects terrain at the centre, estimate
+    // its footprint only. Every seed still requires a valid local height.
+    const nominal=Number.isFinite(stratum) ? 44330*(1-(stratum/1013.25)**.1903) : view.focusHeight;
+    const depth=Math.abs((center ?? nominal)-view.focusHeight)*verticalScale;
+    const near=layer && view.mode==='eye' ? .006 : view.radius*1.30;
+    const span=Math.hypot(near,depth*Math.max(1,view.aspect)*1.12/view.lens);
+    const seed=eye ? 1 : stratum==='10m' ? 2 : stratum;
+    let inner=0, ring=0;
+    for (let radius=Math.min(span,limit);radius>inner;radius=Math.min(limit,radius*4)) {
+      const x0=Math.max(-radius,west), y0=Math.max(-radius,south);
+      const x1=Math.min(radius,east), y1=Math.min(radius,north);
+      if (x1<=x0 || y1<=y0) {inner=radius;continue;}
+      // Surround the central footprint with sparser seeds for shallow rays.
+      // The rings determine only the origins, never the ends of the lines.
+      const budget=eye ? 36 : perSurface*(inner ? .34 : 1);
+      // Keep each layer stable when neighbours leave the domain or are hidden.
+      const rand=randomSource(618937+Math.imul(seed,2654435761)+Math.imul(ring++,2246822519));
+      const attempts=Math.max(2,Math.ceil(budget*style.density));
       const cols=clamp(Math.round(Math.sqrt(attempts*(x1-x0)/(y1-y0))),1,attempts);
       const nrows=Math.ceil(attempts/cols);
       for (let n=0; n<cols*nrows; n++) {
         const x=x0+((n%cols+rand())/cols)*(x1-x0);
         const y=y0+((Math.floor(n/cols)+rand())/nrows)*(y1-y0);
-        if (inner && Math.abs(x)<inner[0] && Math.abs(y)<inner[1]) continue;
-        const surface=stratum==='10m';
+        const side=rand(), jitter=rand(), offset=rand();
+        if (Math.max(Math.abs(x),Math.abs(y))<inner) continue;
         let z;
-        if (compare || surface) z=grid.layerWind(x,y,stratum)?.z;
-        else if (stratum==='eye') z=eyeHeight+(rand()-.5)*Math.min(1000,step*450);
+        if (eye) z=view.focusHeight+(jitter-.5)*Math.min(1000,radius*.9/verticalScale);
+        else if (layer) z=grid.layerWind(x,y,stratum)?.z;
         else {
           const profile=grid.column(x,y)?.profile;
           const i=profile?.findIndex((v,index)=>index>0 && v.pressure===stratum) ?? -1;
           if (i<1) continue;
           const here=profile[i], above=profile[i+1], below=profile[i-1];
-          const other=above && !above.gapBelow && (i===1 || rand()>.5) ? above : i>1 && !here.gapBelow ? below : here;
-          z=n%2===0 ? here.height : here.height+rand()*.50*(other.height-here.height);
+          const other=above && !above.gapBelow && (i===1 || side>.5) ? above : i>1 && !here.gapBelow ? below : here;
+          z=n%2===0 ? here.height : here.height+jitter*.50*(other.height-here.height);
         }
-        if (!Number.isFinite(z)) continue;
-        const constraint=compare || surface ? stratum : null;
-        const path=traceWind(grid,[x,y,z],step*.60,constraint,compare), offset=rand();
-        if (path.length<2) continue;
-        seeded.set(stratum,(seeded.get(stratum) ?? 0)+1);
-        const total=path.at(-1).time;
-        // Use equal intervals of travel time so the highlight follows the local wind speed.
-        for (let i=1; i<path.length; i++) {
-          const a=path[i-1], b=path[i];
-          for (const v of [a,b]) add(out,v.point,[0,0,0],[v.time/windPulseSeconds+offset,v.speed,v.pressure,0]);
-          const delta=b.point.map((value,k)=>value-a.point[k]);
-          add(motion,a.point,constraint ? [0,0,1] : [a.vertical,b.vertical,0],[...delta,a.time/total+offset],(b.time-a.time)/total);
-          motion.push(1/total);
-        }
+        if (Number.isFinite(z) && append(x,y,z,layer,radius,offset))
+          seeded.set(stratum,(seeded.get(stratum) ?? 0)+1);
       }
+      if (eye) break;
+      inner=radius;
     }
-    return { lines:out, motion, seeded };
   }
+  return {lines,motion,seeded};
+}
+
+export function weatherGeometry(id, grid, style, levels, threshold) {
+  const out=[], rand=randomSource(), colors=style.colors.map(rgb), { rows,nx,ny,step }=grid;
+  const density=style.density;
   if (id === 'freezing' || id === 'wet') {
     const wet=id==='wet', stride=density<.7 ? 3 : density<1.3 && !wet ? 2 : 1;
     const refinement=wet && density>1.3 ? 2 : 1;
@@ -1158,7 +1193,9 @@ const canvasTracks = new WeakMap();
 function windTracks(lines, density) {
   if (canvasTracks.has(lines)) return canvasTracks.get(lines);
   const ranges = [];
-  const stride = Math.max(1, Math.ceil(lines.length / (22 * 5000 * density)));
+  // One wind buffer now covers all distances, including the upstream
+  // portions. Budget for the whole view instead of a single terrain band.
+  const stride = Math.max(1, Math.ceil(lines.length / (22 * 16000 * density)));
   let track = 0;
   for (let start = 0; start < lines.length;) {
     let end = start + 22;
@@ -1188,7 +1225,6 @@ export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock, w
     const lines = buffers.get(prefix + 'wind');
     if (wind.on && wind.opacity && lines?.length) {
       const motion = buffers.get(prefix + 'windMotion');
-      const phase = (windClock % windPulseSeconds) / windPulseSeconds;
       const paths = new Map();
       ctx.globalAlpha = wind.opacity;
       for (const [start, end] of windTracks(lines, wind.density)) {
@@ -1196,11 +1232,11 @@ export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock, w
         for (let i = start; i < end; i += 22) {
           const b = project(band, lines[i + 11], lines[i + 12], lines[i + 13]);
           if (a && b) {
-            const t = fract((lines[i + 6] + lines[i + 17]) * .5 - phase);
+            const t = fract((lines[i + 6] + lines[i + 17]) * .5 - windClock * lines[i + 10]);
             const highlight = Math.max(0, Math.min((t - .04) / .36, (.55 - t) / .15));
             const pulse = showWindHighlight ? Math.round(3 * highlight) / 3 : 1;
             // Batch similar colours so a single stroke covers many segments.
-            const color = `rgba(${channel(lines[i + 3])},${channel(lines[i + 4])},${channel(lines[i + 5])},${.35 + .65 * pulse})`;
+            const color = `rgba(${channel(lines[i + 3])},${channel(lines[i + 4])},${channel(lines[i + 5])},${.64 + .36 * pulse})`;
             if (!paths.has(color)) paths.set(color, new Path2D());
             const path = paths.get(color);
             path.moveTo(a.x, a.y);
@@ -1208,7 +1244,8 @@ export function drawCanvasWeather(ctx, bands, layers, buffers, project, clock, w
           }
           a = b;
           if (!motion?.length) continue;
-          const j = i / 22 * 12;
+          const j = lines[i + 9];
+          if (j < 0) continue;
           const f = fract(windClock * motion[j + 11] - motion[j + 9]) / motion[j + 10];
           if (f >= 1) continue;
           const p = project(band, motion[j] + f * motion[j + 6],
