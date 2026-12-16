@@ -1,8 +1,8 @@
-import { completeColumns, pointBlock } from './point-blocks.js?v=day24';
-import { loadDaily, preparedTimes, preparedSurface } from './prepared.js?v=day24';
-import { MISSING, SHOWALTER_LEVELS, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs } from './layers.js?v=selected-period';
+import { completeColumns, pointBlock } from './point-blocks.js?v=model-sites-1';
+import { loadDaily, preparedTimes, preparedSurface } from './prepared.js?v=model-sites-1';
+import { MISSING, SHOWALTER_LEVELS, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs } from './layers.js?v=model-sites-1';
 import { calculateUpperSnow } from './upper-snow.js?v=surface-icing';
-import { EXTERNAL_MODELS, amountHours, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=partial-gfs';
+import { EXTERNAL_MODELS, amountHours, dataDirectory, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=model-sites-1';
 
 const SOURCE = 'https://openmeteo.s3.amazonaws.com';
 const HOUR = 3600000;
@@ -124,7 +124,7 @@ export async function historyCatalog(key, latest, now = Date.now()) {
 }
 
 async function regionalIFS() {
-  const response = await get(new URL('./data/ifs-upper.json', import.meta.url), { cache: 'no-cache' });
+  const response = await get(new URL('ifs-upper.json', dataDirectory('ecmwf')), { cache: 'no-cache' });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error('ECMWF上層の初期値を取得できませんでした。');
   const { run, times, files } = await response.json();
@@ -403,7 +403,7 @@ function unavailable(model, level, element) {
 function sourceRead(request, signal) {
   signal?.throwIfAborted();
   if (!worker) {
-    worker = new Worker(new URL('./om-codec/worker.js?v=selected-period', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./om-codec/worker.js?v=model-sites-1', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data: { id, fields, error } }) => {
       const pending = requests.get(id);
       if (!pending) return;

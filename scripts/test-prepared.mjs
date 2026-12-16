@@ -1,10 +1,10 @@
 // Run with Node 22+. Synthetic inputs only, including the EC cadence boundary.
 import assert from 'node:assert/strict';
 import { pack } from './prepare-frames.mjs';
-import { MISSING, totalSnowfall } from '../layers.js';
-import { acceptPrepared, dailyRuns, preparedPeriod, preparedSurface, preparedTimes, previousPrepared, refreshDaily, refreshPrevious, setPrepared, unpack } from '../prepared.js?v=day24';
-import { EXTERNAL_MODELS, expectedTimes, nativeForecastHours } from '../forecast-models.js';
-import { dailyForecast, interpolateGrid, relativeHumidityPercent } from '../archive.js';
+import { layerFile, loadElement, loadRainSeries, MISSING, totalSnowfall } from '../layers.js';
+import { acceptPrepared, dailyRuns, preparedPeriod, preparedSurface, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious, setPrepared, unpack } from '../prepared.js?v=model-sites-1';
+import { dataDirectory, EXTERNAL_MODELS, expectedTimes, nativeForecastHours } from '../forecast-models.js';
+import { dailyForecast, interpolateGrid, latestSourceRun, relativeHumidityPercent } from '../archive.js';
 
 // Limit native samples first, without turning genuine gaps into saturation.
 const rh = values => Float32Array.from(values, relativeHumidityPercent);
@@ -35,6 +35,7 @@ setPrepared({ version: 1, models: { [key]: { run, frames } } });
 let reads = 0;
 globalThis.fetch = async url => {
   reads++;
+  assert.ok(url.pathname.includes('/ecmwf-data/data/prepared-'));
   const sha = url.pathname.match(/prepared-([a-f0-9]{64})\.bin$/)[1];
   return new Response(payloads.get(sha) ?? payloads.values().next().value);
 };
@@ -79,6 +80,7 @@ const spec = { version:1, key, run, snow:true, surface:{ cells:[7], levels:[], g
   sha:digest, parts:[[binary.length,digest]] } };
 let action = 'shifted';
 globalThis.fetch = async (url, init) => {
+  assert.ok(url.pathname.includes('/ecmwf-data/data/columns-'));
   if (url.pathname.endsWith('.json')) return Response.json(spec);
   const end = binary.length - 1;
   assert.equal(init.headers.Range, 'bytes=0-' + end);
@@ -112,7 +114,7 @@ const current = warm('2026-01-01T06:00Z', 5);
 acceptPrepared(key, { ...current, previousRun: run });
 let incoming = warm('2025-12-31T18:00Z');
 globalThis.fetch = async url => {
-  assert.ok(url.pathname.endsWith('/prepared-ecmwf-previous.json'));
+  assert.ok(url.pathname.endsWith('/ecmwf-data/data/prepared-ecmwf-previous.json'));
   return Response.json(incoming);
 };
 assert.equal(await refreshPrevious(key), undefined);
@@ -125,7 +127,7 @@ assert.equal(preparedTimes(key, current.models[key].run).length, 5);
 let requestedPath;
 globalThis.fetch = async url => { requestedPath = url.pathname; return Response.json(spec); };
 await (await import('../point-blocks.js')).columnIndex(key, run);
-assert.ok(requestedPath.endsWith('/columns-ecmwf-previous.json'));
+assert.ok(requestedPath.endsWith('/ecmwf-data/data/columns-ecmwf-previous.json'));
 const complete = warm(current.models[key].run);
 acceptPrepared(key, {...complete, previousRun:run});
 assert.equal(previousPrepared(key).run, run);
@@ -177,7 +179,7 @@ assert.deepEqual((await preparedSurface(key,cycle,cycle,grid)).temperature,tempe
 const localPoint = await pointBlock(key,cycle,'surface',part.grid,[122,24],[],144);
 assert.ok(localPoint.complete);
 assert.equal(localPoint.rows[0].fields.pressure[0],10100);
-// The viewer may still have the same cycle even if a data site misses a file.
+// A live index for the same run can have a different verified grid.
 const second = packet.models[key].times[1];
 const backup = pack({key, run:cycle, end:second, grid, ground:{temperature}}, 'surface');
 const old = warm(cycle);
@@ -188,11 +190,12 @@ await refreshPrevious(key);
 const paths = [];
 globalThis.fetch = async url => {
   paths.push(url.pathname);
-  return url.pathname.includes('/ecmwf-data/') ? new Response(null, {status:404}) : new Response(backup.payload);
+  assert.ok(url.pathname.includes('/ecmwf-data/data/'));
+  return url.pathname.endsWith('/prepared-'+backup.ref.sha+'.bin') ? new Response(backup.payload) : new Response(null, {status:404});
 };
 assert.deepEqual((await preparedSurface(key,cycle,second,grid)).temperature,temperature);
 assert.equal(paths.length,2);
-assert.ok(paths[0].includes('/ecmwf-data/') && paths[1].endsWith('/data/prepared-'+backup.ref.sha+'.bin'));
+assert.ok(paths[0] !== paths[1] && paths[1].endsWith('/ecmwf-data/data/prepared-'+backup.ref.sha+'.bin'));
 acceptPrepared(key, complete);
 // A newer catalog can retire the old option without touching the live index.
 globalThis.fetch = async () => Response.json({version:1,key,runs:[]});
@@ -200,3 +203,45 @@ await refreshDaily(key);
 assert.equal(preparedTimes(key,cycle),undefined);
 assert.equal(preparedTimes(key,complete.models[key].run).length,109);
 console.log('Daily forecast list, independent map and point routes, hash checks and retirement passed.');
+
+// Model-specific indexes must work independently, even when a sibling fails.
+assert.throws(() => dataDirectory('other'), /Invalid forecast model/);
+for (const name of ['msm', 'gsm', 'ecmwf', 'gfs']) {
+  globalThis.fetch = async url => {
+    assert.ok(url.pathname.endsWith('/' + name + '-data/data/prepared-' + name + '.json'));
+    return new Response(null, { status: 404 });
+  };
+  assert.equal(await refreshPrepared(name), undefined);
+}
+globalThis.fetch = async url => {
+  assert.ok(url.pathname.endsWith('/ecmwf-data/data/ifs-upper.json'));
+  return new Response(null, { status: 404 });
+};
+assert.deepEqual(await latestSourceRun('ecmwf'), {});
+const sample = {run, grid, frames: [{end: run}]};
+const msm = {schema: 4, models: {msm: sample}, history: {msm: []}, upper: {msm: [sample]}};
+globalThis.fetch = async url => {
+  if (url.pathname.endsWith('/msm-data/data/forecast.json')) return Response.json(msm);
+  assert.ok(url.pathname.endsWith('/gsm-data/data/forecast.json'));
+  return new Response(null, { status: 503 });
+};
+const [msmResult, gsmResult] = await Promise.allSettled([readForecast('msm'), readForecast('gsm')]);
+assert.deepEqual(msmResult.value, {model: sample, history: [], upper: [sample]});
+assert.equal(gsmResult.status, 'rejected');
+globalThis.fetch = async () => Response.json(msm);
+await assert.rejects(readForecast('gsm'), /Mismatched forecast model/);
+const layerRef = {sha256:'f'.repeat(64), bytes:1};
+const nativeModel = {...sample, layers:layerRef, levels:{850:layerRef}, rain_series:layerRef, pw_series:layerRef};
+for (const [prefix, request] of [
+  ['layers-', () => layerFile(nativeModel, 'gsm')],
+  ['upper-', () => layerFile(nativeModel, 'gsm', 850)],
+  ['rain-series-', () => loadRainSeries(nativeModel, 'gsm')],
+  ['pw-series-', () => loadElement(nativeModel, 'gsm', undefined, 'pw')],
+]) {
+  globalThis.fetch = async url => {
+    assert.ok(url.pathname.endsWith('/gsm-data/data/' + prefix + layerRef.sha256 + '.json'));
+    return new Response(null, { status: 404 });
+  };
+  await assert.rejects(request(), /Layer fetch failed/);
+}
+console.log('Independent live indexes, JMA layers and ECMWF upper-air routes passed.');

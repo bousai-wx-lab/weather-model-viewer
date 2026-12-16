@@ -1,5 +1,11 @@
 const HOUR = 3600000;
 
+// Resolve every published forecast relative to this module, including worker reads.
+export function dataDirectory(key) {
+  if (!['msm', 'gsm', 'ecmwf', 'gfs'].includes(key)) throw new Error('Invalid forecast model');
+  return new URL('../' + key + '-data/data/', import.meta.url);
+}
+
 function regionalGrid(name, shape, bounds, dy, dx) {
   const [south, west] = bounds;
   const row = Math.floor((24 - south) / dy);

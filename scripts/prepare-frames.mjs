@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { MISSING, classifyWeather } from '../layers.js';
+import { dataDirectory as modelDirectory } from '../forecast-models.js';
 
 const root = new URL('../', import.meta.url);
 const nativeFetch = globalThis.fetch;
@@ -15,7 +16,7 @@ export function installReader(dataDirectory) {
   globalThis.fetch = async (input, options) => {
     const url = new URL(input);
     if (url.protocol !== 'file:') return nativeFetch(input, options);
-    if (url.href.startsWith(new URL('data/', root).href)) {
+    if (url.href.startsWith(modelDirectory('ecmwf').href)) {
       const file = basename(fileURLToPath(url));
       if (!/^ifs-(upper\.json|\d{10}-[a-z_]+_\d+hPa\.om)$/.test(file)) throw new Error('Unexpected regional file');
       if (!dataDirectory) throw new Error('Use local ECMWF upper-air data');

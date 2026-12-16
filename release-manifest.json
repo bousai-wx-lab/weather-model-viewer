@@ -3,8 +3,8 @@
   "files": [
     {
       "path": ".github/workflows/privacy-gate.yml",
-      "bytes": 8990,
-      "sha256": "072843236f14ab9607832bfdc3116d97395dc91b7eef4db63df4910b4e0c1c5a",
+      "bytes": 3428,
+      "sha256": "1a9f58dabc82982c6eba1ec563269c8b93d5d1c2eff91296e88891d8be7f934e",
       "mime_type": "application/yaml"
     },
     {
@@ -39,14 +39,14 @@
     },
     {
       "path": "app.js",
-      "bytes": 105701,
-      "sha256": "9095627121eeeca395251c062d83c6a234f0bba39622c5551d99d6dddd8b3188",
+      "bytes": 105566,
+      "sha256": "1bfcd673bbab8bd81412cf6d07bc1366b6b32ef8b99948966cff558dcd8a7f60",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
-      "bytes": 83887,
-      "sha256": "207b15568ecb1f3c1ca97e9841d3d25f15c3e3b3bf4be0f510c0e8bbb1e9ee8e",
+      "bytes": 83916,
+      "sha256": "3517d05332eb62f3ed093c93fe8bf6cb01446b6c7d408f0d174b8ed52451e1b6",
       "mime_type": "text/javascript"
     },
     {
@@ -99,8 +99,8 @@
     },
     {
       "path": "forecast-models.js",
-      "bytes": 2757,
-      "sha256": "9714c69f61c29d8c74c8bfcfedd3b22a38c11f7a2ea8a814915e3fb74e4292bc",
+      "bytes": 3042,
+      "sha256": "a24f2e627cea5cc0a0103d2f37ea2ff5632cf57e40b37b7e1892305ae9b1dbf8",
       "mime_type": "text/javascript"
     },
     {
@@ -111,20 +111,20 @@
     },
     {
       "path": "index.html",
-      "bytes": 92282,
-      "sha256": "2239deeda5ac1350089eec0c661baafd5361d732db31c587a93b4afe05b53620",
+      "bytes": 92283,
+      "sha256": "96419f5f8f1f0476964601a53bc32da1c41db1ec083806c1f86fae75af1b14d5",
       "mime_type": "text/html"
     },
     {
       "path": "layer-stack.js",
-      "bytes": 53173,
-      "sha256": "23175390281249d8543fce559e33962c8cef06e06a1a5295230f5833919e67a3",
+      "bytes": 53179,
+      "sha256": "d108f0ffb0bff7bae3a44fcede717ae6103ebbb834696aac86f7907d0b5961b4",
       "mime_type": "text/javascript"
     },
     {
       "path": "layers.js",
-      "bytes": 37308,
-      "sha256": "fa5f787759475d37747b205a285ce2211927b0e10e34354cf6502664171d30a1",
+      "bytes": 37426,
+      "sha256": "d733b27f652721654fdce40431e8ae050291e1b90c10e130eb68d369d30a6759",
       "mime_type": "text/javascript"
     },
     {
@@ -159,8 +159,8 @@
     },
     {
       "path": "om-codec/worker.js",
-      "bytes": 14697,
-      "sha256": "b2902dfab24ce02dc782b20c67768f5992ea616cff1317fa61b032955bb0decb",
+      "bytes": 14761,
+      "sha256": "f33576d481c065bdc6026ef27ac3d4289c263b4eb15d4691464815dea475a23b",
       "mime_type": "text/javascript"
     },
     {
@@ -171,8 +171,8 @@
     },
     {
       "path": "point-blocks.js",
-      "bytes": 8388,
-      "sha256": "0b0f6ec34458fd761c5da6815d5ea40fa94174664d66cbde6b3ccefbc3d55d1a",
+      "bytes": 8276,
+      "sha256": "a157c1e6d1ca1bdace45b9ab504939ab21bc17dc091100f457b721a7eed751bd",
       "mime_type": "text/javascript"
     },
     {
@@ -183,8 +183,8 @@
     },
     {
       "path": "prepared.js",
-      "bytes": 15808,
-      "sha256": "eb09a8c44bc7595730e52b60b1c0ada621a507e1333da0e18160702c05871efe",
+      "bytes": 16589,
+      "sha256": "ee86b60dc08ed4010a3ff183f2b8736f35914d1e3088a31fded09552f9ff80f9",
       "mime_type": "text/javascript"
     },
     {
@@ -195,8 +195,8 @@
     },
     {
       "path": "release-allowlist.json",
-      "bytes": 4953,
-      "sha256": "bb7ec2d2ca0bcb91115a1d6db3702472beae3dcc224ce5960145a86bbaa2a878",
+      "bytes": 5009,
+      "sha256": "6ac433f6cfab82dce495179a01124d8b345c5be12205f7d4eec7e8ab2548088e",
       "mime_type": "application/json"
     },
     {
@@ -207,8 +207,8 @@
     },
     {
       "path": "scripts/forecast.py",
-      "bytes": 42692,
-      "sha256": "5f9070ccb3cbe534bd18699d0226247ded52778953a244d0b45721d3b5f4ea4f",
+      "bytes": 42887,
+      "sha256": "05b991e67b4d5940797ff8166888a5effffdcda419af3e2f6e76f4150036d089",
       "mime_type": "text/x-python"
     },
     {
@@ -218,9 +218,15 @@
       "mime_type": "text/x-python"
     },
     {
+      "path": "scripts/model_feed.py",
+      "bytes": 8249,
+      "sha256": "5f6432f9896af85465b075a06626854b41c5b83d2787402de4e1df086244153f",
+      "mime_type": "text/x-python"
+    },
+    {
       "path": "scripts/package_pages.py",
-      "bytes": 21742,
-      "sha256": "6fb29e1241ba57095339f293ad4a8c2dac4f4c7653f6a66a2db87748cefb3cd4",
+      "bytes": 22851,
+      "sha256": "dea3ff8e84016898ddb21597ba7bf6ab7b4120d119bb68662688a84f0092e661",
       "mime_type": "text/x-python"
     },
     {
@@ -243,8 +249,8 @@
     },
     {
       "path": "scripts/prepare-frames.mjs",
-      "bytes": 5799,
-      "sha256": "8833159cfbd5875767639750a7db07d42bd91e1ebe459064f509c8c0ca321cea",
+      "bytes": 5873,
+      "sha256": "877ce3e480915ed640a2739dfe1802cf0199271a2ab56cfc085727a932128a2c",
       "mime_type": "text/javascript"
     },
     {
@@ -272,15 +278,21 @@
       "mime_type": "text/plain"
     },
     {
+      "path": "scripts/site_jma.py",
+      "bytes": 4826,
+      "sha256": "2307129d62682359f3df26b500b14287d32d0587baac64c435cc1dfa8ce7d4c5",
+      "mime_type": "text/x-python"
+    },
+    {
       "path": "scripts/test-prepared.mjs",
-      "bytes": 10871,
-      "sha256": "31ee982485d2be8dd61560bc951aca941761a4d21acf1f1b029f0ed6934d8ad1",
+      "bytes": 13371,
+      "sha256": "c6d5cee13f48df761e5eeb4a0d5513c8e7e3c9ff83a515d997458bd8c0705862",
       "mime_type": "text/javascript"
     },
     {
       "path": "scripts/test_release.py",
-      "bytes": 29966,
-      "sha256": "7bcf3fa6d2f1269a6374132fd6640427feecf218d559e756988bb40a24b3a14c",
+      "bytes": 31134,
+      "sha256": "5568144f7e0e6dc9d0599480ea0b9d766e8754d51773a705ee0ed7d0205a6410",
       "mime_type": "text/x-python"
     },
     {

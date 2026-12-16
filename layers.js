@@ -317,7 +317,7 @@ export function paletteColor({ colors, limits, extendsBelow, gradientTicks, near
   return colors[extendsBelow ? Math.max(0, level) : level] ?? null;
 }
 
-import { interpolatesUpper, mixedCadence } from './forecast-models.js';
+import { dataDirectory, interpolatesUpper, mixedCadence } from './forecast-models.js?v=model-sites-1';
 
 const HOUR = 3_600_000;
 const INITIAL_NO_INTERVAL = new Set(['rain', 'snow', 'snow_upper', 'precipitation_phase', 'rain_snow', 'rain_snow_upper', 'rain_total', 'snow_total', 'shortwave']);
@@ -613,7 +613,7 @@ export function loadRainSeries(model, key) {
 }
 
 async function readRainSeries(model, key) {
-  const bundle = await fetchBundle(model.rain_series, 'rain-series-');
+  const bundle = await fetchBundle(key, model.rain_series, 'rain-series-');
   const { ends } = bundle;
   const run = Date.parse(model.run);
   const step = model.interval * 3600000;
@@ -697,7 +697,7 @@ export async function loadElement(model, key, level, element) {
 
 async function readPrecipitableWater(model, key) {
   if (!model.pw_series) return {};
-  const { schema, model: source, run, grid, ends, pw } = await fetchBundle(model.pw_series, 'pw-series-');
+  const { schema, model: source, run, grid, ends, pw } = await fetchBundle(key, model.pw_series, 'pw-series-');
   if (schema !== 1 || source !== key || run !== model.run || !Array.isArray(ends) || !ends.length ||
       !Array.isArray(grid) || grid.length !== 6 || !grid.every(Number.isFinite) ||
       !ends.every((end, i) => (i === 0 || end > ends[i - 1]) && model.frames.some((frame) => frame.end === end))) {
@@ -741,9 +741,10 @@ export function layerFile(model, key, level) {
   return request;
 }
 
-async function fetchBundle(ref, prefix) {
+async function fetchBundle(key, ref, prefix) {
   if (!ref || !/^[a-f0-9]{64}$/.test(ref.sha256)) throw new Error('No model layer file');
-  const response = await fetch('data/' + prefix + ref.sha256 + '.json');
+  const response = await fetch(new URL(prefix + ref.sha256 + '.json', dataDirectory(key)),
+    { credentials: 'omit', redirect: 'error' });
   if (!response.ok) throw new Error('Layer fetch failed');
   const bytes = await response.arrayBuffer();
   if (bytes.byteLength !== ref.bytes) throw new Error('Layer length mismatch');
@@ -755,7 +756,7 @@ async function fetchBundle(ref, prefix) {
 }
 
 async function loadFile(model, key, ref, level) {
-  const data = await fetchBundle(ref, level ? 'upper-' : 'layers-');
+  const data = await fetchBundle(key, ref, level ? 'upper-' : 'layers-');
   if (data.schema !== (level ? 2 : 1) || (level && data.level !== level) ||
       data.model !== key || data.run !== model.run || !data.fields ||
       data.ends.join() !== model.frames.map((frame) => frame.end).join()) {

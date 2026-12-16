@@ -1,7 +1,7 @@
 // Run-specific Pages assets. An uncovered selection uses the source reader.
 // Never substitute a different initialization or a nearby FT.
-import { MISSING, equivalentPotentialTemperature, relativeVorticity, snowGrid, totalPrecipitation, totalSnowfall } from './layers.js?v=selected-period';
-import { expectedTimes, mixedCadence } from './forecast-models.js';
+import { MISSING, equivalentPotentialTemperature, relativeVorticity, snowGrid, totalPrecipitation, totalSnowfall } from './layers.js?v=model-sites-1';
+import { dataDirectory, expectedTimes, mixedCadence } from './forecast-models.js?v=model-sites-1';
 
 const pending = new Map();
 const refreshing = new Map();
@@ -66,9 +66,10 @@ export function acceptPrepared(key, data) {
   return next;
 }
 
-function fetchIndex(name) {
+function fetchIndex(key, suffix = '') {
+  const name = key + suffix;
   if (refreshing.has(name)) return refreshing.get(name);
-  const job = fetch(new URL('./data/prepared-' + name + '.json', import.meta.url),
+  const job = fetch(new URL('prepared-' + name + '.json', dataDirectory(key)),
     { cache: 'no-cache', credentials: 'omit', signal: AbortSignal.timeout(4500) })
     .then(response => response.ok ? response.json() : undefined)
     .finally(() => refreshing.delete(name));
@@ -88,22 +89,15 @@ export function previousPrepared(key) {
 export async function refreshPrevious(key) {
   const target = previousTargets.get(key);
   if (!target || retained.has(key)) return retained.get(key);
-  const model = validModel(key, await fetchIndex(key + '-previous'));
+  const model = validModel(key, await fetchIndex(key, '-previous'));
   if (model?.run !== target || previousTargets.get(key) !== target || !fullModel(key, model)) return;
   retained.set(key, model);
   return model;
 }
 
-// The four same-origin data sites publish immutable assets. Only their small
-// run lists are polled. An older selection must never replace the live index.
-export function dataDirectory(key) {
-  if (!['msm', 'gsm', 'ecmwf', 'gfs'].includes(key)) throw new Error('Invalid forecast model');
-  return new URL('../' + key + '-data/data/', import.meta.url);
-}
-
-async function readIndex(url, limit, sha) {
+async function readIndex(url, limit, sha, timeout = 4000) {
   const response = await fetch(url, { credentials: 'omit', redirect: 'error',
-    cache: sha ? 'default' : 'no-cache', signal: AbortSignal.timeout(4000) });
+    cache: sha ? 'default' : 'no-cache', signal: AbortSignal.timeout(timeout) });
   if (!response.ok) throw new Error('Forecast index unavailable');
   const raw = await response.arrayBuffer();
   if (raw.byteLength > limit) throw new Error('Oversized forecast index');
@@ -112,6 +106,24 @@ async function readIndex(url, limit, sha) {
     if (Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') !== sha) throw new Error('Wrong forecast index');
   }
   return JSON.parse(new TextDecoder().decode(raw));
+}
+
+// MSM and GSM publish their native layer files independently. Never replace
+// a different model's live forecast when a stale or misrouted index arrives.
+export async function readForecast(key) {
+  if (key !== 'msm' && key !== 'gsm') throw new Error('Unexpected forecast model');
+  const index = await readIndex(new URL('forecast.json', dataDirectory(key)), 12000000, undefined, 12000);
+  if (index?.schema !== 4 || !['models', 'history', 'upper'].every(name =>
+    index[name] && Object.keys(index[name]).length === 1 && Object.hasOwn(index[name], key))) {
+    throw new Error('Mismatched forecast model');
+  }
+  const model = index.models[key], history = index.history[key], upper = index.upper[key];
+  if (!Array.isArray(history) || !Array.isArray(upper) || !upper.length ||
+      ![model, ...history, ...upper].every(entry => Number.isFinite(Date.parse(entry?.run)) &&
+        Array.isArray(entry.frames) && entry.frames.length && Array.isArray(entry.grid) && entry.grid.length === 6)) {
+    throw new Error('Incomplete forecast model');
+  }
+  return { model, history, upper };
 }
 
 export function dailyRuns(key) {
@@ -251,21 +263,20 @@ function read(key, run, end, kind, grid) {
     pending.set(id, ready);
     return ready;
   }
-  async function fetchFrame(base, ref) {
-    const response = await fetch(new URL('prepared-' + ref.sha + '.bin', base),
+  async function fetchFrame(ref) {
+    const response = await fetch(new URL('prepared-' + ref.sha + '.bin', dataDirectory(key)),
       { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(4500) });
     if (!response.ok) throw new Error('Prepared forecast unavailable');
     return unpack(await response.arrayBuffer(), ref, { key, run, end, kind, grid });
   }
   const task = (async () => {
-    const local = new URL('./data/', import.meta.url);
-    if (!dailyData(key, run)) return fetchFrame(local, ref);
     try {
-      return await fetchFrame(dataDirectory(key), ref);
+      return await fetchFrame(ref);
     } catch (error) {
+      // Live and historical indexes can point to the same published object.
       const backup = localModel(key, run)?.frames?.[end]?.[kind];
-      if (!validRef(backup)) throw error;
-      return fetchFrame(local, backup);
+      if (!validRef(backup) || backup.sha === ref.sha) throw error;
+      return fetchFrame(backup);
     }
   })();
   pending.set(id, task);

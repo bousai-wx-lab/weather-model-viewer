@@ -1,12 +1,12 @@
-import { columnIndex } from './point-blocks.js?v=day24';
+import { columnIndex } from './point-blocks.js?v=model-sites-1';
 import { WeatherMap } from './map.js?v=columns2';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=day24';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=model-sites-1';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=columns2';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=selected-period';
-import { mixedCadence } from './forecast-models.js';
-import { dailyData, dailyRuns, preparedAt, preparedFrame, preparedPeriod, preparedTimes, previousPrepared, refreshDaily, refreshPrepared, refreshPrevious } from './prepared.js?v=day24';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=model-sites-1';
+import { mixedCadence } from './forecast-models.js?v=model-sites-1';
+import { dailyData, dailyRuns, preparedAt, preparedFrame, preparedPeriod, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious } from './prepared.js?v=model-sites-1';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');
@@ -58,7 +58,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, year: 'numeric', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=day24');
+const archiveModule = () => import('./archive.js?v=model-sites-1');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation-upper'];
@@ -2348,7 +2348,6 @@ async function updateDaily(key, initial) {
 }
 
 async function updatePrepared(key, initial = false) {
-  updateDaily(key, initial).catch(() => {});
   const [index, { preparedForecast }] = await Promise.all([refreshPrepared(key), archiveModule()]);
   // Retire only the fast option. A pane displaying the previous run keeps
   // its selection and can still use the original source after the handover.
@@ -2370,19 +2369,23 @@ async function updatePrepared(key, initial = false) {
   return index;
 }
 
-function acceptPublished(latest, initial = false) {
-  for (const key of Object.keys(latest.models)) {
-    if (latest.models[key].run < forecasts.models[key]?.run) continue;
-    const changed = runSignature(latest.models[key]) !== runSignature(forecasts.models[key]) ||
-      JSON.stringify(latest.upper[key]) !== JSON.stringify(forecasts.upper[key]) ||
-      (latest.history?.[key] ?? []).map(runSignature).join() !==
-        (forecasts.history?.[key] ?? []).map(runSignature).join();
-    if (!changed) continue;
-    forecasts.models[key] = latest.models[key];
-    forecasts.upper[key] = latest.upper[key];
-    forecasts.history[key] = latest.history?.[key] ?? [];
-    forecastArrived(key, { initial });
-  }
+const published = { models: {}, history: {}, upper: {} };
+const jmaModels = ['msm', 'gsm'];
+async function updatePublished(key, initial = false) {
+  const { model, history, upper } = await readForecast(key);
+  if (model.run < published.models[key]?.run) return;
+  const changed = runSignature(model) !== runSignature(published.models[key]) ||
+    JSON.stringify(upper) !== JSON.stringify(published.upper[key]) ||
+    history.map(runSignature).join() !== (published.history[key] ?? []).map(runSignature).join();
+  if (!changed) return;
+  published.models[key] = model;
+  published.upper[key] = upper;
+  published.history[key] = history;
+  forecastArrived(key, { initial });
+}
+
+function refreshFast(key, initial = false) {
+  return [updatePrepared(key, initial), updateDaily(key, initial)];
 }
 
 function checkSource(key, initial = false) {
@@ -2393,35 +2396,29 @@ function updateForecast() {
   if (!forecasts || forecastRefresh) return forecastRefresh;
   const models = Object.keys(MODEL);
   forecastRefresh = Promise.allSettled([
-    loadJson('data/forecast.json').then(acceptPublished),
-    ...models.map(key => checkSource(key)), ...models.map(key => updatePrepared(key)),
+    ...jmaModels.map(key => updatePublished(key)),
+    ...models.map(key => checkSource(key)), ...models.flatMap(key => refreshFast(key)),
   ]).finally(() => { forecastRefresh = undefined; });
   loadRunCatalog(activePane().modelKey);
   return forecastRefresh;
 }
 
-const initialMaps = Object.fromEntries(Object.keys(MODEL).map(key =>
-  [key, updatePrepared(key, true).catch(() => undefined)]));
-let firstPublished;
-const initialPublished = loadJson('data/forecast.json').then(data => {
-  firstPublished = data;
-  if (forecasts) acceptPublished(data, true);
-  return data;
-});
-// The small MSM index is sufficient to draw the initial map. The normal
-// publication is loaded in parallel for history, other layers and fallback.
-const initialForecast = Promise.any([
-  initialMaps[DEFAULT_MODEL].then(index => index ?? initialPublished),
-  // A cached, older forecast.json can arrive before the reader module.
-  // Give the small default index a short head start before selecting a run.
-  initialPublished.then(() => Promise.race([
-    initialMaps[DEFAULT_MODEL], new Promise(resolve => setTimeout(resolve, 200)),
-  ])),
+// Start all sites independently. Prefer the small live MSM index, but let
+// history or the native layers start the map when that index is unavailable.
+const initialFast = Object.fromEntries(Object.keys(MODEL).map(key =>
+  [key, refreshFast(key, true).map(job => job.catch(() => undefined))]));
+const initialPublished = Object.fromEntries(jmaModels.map(key =>
+  [key, updatePublished(key, true).catch(() => undefined)]));
+const [initialMap, initialHistory] = initialFast[DEFAULT_MODEL];
+const initialForecast = Promise.race([
+  initialMap,
+  Promise.race([initialHistory, initialPublished[DEFAULT_MODEL]])
+    .then(() => new Promise(resolve => setTimeout(resolve, 200))),
 ]);
 Promise.all([loadJson('boundaries.json'), initialForecast]).then(([geometry]) => {
   mapGeometry = geometry;
   for (const pane of panes) pane.map.setGeometry(geometry);
-  forecasts = firstPublished ?? { models: {}, history: {}, upper: {} };
+  forecasts = published;
   for (const key of Object.keys(MODEL)) if (latestReadyRun(key)) recordReadyRun(key);
   panes[0].stack.replaceOverlays(DEFAULT_PRESET.layers, DEFAULT_PRESET);
   for (const pane of panes) reconcileModel(pane);
@@ -2430,7 +2427,7 @@ Promise.all([loadJson('boundaries.json'), initialForecast]).then(([geometry]) =>
   let minute = 0;
   setInterval(() => {
     if (++minute % 5 === 0) updateForecast();
-    else if (!document.hidden) Promise.allSettled(Object.keys(MODEL).map(key => updatePrepared(key)));
+    else if (!document.hidden) Promise.allSettled(Object.keys(MODEL).flatMap(key => refreshFast(key)));
   }, 60000);
 }).catch(() => {
   for (const pane of panes) {

@@ -16,7 +16,7 @@ from forecast import (
     refresh_history, refresh_model, refresh_msm, refresh_upper, stamp, surface_fields,
     upper_fields, upper_hours, validate_bundle, validate_model, validate_payload, validate_upper,
 )
-from package_pages import STATIC, package, prepared_assets, prepared_times, record
+from package_pages import STATIC, package, package_viewer, prepared_assets, prepared_times, record
 from privacy_gate import ROOT, scan_text
 
 
@@ -155,6 +155,27 @@ class PagesTests(unittest.TestCase):
         rules = json.loads((ROOT / 'release-allowlist.json').read_text())
         expected = {name for name in rules['allowed_files'] if name.endswith('.js')}
         self.assertEqual({name for name in STATIC if name.endswith('.js')}, expected)
+
+    def test_viewer_contains_only_display_assets_and_their_inventory(self):
+        commit = 'a' * 40
+        with TemporaryDirectory() as work:
+            path = Path(work) / 'artifact.tar'
+            package_viewer(path, commit)
+            with tarfile.open(path) as archive:
+                names = {item.name.removeprefix('./') for item in archive if item.isfile()}
+                self.assertEqual(names, {*STATIC, 'release.json'})
+                self.assertFalse(any(name.startswith('./data') for name in archive.getnames()))
+                release = json.load(archive.extractfile('./release.json'))
+                self.assertEqual(release, {'commit': commit, 'files': {
+                    name: record((ROOT / name).read_bytes()) for name in STATIC
+                }})
+
+    def test_viewer_rejects_forecast_assets(self):
+        with TemporaryDirectory() as work, patch('package_pages.STATIC', ('data/forecast.json',)):
+            path = Path(work) / 'artifact.tar'
+            with self.assertRaisesRegex(ValueError, 'Unexpected Pages asset'):
+                package_viewer(path, 'a' * 40)
+            self.assertFalse(path.exists())
 
     def test_archive_keeps_the_approved_license_with_its_source_links(self):
         # Exercise static asset verification without fetching forecast bundles.

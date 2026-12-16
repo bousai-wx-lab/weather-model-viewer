@@ -170,7 +170,7 @@ def validate_upper(key, model):
         bundle_name(ref, upper=True)
 
 
-def validate_payload(data, *, require_msm_pairs=False):
+def validate_payload(data, *, require_msm_pairs=False, only=None):
     if not isinstance(data, dict) or type(data.get('schema')) is not int:
         raise ValueError('Invalid forecast release')
     schema = data['schema']
@@ -182,7 +182,10 @@ def validate_payload(data, *, require_msm_pairs=False):
     }
     if schema not in fields or set(data) != fields[schema]:
         raise ValueError('Invalid forecast release')
-    if not isinstance(data['models'], dict) or set(data['models']) != set(MODELS):
+    if only is not None and (only not in MODELS or schema != 4):
+        raise ValueError('Unexpected model site')
+    expected = set(MODELS) if only is None else {only}
+    if not isinstance(data['models'], dict) or set(data['models']) != expected:
         raise ValueError('Incomplete forecast release')
     for key, model in data['models'].items():
         validate_model(key, model)
@@ -191,7 +194,7 @@ def validate_payload(data, *, require_msm_pairs=False):
     if schema == 1:
         return
     history = data['history']
-    if not isinstance(history, dict) or set(history) != set(MODELS):
+    if not isinstance(history, dict) or set(history) != expected:
         raise ValueError('Incomplete forecast history')
     for key, runs in history.items():
         if not isinstance(runs, list) or len(runs) > HISTORY_LIMIT:
@@ -206,7 +209,7 @@ def validate_payload(data, *, require_msm_pairs=False):
                 raise ValueError('Forecast history is duplicated or out of order')
             previous = run
     if schema == 4:
-        if not isinstance(data['upper'], dict) or set(data['upper']) != set(UPPER):
+        if not isinstance(data['upper'], dict) or set(data['upper']) != expected:
             raise ValueError('Invalid upper-air release')
         for key, runs in data['upper'].items():
             if not isinstance(runs, list) or len(runs) > HISTORY_LIMIT + 1:
@@ -216,7 +219,7 @@ def validate_payload(data, *, require_msm_pairs=False):
             times = [instant(model['run']) for model in runs]
             if times != sorted(set(times), reverse=True):
                 raise ValueError('Upper-air history is duplicated or out of order')
-        if require_msm_pairs:
+        if require_msm_pairs and 'msm' in expected:
             msm_surface = [data['models']['msm'], *history['msm']]
             if [model['run'] for model in msm_surface] != [model['run'] for model in data['upper']['msm']]:
                 raise ValueError('MSM Surface and Upper must have the same initialization cycles')

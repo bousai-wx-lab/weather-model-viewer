@@ -1,8 +1,8 @@
 // One verified range covers nearby cells, all fields and the current run.
 // Repeated clicks within this group reuse the same small block.
-import { MISSING, cellIndex } from './layers.js?v=selected-period';
-import { mixedCadence, nativeForecastHours } from './forecast-models.js';
-import { dailyData, dataDirectory, previousPrepared } from './prepared.js?v=day24';
+import { MISSING, cellIndex } from './layers.js?v=model-sites-1';
+import { dataDirectory, mixedCadence, nativeForecastHours } from './forecast-models.js?v=model-sites-1';
+import { dailyData, previousPrepared } from './prepared.js?v=model-sites-1';
 
 const manifests = new Map();
 const blocks = new Map();
@@ -12,8 +12,7 @@ const groundNames = ['pressure','temperature','humidity','u','v','rain','weather
 const upperNames = ['upper_temperature','upper_humidity','u','v','height','omega'];
 const same = (a,b) => Array.isArray(a) && a.length === b.length && a.every((v,i) => v === b[i]);
 
-// A data site may have finished a different run from the viewer. Check both
-// native time axes and both grid geometries before using either of them.
+// Check both native time axes and both grid geometries against the selected run.
 export function completeColumns(key, model, index, specs, levels) {
   if (index.version !== 1 || index.snow !== true || index.precision !== 'point') return false;
   const surface = model.times.map(time => (Date.parse(time) - Date.parse(model.run)) / 3600000);
@@ -57,7 +56,7 @@ function localColumns(key, run, paired, refresh) {
   const id = [key,run,suffix,minute].join('/');
   if (refresh) manifests.delete(id);
   return reuse(manifests, id, 8, async () => {
-    const url = new URL('./data/columns-' + key + suffix + '.json', import.meta.url);
+    const url = new URL('columns-' + key + suffix + '.json', dataDirectory(key));
     const response = await fetch(url, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(2500) });
     if (!response.ok) return;
     const raw = await response.arrayBuffer();
@@ -97,15 +96,15 @@ export async function pointBlock(key, run, domain, grid, point, levels, lastHour
   const data = dailyData(key, run);
   if (data) {
     try {
-      const block = await readBlock(key, run, domain, grid, cell, levels, lastHour, data.columns, dataDirectory(key));
+      const block = await readBlock(key, run, domain, grid, cell, levels, lastHour, data.columns);
       if (block) return block;
-    } catch { /* Try the viewer's own verified range for this run. */ }
+    } catch { /* Try the live index for this same run. */ }
   }
   const index = await localColumns(key, run, paired);
-  return readBlock(key, run, domain, grid, cell, levels, lastHour, index, new URL('./data/', import.meta.url));
+  return readBlock(key, run, domain, grid, cell, levels, lastHour, index);
 }
 
-async function readBlock(key, run, domain, grid, cell, levels, lastHour, index, base) {
+async function readBlock(key, run, domain, grid, cell, levels, lastHour, index) {
   const part = index?.[domain];
   if (!part || !same(part.grid, grid) || !same(part.levels, levels) || !SHA.test(part.sha)) return;
   const { hours, cells, parts } = part;
@@ -132,7 +131,7 @@ async function readBlock(key, run, domain, grid, cell, levels, lastHour, index, 
   const last = first + bytes - 1;
   const id = [key,run,domain,part.sha,group,digest,stride,count].join('/');
   const block = await reuse(blocks,id,24,async () => {
-    const url = new URL('columns-' + part.sha + '.bin', base);
+    const url = new URL('columns-' + part.sha + '.bin', dataDirectory(key));
     const response = await fetch(url, { credentials: 'omit', redirect: 'error', headers: { Range: 'bytes=' + first + '-' + last },
       signal: AbortSignal.timeout(3500) });
     if (response.status !== 206 || response.headers.get('Content-Range') !== 'bytes '+first+'-'+last+'/'+total) {

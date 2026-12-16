@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { OmFileReader } from './reader.js';
-import { MISSING, fieldAt } from '../layers.js?v=upper-moisture';
+import { dataDirectory } from '../forecast-models.js?v=model-sites-1';
+import { MISSING, fieldAt } from '../layers.js?v=model-sites-1';
 import { dewPoint, pressureAtElevation, wetBulb } from '../profile-thermodynamics.js?v=cross-section-wind';
 
 const origin = 'https://openmeteo.s3.amazonaws.com';
@@ -24,7 +25,7 @@ function cached(cache, limit, key, load) {
 }
 
 async function fetchObject(path, options) {
-  const url = regionalPath.test(path) ? new URL('../data/' + path, import.meta.url) : origin + '/' + path;
+  const url = regionalPath.test(path) ? new URL(path, dataDirectory('ecmwf')) : origin + '/' + path;
   const response = await fetch(url, {
     ...options, credentials: 'omit', signal: AbortSignal.timeout(20000),
   });

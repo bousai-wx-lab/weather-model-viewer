@@ -262,27 +262,34 @@ def publish_previous(directory, files, previous, budget):
         files['data/' + name] = raw
 
 
-def package(forecast, output, commit):
+def static_assets(commit):
     if not re.fullmatch(r'[a-f0-9]{40}', commit):
         raise ValueError('Invalid release commit')
     rules = json.loads((ROOT / 'release-allowlist.json').read_text())
     manifest = json.loads((ROOT / 'release-manifest.json').read_text())
     approved = {item['path']: item for item in manifest['files']}
-    binaries = {item['path']: item for item in rules['allowed_binary_assets']}
-    hosts = set(rules['allowed_external_hosts'])
-    static_urls = {
-        name: {'external_url': fragments['external_url']}
-        for name, fragments in rules.get('allowed_browser_api_fragments', {}).items()
-        if name in STATIC and 'external_url' in fragments
-    }
     files = {}
     for name in STATIC:
-        if name not in rules['allowed_files'] or (ROOT / name).is_symlink():
+        path = ROOT / name
+        if (name in files or name not in rules['allowed_files'] or name == 'release.json'
+                or name.startswith('data/') or path.is_symlink() or not path.is_file()
+                or not path.resolve().is_relative_to(ROOT.resolve())):
             raise ValueError('Unexpected Pages asset')
-        data = (ROOT / name).read_bytes()
+        data = path.read_bytes()
         if record(data) != {k: approved[name][k] for k in ('bytes', 'sha256')}:
             raise ValueError('Static asset verification failed')
         files[name] = data
+    return rules, files
+
+
+def package_viewer(output, commit):
+    """The viewer publishes only browser assets. No forecast input is needed."""
+    rules, files = static_assets(commit)
+    write_archive(output, commit, rules, files, viewer_only=True, regional=set())
+
+
+def package(forecast, output, commit):
+    rules, files = static_assets(commit)
     if forecast.stat().st_size > JSON_LIMIT:
         raise ValueError('Forecast exceeds size limit')
     data = forecast.read_bytes()
@@ -371,12 +378,29 @@ def package(forecast, output, commit):
                 files['data/' + name] = value
                 regional.add('data/' + name)
     publish_previous(forecast.parent, files, previous, PAGES_LIMIT - 5_000_000)
-    files['release.json'] = (json.dumps({
+    write_archive(output, commit, rules, files, viewer_only=False, regional=regional)
+
+
+def write_archive(output, commit, rules, files, *, viewer_only, regional):
+    binaries = {item['path']: item for item in rules['allowed_binary_assets']}
+    hosts = set(rules['allowed_external_hosts'])
+    static_urls = {
+        name: {'external_url': fragments['external_url']}
+        for name, fragments in rules.get('allowed_browser_api_fragments', {}).items()
+        if name in STATIC and 'external_url' in fragments
+    }
+    release = {
         'commit': commit,
-        'humidityCap': 100,
         'files': {name: record(bytes_) for name, bytes_ in files.items()},
-    }, sort_keys=True, separators=(',', ':')) + '\n').encode()
-    directories = {'.', './data', './om-codec'}
+    }
+    directories = {'.', './om-codec'}
+    if viewer_only:
+        if regional or set(files) != set(STATIC):
+            raise ValueError('Unexpected file in viewer archive')
+    else:
+        directories.add('./data')
+        release['humidityCap'] = 100
+    files['release.json'] = (json.dumps(release, sort_keys=True, separators=(',', ':')) + '\n').encode()
     if len(files['release.json']) > 750_000 or sum(map(len, files.values())) >= PAGES_LIMIT:
         raise ValueError('Pages site exceeds size limit')
     with tarfile.open(output, 'w', format=tarfile.USTAR_FORMAT) as archive:
@@ -421,7 +445,12 @@ def package(forecast, output, commit):
 
 if __name__ == '__main__':
     try:
-        package(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+        if len(sys.argv) != 4:
+            raise ValueError('Expected a source, output and commit')
+        if sys.argv[1] == '--viewer-only':
+            package_viewer(Path(sys.argv[2]), sys.argv[3])
+        else:
+            package(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
     except (OSError, ValueError, KeyError, TypeError, IndexError, tarfile.TarError):
         print('Pages archive rejected')
         raise SystemExit(1)
