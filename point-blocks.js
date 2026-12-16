@@ -2,7 +2,7 @@
 // Repeated clicks within this group reuse the same small block.
 import { MISSING, cellIndex } from './layers.js?v=selected-period';
 import { mixedCadence, nativeForecastHours } from './forecast-models.js';
-import { previousPrepared } from './prepared.js?v=previous';
+import { dailyData, dataDirectory, previousPrepared } from './prepared.js?v=day24';
 
 const manifests = new Map();
 const blocks = new Map();
@@ -11,6 +11,28 @@ const STEP = 16;
 const groundNames = ['pressure','temperature','humidity','u','v','rain','weather','precipitation_phase'];
 const upperNames = ['upper_temperature','upper_humidity','u','v','height','omega'];
 const same = (a,b) => Array.isArray(a) && a.length === b.length && a.every((v,i) => v === b[i]);
+
+// A data site may have finished a different run from the viewer. Check both
+// native time axes and both grid geometries before using either of them.
+export function completeColumns(key, model, index, specs, levels) {
+  if (index.version !== 1 || index.snow !== true || index.precision !== 'point') return false;
+  const surface = model.times.map(time => (Date.parse(time) - Date.parse(model.run)) / 3600000);
+  const upper = mixedCadence(key) ? nativeForecastHours(key, model.run, true)
+    : surface.filter(hour => hour % specs.upper.interval === 0);
+  return ['surface', 'upper'].every(domain => {
+    const part = index[domain];
+    const grid = specs[domain].grid;
+    if (!part || !same(part.grid, grid) || !same(part.hours, domain === 'upper' ? upper : surface) ||
+        !same(part.levels, domain === 'upper' ? levels : []) || typeof part.sha !== 'string' || !SHA.test(part.sha) ||
+        !Array.isArray(part.cells) || !part.cells.length || !Array.isArray(part.parts) ||
+        part.parts.length !== Math.ceil(part.cells.length / STEP)) return false;
+    let total = 0;
+    return part.cells.every((cell, i) => Number.isInteger(cell) && cell >= 0 && cell < grid[4] * grid[5] &&
+      (!i || cell > part.cells[i - 1])) && part.parts.every(([bytes, sha]) =>
+      Number.isSafeInteger(bytes) && bytes > 0 && bytes <= 1000000 && typeof sha === 'string' && SHA.test(sha) &&
+      (total += bytes) < 90000000);
+  });
+}
 
 function reuse(map, id, max, read) {
   if (!map.has(id)) {
@@ -23,6 +45,12 @@ function reuse(map, id, max, read) {
 }
 
 export function columnIndex(key, run, paired = false, refresh = false) {
+  const data = dailyData(key, run);
+  if (data) return Promise.resolve(data.columns);
+  return localColumns(key, run, paired, refresh);
+}
+
+function localColumns(key, run, paired, refresh) {
   if (!['msm','gsm','gfs','ecmwf'].includes(key)) return;
   const suffix = previousPrepared(key)?.run === run ? '-previous' : paired ? '-profile' : '';
   const minute = Math.floor(Date.now() / 60000);
@@ -66,7 +94,18 @@ async function inflate(response, expected, digest, size) {
 export async function pointBlock(key, run, domain, grid, point, levels, lastHour, paired = false) {
   const cell = cellIndex(grid, point);
   if (!cell || !Number.isInteger(lastHour) || lastHour < 0 || lastHour > 384) return;
-  const index = await columnIndex(key, run, paired);
+  const data = dailyData(key, run);
+  if (data) {
+    try {
+      const block = await readBlock(key, run, domain, grid, cell, levels, lastHour, data.columns, dataDirectory(key));
+      if (block) return block;
+    } catch { /* Try the viewer's own verified range for this run. */ }
+  }
+  const index = await localColumns(key, run, paired);
+  return readBlock(key, run, domain, grid, cell, levels, lastHour, index, new URL('./data/', import.meta.url));
+}
+
+async function readBlock(key, run, domain, grid, cell, levels, lastHour, index, base) {
   const part = index?.[domain];
   if (!part || !same(part.grid, grid) || !same(part.levels, levels) || !SHA.test(part.sha)) return;
   const { hours, cells, parts } = part;
@@ -93,8 +132,8 @@ export async function pointBlock(key, run, domain, grid, point, levels, lastHour
   const last = first + bytes - 1;
   const id = [key,run,domain,part.sha,group,digest,stride,count].join('/');
   const block = await reuse(blocks,id,24,async () => {
-    const url = new URL('./data/columns-' + part.sha + '.bin', import.meta.url);
-    const response = await fetch(url, { credentials: 'omit', headers: { Range: 'bytes=' + first + '-' + last },
+    const url = new URL('columns-' + part.sha + '.bin', base);
+    const response = await fetch(url, { credentials: 'omit', redirect: 'error', headers: { Range: 'bytes=' + first + '-' + last },
       signal: AbortSignal.timeout(3500) });
     if (response.status !== 206 || response.headers.get('Content-Range') !== 'bytes '+first+'-'+last+'/'+total) {
       await response.body?.cancel();

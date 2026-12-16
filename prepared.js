@@ -7,16 +7,19 @@ const pending = new Map();
 const refreshing = new Map();
 const previousTargets = new Map();
 const retained = new Map();
+const daily = new Map();
+const digest = /^[a-f0-9]{64}$/;
 const hour = 3600000;
 let inventory = {};
 export function setPrepared(data) {
   inventory = data?.version === 1 ? data.models : {};
   previousTargets.clear();
   retained.clear();
+  daily.clear();
 }
 
 function validRef(ref) {
-  return ref && /^[a-f0-9]{64}$/.test(ref.sha) && Number.isSafeInteger(ref.bytes) &&
+  return ref && typeof ref.sha === 'string' && digest.test(ref.sha) && Number.isSafeInteger(ref.bytes) &&
     ref.bytes > 0 && ref.bytes < 16000000;
 }
 
@@ -91,10 +94,86 @@ export async function refreshPrevious(key) {
   return model;
 }
 
-function selectedModel(key, run) {
+// The four same-origin data sites publish immutable assets. Only their small
+// run lists are polled. An older selection must never replace the live index.
+export function dataDirectory(key) {
+  if (!['msm', 'gsm', 'ecmwf', 'gfs'].includes(key)) throw new Error('Invalid forecast model');
+  return new URL('../' + key + '-data/data/', import.meta.url);
+}
+
+async function readIndex(url, limit, sha) {
+  const response = await fetch(url, { credentials: 'omit', redirect: 'error',
+    cache: sha ? 'default' : 'no-cache', signal: AbortSignal.timeout(4000) });
+  if (!response.ok) throw new Error('Forecast index unavailable');
+  const raw = await response.arrayBuffer();
+  if (raw.byteLength > limit) throw new Error('Oversized forecast index');
+  if (sha) {
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', raw));
+    if (Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') !== sha) throw new Error('Wrong forecast index');
+  }
+  return JSON.parse(new TextDecoder().decode(raw));
+}
+
+export function dailyRuns(key) {
+  return [...(daily.get(key)?.keys() ?? [])];
+}
+
+export function dailyData(key, run) {
+  return daily.get(key)?.get(run)?.data;
+}
+
+export function refreshDaily(key) {
+  const url = new URL('../runs.json', dataDirectory(key));
+  if (refreshing.has(url.href)) return refreshing.get(url.href);
+  const job = readIndex(url, 16000).then(index => {
+    if (index?.version !== 1 || index.key !== key || !Array.isArray(index.runs) ||
+        index.runs.length > (key === 'msm' ? 8 : 4)) throw new Error('Invalid daily forecast list');
+    const runs = new Map();
+    let previous;
+    for (const { run, maps, columns } of index.runs) {
+      const time = Date.parse(run);
+      if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 16) + 'Z' !== run ||
+          time % (hour * (key === 'msm' ? 3 : 6)) || (previous && run >= previous) ||
+          typeof maps !== 'string' || !digest.test(maps) ||
+          typeof columns !== 'string' || !digest.test(columns)) throw new Error('Invalid daily forecast reference');
+      const old = daily.get(key)?.get(run);
+      runs.set(run, old?.maps === maps && old.columns === columns ? old : { maps, columns });
+      previous = run;
+    }
+    const newest = index.runs[0]?.run;
+    if (newest && newest < dailyRuns(key)[0]) return;
+    daily.set(key, runs);
+  }).finally(() => refreshing.delete(url.href));
+  refreshing.set(url.href, job);
+  return job;
+}
+
+export async function loadDaily(key, run, verifyColumns) {
+  const entry = daily.get(key)?.get(run);
+  if (!entry || entry.data) return entry?.data;
+  const base = dataDirectory(key);
+  entry.pending ??= Promise.all([
+    readIndex(new URL('prepared-' + entry.maps + '.json', base), 160000, entry.maps),
+    readIndex(new URL('columns-' + entry.columns + '.json', base), 900000, entry.columns),
+  ]).then(([index, columns]) => {
+    const model = validModel(key, index);
+    if (model?.run !== run || !fullModel(key, model) || columns?.run !== run || columns.key !== key ||
+        !verifyColumns(model, columns)) throw new Error('Incomplete daily forecast');
+    if (daily.get(key)?.get(run) !== entry) return;
+    entry.data = { model, columns };
+    return entry.data;
+  }).finally(() => { entry.pending = undefined; });
+  return entry.pending;
+}
+
+function localModel(key, run) {
   if (!run) return;
   if (inventory[key]?.run === run) return inventory[key];
   if (retained.get(key)?.run === run) return retained.get(key);
+}
+
+function selectedModel(key, run) {
+  return dailyData(key, run)?.model ?? localModel(key, run);
 }
 
 export function preparedTimes(key, run) {
@@ -172,11 +251,22 @@ function read(key, run, end, kind, grid) {
     pending.set(id, ready);
     return ready;
   }
-  const task = (async () => {
-    const response = await fetch(new URL('./data/prepared-' + ref.sha + '.bin', import.meta.url),
-      { credentials: 'omit', signal: AbortSignal.timeout(4500) });
+  async function fetchFrame(base, ref) {
+    const response = await fetch(new URL('prepared-' + ref.sha + '.bin', base),
+      { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(4500) });
     if (!response.ok) throw new Error('Prepared forecast unavailable');
     return unpack(await response.arrayBuffer(), ref, { key, run, end, kind, grid });
+  }
+  const task = (async () => {
+    const local = new URL('./data/', import.meta.url);
+    if (!dailyData(key, run)) return fetchFrame(local, ref);
+    try {
+      return await fetchFrame(dataDirectory(key), ref);
+    } catch (error) {
+      const backup = localModel(key, run)?.frames?.[end]?.[kind];
+      if (!validRef(backup)) throw error;
+      return fetchFrame(local, backup);
+    }
   })();
   pending.set(id, task);
   if (pending.size > 32) pending.delete(pending.keys().next().value);

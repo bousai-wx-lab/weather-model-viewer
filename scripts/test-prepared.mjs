@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { pack } from './prepare-frames.mjs';
 import { MISSING, totalSnowfall } from '../layers.js';
-import { acceptPrepared, preparedPeriod, preparedTimes, previousPrepared, refreshPrevious, setPrepared, unpack } from '../prepared.js?v=previous';
-import { expectedTimes } from '../forecast-models.js';
-import { interpolateGrid, relativeHumidityPercent } from '../archive.js';
+import { acceptPrepared, dailyRuns, preparedPeriod, preparedSurface, preparedTimes, previousPrepared, refreshDaily, refreshPrevious, setPrepared, unpack } from '../prepared.js?v=day24';
+import { EXTERNAL_MODELS, expectedTimes, nativeForecastHours } from '../forecast-models.js';
+import { dailyForecast, interpolateGrid, relativeHumidityPercent } from '../archive.js';
 
 // Limit native samples first, without turning genuine gaps into saturation.
 const rh = values => Float32Array.from(values, relativeHumidityPercent);
@@ -134,3 +134,69 @@ assert.equal(previousPrepared(key), undefined);
 assert.equal(preparedTimes(key, run), undefined);
 assert.equal(preparedTimes(key, complete.models[key].run).length, 109);
 console.log('Previous forecast selection and retirement checks passed.');
+
+// A model's data site is independent of the live and previous options. A cold
+// menu reads no per-run assets. A damaged manifest must not install half a run.
+const cycle = '2025-12-31T18:00Z';
+const packet = warm(cycle);
+const packed = pack({ key, run:cycle, end:cycle, grid, ground:{ temperature } }, 'surface');
+packet.models[key].frames[cycle].surface = packed.ref;
+const native = nativeForecastHours(key,cycle,false);
+const pressure = new Int16Array(native.length*10+2);
+pressure[0] = 10100;
+const bytes = deflateSync(Uint8Array.from([...pressure].map(x => x & 255).concat([...pressure].map(x => x >> 8))));
+const sha = data => createHash('sha256').update(data).digest('hex');
+const part = { cells:[0], levels:[], grid:EXTERNAL_MODELS[key].surface.grid, hours:native,
+  sha:sha(bytes), parts:[[bytes.length,sha(bytes)]] };
+const cols = {version:1, key, run:cycle, precision:'point', snow:true, surface:part,
+  upper:{ ...part, grid:EXTERNAL_MODELS[key].upper.grid, hours:nativeForecastHours(key,cycle,true),
+    levels:EXTERNAL_MODELS[key].upper.levels.filter(p=>p>=100) }};
+const ref = {run:cycle,maps:sha(JSON.stringify(packet)),columns:sha(JSON.stringify(cols))};
+let hits = [], changed = true;
+globalThis.fetch = async (url, init) => {
+  hits.push(url.pathname);
+  assert.ok(url.pathname.includes('/ecmwf-data/'));
+  if (url.pathname.endsWith('/runs.json')) return Response.json({version:1,key,runs:[ref]});
+  if (url.pathname.endsWith('/data/prepared-'+ref.maps+'.json')) return Response.json(packet);
+  if (url.pathname.endsWith('/data/columns-'+ref.columns+'.json')) return Response.json(changed ? spec : cols);
+  if (url.pathname.endsWith('/data/prepared-'+packed.ref.sha+'.bin')) return new Response(packed.payload);
+  assert.ok(url.pathname.endsWith('/data/columns-'+part.sha+'.bin'));
+  assert.equal(init.headers.Range,'bytes=0-'+(bytes.length-1));
+  return new Response(bytes, { status:206, headers:{'Content-Range':'bytes 0-'+(bytes.length-1)+'/'+bytes.length} });
+};
+await refreshDaily(key);
+assert.deepEqual(dailyRuns(key),[cycle]);
+assert.equal(hits.length,1);
+await assert.rejects(dailyForecast(key,cycle), /Wrong forecast index/);
+assert.equal(preparedTimes(key,cycle),undefined);
+changed = false;
+await dailyForecast(key, cycle);
+assert.equal(preparedTimes(key,cycle).length,native.length);
+assert.equal(preparedTimes(key,complete.models[key].run).length,109);
+assert.deepEqual((await preparedSurface(key,cycle,cycle,grid)).temperature,temperature);
+const localPoint = await pointBlock(key,cycle,'surface',part.grid,[122,24],[],144);
+assert.ok(localPoint.complete);
+assert.equal(localPoint.rows[0].fields.pressure[0],10100);
+// The viewer may still have the same cycle even if a data site misses a file.
+const second = packet.models[key].times[1];
+const backup = pack({key, run:cycle, end:second, grid, ground:{temperature}}, 'surface');
+const old = warm(cycle);
+old.models[key].frames[second].surface = backup.ref;
+acceptPrepared(key, {...complete, previousRun:cycle});
+globalThis.fetch = async () => Response.json(old);
+await refreshPrevious(key);
+const paths = [];
+globalThis.fetch = async url => {
+  paths.push(url.pathname);
+  return url.pathname.includes('/ecmwf-data/') ? new Response(null, {status:404}) : new Response(backup.payload);
+};
+assert.deepEqual((await preparedSurface(key,cycle,second,grid)).temperature,temperature);
+assert.equal(paths.length,2);
+assert.ok(paths[0].includes('/ecmwf-data/') && paths[1].endsWith('/data/prepared-'+backup.ref.sha+'.bin'));
+acceptPrepared(key, complete);
+// A newer catalog can retire the old option without touching the live index.
+globalThis.fetch = async () => Response.json({version:1,key,runs:[]});
+await refreshDaily(key);
+assert.equal(preparedTimes(key,cycle),undefined);
+assert.equal(preparedTimes(key,complete.models[key].run).length,109);
+console.log('Daily forecast list, independent map and point routes, hash checks and retirement passed.');

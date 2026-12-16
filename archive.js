@@ -1,5 +1,5 @@
-import { pointBlock } from './point-blocks.js?v=previous';
-import { preparedTimes, preparedSurface } from './prepared.js?v=previous';
+import { completeColumns, pointBlock } from './point-blocks.js?v=day24';
+import { loadDaily, preparedTimes, preparedSurface } from './prepared.js?v=day24';
 import { MISSING, SHOWALTER_LEVELS, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs } from './layers.js?v=selected-period';
 import { calculateUpperSnow } from './upper-snow.js?v=surface-icing';
 import { EXTERNAL_MODELS, amountHours, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=partial-gfs';
@@ -258,6 +258,12 @@ function gfsAvailability(run, pair) {
   }
   if (unavailable.length) return '取得元でデータが欠損しています（' + unavailable.join('、') + '）。取得できたデータを表示中です。';
   return pending.length ? '取得元で' + pending.join('・') + 'データの配信完了を確認できていません。' : '';
+}
+
+export function dailyForecast(key, run) {
+  const specs = SPEC[key];
+  const levels = analysisLevels(specs.upper).filter(level => level >= 100 && level <= 1000);
+  return loadDaily(key, run, (model, index) => completeColumns(key, model, index, specs, levels));
 }
 
 // A prepared map needs only its validated run and timetable at startup.
