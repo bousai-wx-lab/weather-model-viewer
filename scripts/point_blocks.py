@@ -325,7 +325,9 @@ def prepare_points(directory, key, payload, phase, previous, gfs=None):
             data = previous(filename(old), LIM)
             if data:
                 verify_part(key, domain, old, data, axis)
-                if old['hours'] == hours:
+                # If GFS did not advance, keep even a partial set of validated
+                # leads from this same run across upstream interruptions.
+                if old['hours'] == hours or (upper and key == 'gfs'):
                     (directory / filename(old)).write_bytes(data)
                     index[domain] = old
                     continue

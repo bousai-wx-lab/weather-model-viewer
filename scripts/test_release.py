@@ -21,6 +21,25 @@ from privacy_gate import ROOT, scan_text
 
 
 class ArrivalTests(unittest.TestCase):
+    def test_gfs_interrupted_source_keeps_partial_profile(self):
+        import point_blocks as points
+        run = '2026-06-01T12:00Z'
+        times = prepared_times('gfs', instant(run))[:5]
+        model = dict(run=run, times=times, frames={t: dict(upper={}) for t in times})
+        data = json.dumps(dict(models=dict(gfs=model))).encode()
+        columns = dict(key='gfs', run=run, version=1,
+                       surface=dict(hours=list(points.available('gfs', model, False)), sha='a'*64),
+                       upper=dict(hours=[0, 3, 6, 9], sha='b'*64))
+        cache = {'columns-gfs.json': json.dumps(columns).encode(), 'prepared-gfs.json': data,
+                 points.filename(columns['upper']): b'air', points.filename(columns['surface']): b'ground'}
+        with TemporaryDirectory() as d, patch.object(points, 'verify_part') as verify, patch.object(points, 'point_cells', return_value=[]):
+            out = Path(d)
+            (out / 'prepared-gfs.json').write_bytes(data)
+            points.prepare_points(out, 'gfs', {}, 'finish', lambda name, limit: cache[name])
+            self.assertEqual(verify.call_count, 2)
+            self.assertEqual(json.loads((out / 'columns-gfs.json').read_bytes())['upper'], columns['upper'])
+            self.assertEqual((out / points.filename(columns['upper'])).read_bytes(), b'air')
+
     def test_previous_requires_both_domains_full_period_and_point_hours(self):
         from point_blocks import available
         from update_maps import fully_prepared, previous_complete, unlinked

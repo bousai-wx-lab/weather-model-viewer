@@ -237,8 +237,8 @@
     },
     {
       "path": "scripts/point_blocks.py",
-      "bytes": 18618,
-      "sha256": "e08422a5093439948fcc0e79bdf244fd5f521e88acaabfe944d6902e5d903021",
+      "bytes": 18799,
+      "sha256": "5ce3baf41b9da42a7b57037c83b06590e3efff4fed7dce220ac05f8383f5bbd1",
       "mime_type": "text/x-python"
     },
     {
@@ -291,8 +291,8 @@
     },
     {
       "path": "scripts/test_release.py",
-      "bytes": 31134,
-      "sha256": "5568144f7e0e6dc9d0599480ea0b9d766e8754d51773a705ee0ed7d0205a6410",
+      "bytes": 32473,
+      "sha256": "1eff68724fd07e41f07891baa44b550345111aaffc09df9425c325dbef17cc8e",
       "mime_type": "text/x-python"
     },
     {
