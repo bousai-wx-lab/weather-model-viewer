@@ -50,6 +50,22 @@ class ArrivalTests(unittest.TestCase):
                              dict(run=new['reference_time'], times=new['valid_times'], complete=False))
 
 
+class PointColumnTests(unittest.TestCase):
+    @unittest.skipUnless(find_spec('numpy'), 'requires numerical runtime')
+    def test_round_before_map_quantization(self):
+        import numpy as np
+        from forecast import jma_column
+        def read(name):
+            # Values at the half-unit boundary differ under map round-to-even.
+            value = {'relative_humidity_600hPa': 76.25, 'geopotential_height_300hPa': 948.3870849609375}
+            return np.array([value.get(name, np.nan)], dtype='float32')
+        row = jma_column('gsm', [0], read)
+        levels = UPPER['gsm'][3]
+        self.assertEqual(row[0, levels.index(600), 1], 763)
+        self.assertEqual(row[0, levels.index(300), 4], 9301)
+        self.assertEqual(row[0, levels.index(500), 2], -32768)
+
+
 class PagesTests(unittest.TestCase):
     def test_every_approved_browser_module_is_packaged(self):
         rules = json.loads((ROOT / 'release-allowlist.json').read_text())

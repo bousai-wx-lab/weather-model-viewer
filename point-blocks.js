@@ -21,11 +21,12 @@ function reuse(map, id, max, read) {
   return map.get(id);
 }
 
-export function columnIndex(key, run) {
+export function columnIndex(key, run, paired = false) {
   if (!['msm','gsm','gfs','ecmwf'].includes(key)) return;
+  const suffix = paired ? '-profile' : '';
   const minute = Math.floor(Date.now() / 60000);
-  return reuse(manifests, [key,run,minute].join('/'), 8, async () => {
-    const url = new URL('./data/columns-' + key + '.json', import.meta.url);
+  return reuse(manifests, [key,run,suffix,minute].join('/'), 8, async () => {
+    const url = new URL('./data/columns-' + key + suffix + '.json', import.meta.url);
     const response = await fetch(url, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(2500) });
     if (!response.ok) return;
     const raw = await response.arrayBuffer();
@@ -59,10 +60,10 @@ async function inflate(response, expected, digest, size) {
   return rows;
 }
 
-export async function pointBlock(key, run, domain, grid, point, levels, lastHour) {
+export async function pointBlock(key, run, domain, grid, point, levels, lastHour, paired = false) {
   const cell = cellIndex(grid, point);
   if (!cell || !Number.isInteger(lastHour) || lastHour < 0 || lastHour > 384) return;
-  const index = await columnIndex(key, run);
+  const index = await columnIndex(key, run, paired);
   const part = index?.[domain];
   if (!part || !same(part.grid, grid) || !same(part.levels, levels) || !SHA.test(part.sha)) return;
   const { hours, cells, parts } = part;

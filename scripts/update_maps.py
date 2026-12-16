@@ -160,6 +160,8 @@ def plan(root, commit):
                 columns = f'columns-{key}.json'
                 if 'data/' + columns not in files:
                     again = True
+                elif key == 'ecmwf' and regional < source['run'] and 'data/columns-ecmwf-profile.json' not in files:
+                    again = True
                 elif key == 'gfs':
                     from point_blocks import available
                     delivered = json.loads(existing(root, files, columns, 900_000))
@@ -337,8 +339,18 @@ def build(root, commit, phase):
     from point_blocks import prepare_points
     def points(key):
         try:
-            return prepare_points(target, key, payload, phase, previous_asset,
-                                  columns.result() if key == 'gfs' else None)
+            pending = prepare_points(target, key, payload, phase, previous_asset,
+                                     columns.result() if key == 'gfs' else None)
+            if key == 'ecmwf' and (target / 'prepared-ecmwf.json').is_file():
+                from point_blocks import prepare_active_profile
+                paired_run = json.loads((target / 'prepared-ecmwf.json').read_bytes())['models'][key]['run']
+                if (paired_run != regional_run and phase == 'first'
+                        and 'data/columns-ecmwf-profile.json' not in files
+                        and 'data/columns-ecmwf.json' in files
+                        and json.loads(previous_asset('columns-ecmwf.json', 900_000))['run'] != regional_run):
+                    return True
+                prepare_active_profile(target, previous_asset)
+            return pending
         except (OSError, subprocess.SubprocessError) as error:
             print('Point inputs unavailable', key, type(error).__name__)
             return True

@@ -700,15 +700,46 @@ def upper_source(key, now, expected=None):
     return run, ends
 
 
+def jma_filename(key, run):
+    return f'point-input-{key}-{run:%Y%m%d%H}.bin'
+
+
+def jma_column(key, cells, read):
+    # Keep precisely the JS pointFields conversion. The map bundle uses
+    # round-to-even and float32 products, which cannot preserve half-unit ties.
+    import numpy as np
+    levels = UPPER[key][3]
+    fields = ('upper_temperature', 'upper_humidity', 'u', 'v', 'height', 'omega')
+    out = np.full((len(cells), len(levels), len(fields)), MISSING, '<i2')
+    for i, level in enumerate(levels):
+        for field, (var, low, high, scale) in upper_fields(level).items():
+            values = read(f'{var}_{level}hPa').reshape(-1)[cells].astype('float64')
+            if field == 'height':
+                values *= STANDARD_GRAVITY
+            out[:, i, fields.index(field)] = np.where((values >= low) & (values <= high),
+                                                       np.floor(values*scale + .5), MISSING)
+    return out
+
+
 def download_upper(key, run, ends, workspace):
     bounds, ys, xs = grid_window(key, upper=True)
     _, interval, _, levels = UPPER[key]
     requested = {level: upper_fields(level) for level in levels}
+    import numpy as np
+    from point_cells import point_cells
+    cells = point_cells(bounds)
 
     def encode(end):
         with spatial_fields(UPPER[key], run, end, workspace, ys, xs) as read:
+            # Cache only this frame, not a second copy of the entire run.
+            raw = {}
+            def shared(name):
+                if name not in raw:
+                    raw[name] = read(name)
+                return raw[name]
+            points = jma_column(key, cells, shared)
             def encode_field(field, level, source, low, high, scale):
-                values = read(f'{source}_{level}hPa')
+                values = shared(f'{source}_{level}hPa')
                 if field == 'height':
                     # Open-Meteo's JMA importer divides the GRIB height by gravity.
                     # Restore meters before computing the map colors or point values.
@@ -719,10 +750,11 @@ def download_upper(key, run, ends, workspace):
                 level: {field: encode_field(field, level, source, low, high, scale)
                         for field, (source, low, high, scale) in fields.items()}
                 for level, fields in requested.items()
-            }
+            }, points
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        encoded = list(pool.map(encode, ends))
+        encoded, samples = zip(*pool.map(encode, ends))
+    np.stack(samples, axis=-1).astype('<i2', copy=False).tofile(workspace / jma_filename(key, run))
     times = [stamp(end) for end in ends]
     model = {'run': stamp(run), 'interval': interval, 'grid': bounds,
              'frames': [{'end': time} for time in times], 'levels': {}}
@@ -831,6 +863,10 @@ def main():
                 bundles = list(pool.map(collect, bundle_references(payload)))
             bundles.extend(add_pw_series(payload, workspace))
             validate_payload(payload, require_msm_pairs=True)
+            for key in MODELS:
+                name = jma_filename(key, instant(payload['models'][key]['run']))
+                if (workspace / name).is_file():
+                    (workspace / name).replace(args.output.parent / name)
             for bundle in bundles:
                 bundle.replace(args.output.parent / bundle.name)
             args.output.write_text(json.dumps(payload, separators=(',', ':')) + '\n', encoding='utf-8')

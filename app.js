@@ -1,12 +1,12 @@
-import { columnIndex } from './point-blocks.js?v=columns1';
-import { WeatherMap } from './map.js?v=columns1';
+import { columnIndex } from './point-blocks.js?v=columns2';
+import { WeatherMap } from './map.js?v=columns2';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=latest-maps';
-import { createPointProfile, municipalityAt } from './point-profile.js?v=columns1';
+import { createPointProfile, municipalityAt } from './point-profile.js?v=columns2';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=selected-period';
 import { mixedCadence } from './forecast-models.js';
-import { preparedAt, preparedFrame, preparedPeriod, preparedTimes, refreshPrepared } from './prepared.js?v=columns1';
+import { preparedAt, preparedFrame, preparedPeriod, preparedTimes, refreshPrepared } from './prepared.js?v=columns2';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');
@@ -58,7 +58,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, year: 'numeric', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=columns1');
+const archiveModule = () => import('./archive.js?v=columns2');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation-upper'];
@@ -1306,6 +1306,12 @@ function selectPoint(pane, point, event) {
     return;
   }
   if (selectingSounding(pane)) {
+    if (modelKey === 'ecmwf' && model.archive?.prepared && !overlayForecast(pane, 'upper')) {
+      const paired = sourceRuns.get(modelKey)?.upper?.run;
+      setStatus(pane, 'この初期値の上層データは準備中です。' +
+        (paired ? 'Soundingは初期値を ' + jst(paired) + ' JST に切り替えると見られます。' : ''), true);
+      return;
+    }
     clearPoint(false);
     stopPlayback();
     profilePane = pane;
@@ -1527,7 +1533,8 @@ function renderPoint() {
       pointWeatherForecast(modelKey, model.run, point, timeFrames.map(({ end }) => end), signal,
         (data) => update(data, '降雪・降水相を計算中'), timeFrames[index].end,
         (data) => update(data, 'ほかの予報を取得中…')))
-      .then((data) => update(data, data.cell ? '' : '予報範囲外'))
+      .then((data) => update(data, !data.cell ? '予報範囲外' :
+        data.pendingUpper ? '上層データの準備中です。天気と降雪量はそろい次第表示します。' : ''))
       .catch(() => update(request.data, request.data ? '一部の予報を取得できません' : '予報を取得できません'));
   }
   const request = pointForecast;
@@ -1577,7 +1584,8 @@ function renderPoint() {
       const hour = ft(frame, model);
       if ((element === 'rain' || element === 'snow_upper') && (hour === 0 || fields?.[element]?.[hour] === 0)) {
         cellElement.textContent = '-';
-      } else if (!fields || (ready && !ready.has(hour))) {
+      } else if (!fields || (ready && !ready.has(hour)) ||
+          (request.data?.pendingUpper && element === 'snow_upper' && fields.snow_upper[hour] === MISSING)) {
         cellElement.textContent = '—';
       } else {
         const { label, value } = reading(element, fields, { index: hour });

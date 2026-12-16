@@ -39,14 +39,14 @@
     },
     {
       "path": "app.js",
-      "bytes": 101056,
-      "sha256": "57b6aadbb607cbd7ec0b0a5ca1eacbf3cd890b57388a1238002dedb3e7154eb0",
+      "bytes": 101665,
+      "sha256": "304f608bcd542cbc90ba19f9af3ae256222d6d1e5975c69682d9db11b195693d",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
-      "bytes": 81197,
-      "sha256": "94aa4606f72c99f4150153a94a9fe7e241750aea7b5cdb683a3f475af51ad9d1",
+      "bytes": 83092,
+      "sha256": "9cb77426261bf7e7f548c2c2db9ce2431a84ed366e2847bde19aa6db70e9f0d0",
       "mime_type": "text/javascript"
     },
     {
@@ -112,7 +112,7 @@
     {
       "path": "index.html",
       "bytes": 92281,
-      "sha256": "3f483365863bb61e27e069426a88c8cc5b8157066bc3335c0025731be8d9848b",
+      "sha256": "c5314d4b95098e7ee64d6f6947b1ad3d2549838df07074d15a1c96ecdf9b49ea",
       "mime_type": "text/html"
     },
     {
@@ -171,8 +171,8 @@
     },
     {
       "path": "point-blocks.js",
-      "bytes": 5975,
-      "sha256": "06a7082349822a6d5d21a9a099da79ece4343cef26f9704ee640272647a087a5",
+      "bytes": 6074,
+      "sha256": "8889bfefb57a47f257348e5fc720f09bf7c20349cdeb5acca62d982e1adb2512",
       "mime_type": "text/javascript"
     },
     {
@@ -207,8 +207,8 @@
     },
     {
       "path": "scripts/forecast.py",
-      "bytes": 40531,
-      "sha256": "403a5145b2b46aeedd35d356cc864eb8a59582dd5cce77bc9d5423ca71e9bdb4",
+      "bytes": 42217,
+      "sha256": "9022c0febf15738572c4ec649a15af2319e1a39d11dd9e388b36982520178913",
       "mime_type": "text/x-python"
     },
     {
@@ -219,20 +219,20 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 17522,
-      "sha256": "107327cf5d7f52cc9f4d2e2f55e199aa3dc38900206b8131dbad7e380a2732d4",
+      "bytes": 18172,
+      "sha256": "a6988fc4434015cfdd1cd6679486a2e3f281b05d31684c5737261d991f824be6",
       "mime_type": "text/x-python"
     },
     {
       "path": "scripts/point-elevation.mjs",
-      "bytes": 243,
-      "sha256": "873fe30e7514c88dbfa9268fe8dcfb6497a5e5cd071a58cc11c9c74ac7ee3062",
+      "bytes": 681,
+      "sha256": "c18585f4ead6c9a07cbbf97b748819aff1c1b76b82e000d812bbcd29ef90ba54",
       "mime_type": "text/javascript"
     },
     {
       "path": "scripts/point_blocks.py",
-      "bytes": 14697,
-      "sha256": "05c2dbfae08c457d40163a25aaa675a2f328fec883c5b5ea66eab922b88a2390",
+      "bytes": 18083,
+      "sha256": "b0ae6391c7e28e7e7fe34b423d3d750cf3f3f102c429be4929dd88e4b57656c6",
       "mime_type": "text/x-python"
     },
     {
@@ -279,14 +279,14 @@
     },
     {
       "path": "scripts/test_release.py",
-      "bytes": 23610,
-      "sha256": "be8d63fed95c11ee6cf02389adb6d7bc03d05a691af6ac623fe55674c07d2ed6",
+      "bytes": 24387,
+      "sha256": "484890e8cf9c190b07a688aade526fb3858865c242fbfd51d16e68c65bc5011f",
       "mime_type": "text/x-python"
     },
     {
       "path": "scripts/update_maps.py",
-      "bytes": 16375,
-      "sha256": "8dc5e7009d1f5fb4d86810120efbb3e12d2f9ad197e1028ec5d32f0baf0b7244",
+      "bytes": 17221,
+      "sha256": "f15f8f9d042a2270649aca38b9243592336fdc57ad7a7d157ccdf8ccb1c2494e",
       "mime_type": "text/x-python"
     },
     {

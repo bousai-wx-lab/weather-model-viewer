@@ -293,6 +293,16 @@ def package(forecast, output, commit):
         for name, value in assets.items():
             files['data/' + name] = value
             regional.add('data/' + name)
+    if (forecast.parent / 'columns-ecmwf-profile.json').is_file():
+        from point_blocks import paired_model
+        current = prepared_json(files['data/prepared-ecmwf.json'])['models']['ecmwf']
+        if not ifs_run or ifs_run >= current['run']:
+            raise ValueError('Unexpected second profile')
+        assets = point_assets(forecast.parent, 'ecmwf', paired_model(ifs_run), ifs_run, paired=True)
+        if sum(map(len, files.values())) + sum(map(len, assets.values())) < PAGES_LIMIT - 4_000_000:
+            for name, value in assets.items():
+                files['data/' + name] = value
+                regional.add('data/' + name)
     files['release.json'] = (json.dumps({
         'commit': commit,
         'files': {name: record(bytes_) for name, bytes_ in files.items()},

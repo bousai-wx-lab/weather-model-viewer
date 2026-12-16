@@ -1,5 +1,5 @@
-import { pointBlock } from './point-blocks.js?v=columns1';
-import { preparedTimes, preparedSurface } from './prepared.js?v=columns1';
+import { pointBlock } from './point-blocks.js?v=columns2';
+import { preparedTimes, preparedSurface } from './prepared.js?v=columns2';
 import { MISSING, SHOWALTER_LEVELS, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs } from './layers.js?v=selected-period';
 import { calculateUpperSnow } from './upper-snow.js?v=surface-icing';
 import { EXTERNAL_MODELS, amountHours, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=partial-gfs';
@@ -1310,23 +1310,51 @@ async function completePointSnow(key, run, cell, fields, times, signal) {
   }
 }
 
-function fastPart(key, run, point, domain, lastHour) {
+// The latest complete ECMWF profile can still be the preceding cycle
+// during surface-first delivery. Only used to bootstrap the paired column
+// when the matching surface frames have already rotated out of the cache.
+export async function profileGround(run, indices) {
+  const key = 'ecmwf';
+  const spec = SPEC[key].surface;
+  const meta = await openMetadata('data_run', spec, run);
+  const times = expectedTimes(key, run, false);
+  if (!meta || !times.every(t => meta.times.includes(t))) throw new Error('Profile ground run unavailable');
+  const model = { run, archive: { source: 'data_run', spec, meta } };
+  const n = times.length;
+  const selection = new Int16Array(indices.length * 6 * n).fill(MISSING);
+  const fields = ['pressure','temperature','humidity','u','v','rain'];
+  for (const [j, field] of fields.entries()) {
+    const name = variable(field);
+    const offset = field === 'rain' ? 1 : 0;
+    const ends = times.slice(offset);
+    const values = await sourceGrid(key, model, [name], ends, field === 'rain', undefined, true);
+    const series = quantize(values[name], SURFACE[field]);
+    for (const [i, cell] of indices.entries()) {
+      const start = cell * ends.length;
+      selection.set(series.subarray(start, start + ends.length), (i * 6 + j) * n + offset);
+    }
+  }
+  return selection;
+}
+
+function fastPart(key, run, point, domain, lastHour, profile = false) {
   const spec = SPEC[key][domain];
   const levels = domain === 'upper' ? analysisLevels(spec).filter(level => level >= 100 && level <= 1000) : [];
-  if (!preparedTimes(key, run)) return;
-  return pointBlock(key, run, domain, spec.grid, point, levels, lastHour).catch(() => undefined);
+  const paired = !preparedTimes(key, run);
+  if (paired && !(key === 'ecmwf' && profile)) return;
+  return pointBlock(key, run, domain, spec.grid, point, levels, lastHour, paired).catch(() => undefined);
 }
 
 // Start I/O during the existing mouse double-click delay. A double click
 // still zooms and never opens a stale panel.
 export function primePoint(key, run, point, profile, lastHour) {
-  fastPart(key, run, point, 'surface', lastHour);
-  if (profile) fastPart(key, run, point, 'upper', lastHour);
+  fastPart(key, run, point, 'surface', lastHour, profile);
+  if (profile) fastPart(key, run, point, 'upper', lastHour, true);
 }
 
 export async function previewProfile(key, run, point, hour, lastHour, signal) {
   const [ground, upper] = await Promise.all(['surface','upper'].map(domain =>
-    fastPart(key, run, point, domain, lastHour)));
+    fastPart(key, run, point, domain, lastHour, true)));
   signal.throwIfAborted();
   if (!ground || !upper) return;
   const fields = ground.rows[0].fields;
@@ -1369,7 +1397,13 @@ export async function pointWeatherForecast(key, run, point, times, signal, onSur
   signal.throwIfAborted();
   if (fast) {
     const data = { cell: fast.cell, fields: fast.rows[0].fields, hours: fast.hours };
-    if (fast.complete && fast.snow) return data;
+    if (!fast.snow) {
+      data.pendingUpper = true;
+      for (const h of fast.hours) {
+        if (data.fields.rain[h] === 0) data.fields.snow_upper[h] = 0;
+      }
+    }
+    if (fast.complete || (key === 'ecmwf' && !fast.snow)) return data;
     onPreview?.(data);
   } else if (selected && preparedTimes(key, run)) {
     const frame = await mapPoint(key, run, point, selected, lastHour).catch(() => null);
@@ -1380,6 +1414,12 @@ export async function pointWeatherForecast(key, run, point, times, signal, onSur
   const { rows, cell } = await pointFields(key, 'surface', run, point, requested, [0, 0], signal, lastHour);
   if (!cell) return { cell: null };
   const { fields } = rows[0];
+  if (fast && fast.cell.index === cell.index) {
+    for (const h of fast.hours) for (const [name, values] of Object.entries(fields)) {
+      const ready = fast.rows[0].fields[name]?.[h];
+      if (values[h] === MISSING && Number.isFinite(ready)) values[h] = ready;
+    }
+  }
   fields.precipitation_phase = new Int16Array(lastHour + 1).fill(MISSING);
   fields.snow_upper = Float32Array.from(fields.rain, (value) => value === 0 ? 0 : MISSING);
   const forecast = () => ({ cell, fields: { ...fields, weather: classifyWeather(fields, lastHour + 1, 1) } });

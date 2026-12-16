@@ -1,5 +1,4 @@
 """Reindex existing native Japan grids by cell for short, independent range reads."""
-from base64 import b64decode
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -7,8 +6,7 @@ import re
 import subprocess
 import zlib
 
-from forecast import (MISSING, MODELS, UPPER, bundle_name, grid_window, instant,
-                      validate_bundle, UPPER_FIELDS)
+from forecast import MISSING, MODELS, UPPER, grid_window, instant, UPPER_FIELDS
 from point_cells import point_cells
 
 SURFACE = ('pressure', 'temperature', 'humidity', 'u', 'v', 'rain', 'weather', 'precipitation_phase')
@@ -56,20 +54,26 @@ def ground_rows(directory, key, model, ends, cells):
 
 
 def jma_rows(directory, key, source, cells):
+    """Use the point samples saved during ingestion, before map rounding."""
+    from concurrent.futures import ThreadPoolExecutor
+    from tempfile import TemporaryDirectory
     import numpy as np
-    levels = levels_for(key)
+    from forecast import jma_column, jma_filename, spatial_fields
+    run = instant(source['run'])
+    path = directory / jma_filename(key, run)
     n = len(source['frames'])
-    width, height = source['grid'][4:]
-    out = np.full((len(cells), len(levels), len(AIR), n), MISSING, '<i2')
-    for i, level in enumerate(levels):
-        name = bundle_name(source['levels'][str(level)], upper=True)
-        raw = (directory / name).read_bytes()
-        validate_bundle(raw, key, source, level)
-        for field, encoded in json.loads(raw)['fields'].items():
-            d = np.frombuffer(zlib.decompress(b64decode(encoded)), '<i2').reshape(n, height, width)
-            values = np.cumsum(d, axis=-1, dtype='<i2').reshape(n, -1)
-            out[:, i, AIR.index(field), :] = values[:, cells].T
-    return out.reshape(len(cells), -1)
+    if path.is_file():
+        return np.fromfile(path, '<i2').reshape(len(cells), len(AIR)*len(levels_for(key))*n)
+    # Bootstrap a cycle already published with the older map-only format.
+    # Its packed upper fields have lost half-unit ties, so do not re-round them.
+    _, ys, xs = grid_window(key, upper=True)
+    with TemporaryDirectory(dir=directory.parent) as temp:
+        def sample(frame):
+            with spatial_fields(UPPER[key], run, instant(frame['end']), Path(temp), ys, xs) as read:
+                return jma_column(key, cells, read)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            samples = list(pool.map(sample, source['frames']))
+    return np.stack(samples, axis=-1).reshape(len(cells), -1)
 
 
 def ec_rows(directory, source, cells):
@@ -188,16 +192,16 @@ def available(key, model, upper):
     return hours
 
 
-def point_assets(directory, key, model, ifs_run):
+def point_assets(directory, key, model, ifs_run, paired=False):
     from package_pages import prepared_json
-    name = f'columns-{key}.json'
+    name = 'columns-ecmwf-profile.json' if paired else f'columns-{key}.json'
     path = directory / name
     if not path.is_file() or path.is_symlink() or path.stat().st_size > 900_000:
         raise ValueError('Invalid column metadata')
     assets = {name: path.read_bytes()}
     index = prepared_json(assets[name])
-    if (set(index) != {'version', 'key', 'run', 'snow', 'surface'} | ({'upper'} if 'upper' in index else set())
-            or index['key'] != key or index['run'] != model['run'] or type(index['snow']) is not bool
+    if (set(index) != {'version', 'key', 'run', 'snow', 'surface', 'precision'} | ({'upper'} if 'upper' in index else set())
+            or index['precision'] != 'point' or index['key'] != key or index['run'] != model['run'] or type(index['snow']) is not bool
             or index['snow'] != all('upper' in f for f in model['frames'].values())
             or 'upper' in index and key == 'ecmwf' and index['run'] != ifs_run):
         raise ValueError('Wrong point initialization')
@@ -280,7 +284,7 @@ def prepare_points(directory, key, payload, phase, previous, gfs=None):
     model = json.loads(raw)['models'][key]
     run = model['run']
     snow = all('upper' in f for f in model['frames'].values())
-    index = dict(version=1, key=key, run=run, snow=snow)
+    index = dict(version=1, key=key, run=run, snow=snow, precision='point')
     name = f'columns-{key}.json'
     prior = json.loads(previous(name, 900_000) or '{}')
     if prior.get('version') != 1 or prior.get('run') != run or prior.get('key') != key:
@@ -296,6 +300,8 @@ def prepare_points(directory, key, payload, phase, previous, gfs=None):
         axis = available(key, model, upper)
         hours = list(axis)
         old = prior.get(domain) if upper or same else None
+        if upper and key in MODELS and prior.get('precision') != 'point':
+            old = None
         if upper and key == 'ecmwf' and ifs['run'] != run:
             continue
         if upper and key == 'gfs' and gfs and gfs[0] == run:
@@ -330,3 +336,68 @@ def prepare_points(directory, key, payload, phase, previous, gfs=None):
     (directory / name).write_text(json.dumps(index, separators=(',', ':')) + '\n')
     print('Point columns', key, run, len(index['surface']['hours']), len(index.get('upper', {}).get('hours', [])))
     return more
+
+
+def paired_model(run):
+    from package_pages import prepared_times
+    times = prepared_times('ecmwf', instant(run))
+    return dict(run=run, times=times, frames={end: {} for end in times})
+
+
+def prepare_active_profile(directory, previous):
+    """Retain only the current IFS upper run during the surface-first phase.
+
+    This is the sounding selection supported by ifs-upper.json. Never pair it
+    with the new surface. Both files retire when the new upper run arrives.
+    """
+    key = 'ecmwf'
+    current = json.loads((directory / 'prepared-ecmwf.json').read_bytes())['models'][key]
+    source = json.loads((directory / 'ifs-upper.json').read_bytes())
+    run = source['run']
+    if run == current['run']:
+        return
+    model = paired_model(run)
+    index = dict(version=1, key=key, run=run, snow=False, precision='point')
+    name = 'columns-ecmwf-profile.json'
+    for candidate in (name, 'columns-ecmwf.json'):
+        old = json.loads(previous(candidate, 900_000) or '{}')
+        if old.get('run') != run or not old.get('upper'):
+            continue
+        for domain in ('surface', 'upper'):
+            part = old[domain]
+            allowed = available(key, model, domain == 'upper')
+            if list(allowed) != part['hours']:
+                continue
+            data = previous(filename(part), LIM)
+            if not data:
+                continue
+            verify_part(key, domain, part, data, allowed)
+            (directory / filename(part)).write_bytes(data)
+            index[domain] = part
+        break
+    for domain in ('surface', 'upper'):
+        if domain in index:
+            continue
+        upper = domain == 'upper'
+        grid = grid_for(key, upper)
+        cells = point_cells(grid)
+        hours = list(available(key, model, upper))
+        if upper:
+            rows = ec_rows(directory, source, cells)
+        else:
+            # Once-only bootstrap on an installation without a paired cache.
+            import numpy as np
+            raw = subprocess.check_output(['node', 'scripts/point-elevation.mjs', key, run],
+                                          input=json.dumps(cells).encode(), timeout=420)
+            count = grid[4] * grid[5]
+            elevation = np.frombuffer(raw, '<f4', count=count)[cells]
+            n = len(hours)
+            rows = np.full((len(cells), n*10+2), MISSING, '<i2')
+            rows[:, :n*6] = np.frombuffer(raw, '<i2', offset=count*4).reshape(len(cells), n*6)
+            rows[:, n*8:-2].view('<f4')[:] = MISSING
+            rows[:, -2:] = elevation[:, None].view('<i2')
+        part, data = encode(rows, cells, hours, grid, levels_for(key) if upper else [])
+        (directory / filename(part)).write_bytes(data)
+        index[domain] = part
+    (directory / name).write_text(json.dumps(index, separators=(',', ':')) + '\n')
+    print('Matched latest available EC profile', run)
