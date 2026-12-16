@@ -137,9 +137,11 @@ export function dailyData(key, run) {
 export function refreshDaily(key) {
   const url = new URL('../runs.json', dataDirectory(key));
   if (refreshing.has(url.href)) return refreshing.get(url.href);
-  const job = readIndex(url, 16000).then(index => {
+  // The publisher sizes each model's history by available storage. These
+  // bounds limit the catalog, not the number of runs loaded on startup.
+  const job = readIndex(url, 128000).then(index => {
     if (index?.version !== 1 || index.key !== key || !Array.isArray(index.runs) ||
-        index.runs.length > (key === 'msm' ? 8 : 4)) throw new Error('Invalid daily forecast list');
+        !index.runs.length || index.runs.length > 512) throw new Error('Invalid daily forecast list');
     const runs = new Map();
     let previous;
     for (const { run, maps, columns } of index.runs) {
@@ -152,8 +154,7 @@ export function refreshDaily(key) {
       runs.set(run, old?.maps === maps && old.columns === columns ? old : { maps, columns });
       previous = run;
     }
-    const newest = index.runs[0]?.run;
-    if (newest && newest < dailyRuns(key)[0]) return;
+    if (index.runs[0].run < dailyRuns(key)[0]) return;
     daily.set(key, runs);
   }).finally(() => refreshing.delete(url.href));
   refreshing.set(url.href, job);

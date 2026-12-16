@@ -1,12 +1,12 @@
-import { columnIndex } from './point-blocks.js?v=model-sites-1';
+import { columnIndex } from './point-blocks.js?v=model-sites-2';
 import { WeatherMap } from './map.js?v=columns2';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=model-sites-1';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=model-sites-2';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=columns2';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=model-sites-1';
 import { mixedCadence } from './forecast-models.js?v=model-sites-1';
-import { dailyData, dailyRuns, preparedAt, preparedFrame, preparedPeriod, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious } from './prepared.js?v=model-sites-1';
+import { dailyData, dailyRuns, preparedAt, preparedFrame, preparedPeriod, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious } from './prepared.js?v=model-sites-2';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');
@@ -58,7 +58,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, year: 'numeric', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=model-sites-1');
+const archiveModule = () => import('./archive.js?v=model-sites-2');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation-upper'];

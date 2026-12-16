@@ -1,5 +1,5 @@
-import { completeColumns, pointBlock } from './point-blocks.js?v=model-sites-1';
-import { loadDaily, preparedTimes, preparedSurface } from './prepared.js?v=model-sites-1';
+import { completeColumns, pointBlock } from './point-blocks.js?v=model-sites-2';
+import { loadDaily, preparedTimes, preparedSurface } from './prepared.js?v=model-sites-2';
 import { MISSING, SHOWALTER_LEVELS, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs } from './layers.js?v=model-sites-1';
 import { calculateUpperSnow } from './upper-snow.js?v=surface-icing';
 import { EXTERNAL_MODELS, amountHours, dataDirectory, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=model-sites-1';
@@ -1530,26 +1530,32 @@ async function water(key, { surface, upper }, end) {
 // A finished run exposes all times for one variable in a single OM file.
 // Read each Japan window once. Missing pressure levels in a run archive still
 // come from the original spatial files for their exact native forecast hours.
-export async function regionalSeries(key, run, domains = ['surface', 'upper']) {
+async function regionalColumns(key, run, domains, gsmTimes) {
   const datasets = new Map();
   for (const domain of domains) {
     const spec = SPEC[key][domain];
     const meta = await openMetadata('data_run', spec, run);
     if (!meta?.times.length) throw new Error('Forecast series unavailable for ' + domain);
     const model = { run, grid: spec.grid, archive: { source: 'data_run', spec, meta } };
+    if (gsmTimes && (meta.times.length !== gsmTimes.length || meta.times.some((t, i) => t !== gsmTimes[i]))) {
+      throw new Error('Unexpected GSM forecast times');
+    }
     const names = domain === 'surface'
       ? ['temperature', 'humidity', 'pressure', 'u', 'v', ...WEATHER_CLOUD_FIELDS, 'rain'].map(name => variable(name))
+      : gsmTimes ? LEVELS.flatMap(p => gsmFields(p).map(field => variable(field, p)))
       : analysisLevels(spec).flatMap(p => [...snowInputNames(p), ...([850,500].includes(p) ?
         ['u', 'v', 'upper_humidity'].map(name => variable(name, p)) : [])]);
     const cols = new Map();
     datasets.set(domain, cols);
     const usable = names.filter(name => meta.variables.has(name) || (key === 'gfs' && name === 'pressure_msl'));
+    if (gsmTimes && usable.length !== names.length) throw new Error('Missing GSM series');
     const jobs = usable.map(name => [name]);
     await batch(jobs, async group => {
       let ends = group[0] === 'precipitation' ? meta.times.filter(t => t !== run) : meta.times;
       const read = () => sourceGrid(key, model, group, ends, group[0] === 'precipitation', undefined, true);
       const values = await read().catch(error => {
         if (error.message.startsWith('Missing series times ')) {
+          if (gsmTimes) throw error;
           const missing = new Set(JSON.parse(error.message.slice('Missing series times '.length)));
           ends = ends.filter(t => !missing.has(Date.parse(t) / 1000));
           if (!ends.length) return null;
@@ -1562,6 +1568,14 @@ export async function regionalSeries(key, run, domains = ['surface', 'upper']) {
       for (const name of group) cols.set(name, { ends, values: values[name] });
     });
   }
+  return datasets;
+}
+
+export async function regionalSeries(key, run, domains = ['surface', 'upper']) {
+  return seriesReader(key, await regionalColumns(key, run, domains));
+}
+
+function seriesReader(key, datasets) {
   return async (model, names, end) => {
     const cols = datasets.get(model.archive.spec.levels ? 'upper' : 'surface');
     const times = weatherTimes(key, model, end);
@@ -1599,6 +1613,34 @@ export async function regionalSeries(key, run, domains = ['surface', 'upper']) {
   };
 }
 
+// GSM history shares the map reader's native values with the point index.
+// Match jma_column's [cell, level, field, time] layout before map compression.
+const gsmAir = ['upper_temperature', 'upper_humidity', 'u', 'v', 'height', 'omega'];
+const gsmFields = p => gsmAir.filter(field => field !== 'upper_humidity' || p >= 300);
+export async function regionalGsmSeed(run, times, cells) {
+  const size = GSM.grid[4] * GSM.grid[5];
+  if (!Array.isArray(cells) || !cells.length || cells.some((cell, i) =>
+    !Number.isInteger(cell) || cell < 0 || cell >= size || (i && cell <= cells[i - 1]))) {
+    throw new Error('Invalid GSM point cells');
+  }
+  const datasets = await regionalColumns('gsm', run, ['surface', 'upper'], times);
+  const n = times.length;
+  const points = new Int16Array(cells.length * LEVELS.length * gsmAir.length * n).fill(MISSING);
+  for (const [i, level] of LEVELS.entries()) {
+    for (const field of gsmFields(level)) {
+      const { values } = datasets.get('upper').get(variable(field, level));
+      if (values.length !== size * n) throw new Error('Invalid GSM point series');
+      const packed = quantize(values, UPPER[field]);
+      const j = gsmAir.indexOf(field);
+      cells.forEach((cell, row) => {
+        const offset = ((row * LEVELS.length + i) * gsmAir.length + j) * n;
+        points.set(packed.subarray(cell * n, (cell + 1) * n), offset);
+      });
+    }
+  }
+  return { points, readSeries: seriesReader('gsm', datasets) };
+}
+
 // The offline Pages builder must use the same native grids, units, interpolation
 // and snow inputs as the interactive layer and point readers.
 export async function regionalInputs(key, run, end, mode = 'map', readSeries) {
@@ -1610,6 +1652,8 @@ export async function regionalInputs(key, run, end, mode = 'map', readSeries) {
     const source = modeFor(Date.parse(run), Date.now());
     const meta = await openMetadata(source, spec, run);
     if (meta) surface = { run, grid: spec.grid, archive: { source, spec, meta } };
+  } else if (key === 'gsm' && mode === 'gsm-seed') {
+    ({ surface, upper } = await openHistory(key, { run, source: 'data_run' }));
   } else {
     ({ surface, upper } = await getMapRun(key, run));
   }

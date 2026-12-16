@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { pack } from './prepare-frames.mjs';
 import { layerFile, loadElement, loadRainSeries, MISSING, totalSnowfall } from '../layers.js';
-import { acceptPrepared, dailyRuns, preparedPeriod, preparedSurface, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious, setPrepared, unpack } from '../prepared.js?v=model-sites-1';
+import { acceptPrepared, dailyRuns, preparedPeriod, preparedSurface, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious, setPrepared, unpack } from '../prepared.js?v=model-sites-2';
 import { dataDirectory, EXTERNAL_MODELS, expectedTimes, nativeForecastHours } from '../forecast-models.js';
 import { dailyForecast, interpolateGrid, latestSourceRun, relativeHumidityPercent } from '../archive.js';
 
@@ -154,11 +154,15 @@ const cols = {version:1, key, run:cycle, precision:'point', snow:true, surface:p
   upper:{ ...part, grid:EXTERNAL_MODELS[key].upper.grid, hours:nativeForecastHours(key,cycle,true),
     levels:EXTERNAL_MODELS[key].upper.levels.filter(p=>p>=100) }};
 const ref = {run:cycle,maps:sha(JSON.stringify(packet)),columns:sha(JSON.stringify(cols))};
-let hits = [], changed = true;
+let hits = [], changed = true, runs = [ref];
+const expandedRuns = (count, step) => Array.from({length:count}, (_, i) => {
+  const run = new Date(Date.parse(cycle) + (count - 1 - i) * step * 3600000).toISOString().slice(0,16) + 'Z';
+  return run === cycle ? ref : {run, maps:sha('maps-' + run), columns:sha('columns-' + run)};
+});
 globalThis.fetch = async (url, init) => {
   hits.push(url.pathname);
   assert.ok(url.pathname.includes('/ecmwf-data/'));
-  if (url.pathname.endsWith('/runs.json')) return Response.json({version:1,key,runs:[ref]});
+  if (url.pathname.endsWith('/runs.json')) return Response.json({version:1,key,runs});
   if (url.pathname.endsWith('/data/prepared-'+ref.maps+'.json')) return Response.json(packet);
   if (url.pathname.endsWith('/data/columns-'+ref.columns+'.json')) return Response.json(changed ? spec : cols);
   if (url.pathname.endsWith('/data/prepared-'+packed.ref.sha+'.bin')) return new Response(packed.payload);
@@ -169,6 +173,11 @@ globalThis.fetch = async (url, init) => {
 await refreshDaily(key);
 assert.deepEqual(dailyRuns(key),[cycle]);
 assert.equal(hits.length,1);
+// The oldest option still opens by its own hashes, with no eager downloads.
+runs = expandedRuns(512, 6);
+await refreshDaily(key);
+assert.deepEqual(dailyRuns(key),runs.map(item => item.run));
+assert.equal(hits.length,2);
 await assert.rejects(dailyForecast(key,cycle), /Wrong forecast index/);
 assert.equal(preparedTimes(key,cycle),undefined);
 changed = false;
@@ -197,11 +206,28 @@ assert.deepEqual((await preparedSurface(key,cycle,second,grid)).temperature,temp
 assert.equal(paths.length,2);
 assert.ok(paths[0] !== paths[1] && paths[1].endsWith('/ecmwf-data/data/prepared-'+backup.ref.sha+'.bin'));
 acceptPrepared(key, complete);
-// A newer catalog can retire the old option without touching the live index.
-globalThis.fetch = async () => Response.json({version:1,key,runs:[]});
+// Reject broken catalogs without retiring a previously verified selection.
+for (const bad of [[], expandedRuns(513, 6), [ref, ref]]) {
+  globalThis.fetch = async () => Response.json({version:1,key,runs:bad});
+  await assert.rejects(refreshDaily(key), /Invalid daily forecast/);
+}
+const rawList = JSON.stringify({version:1,key,runs:[runs[0]]});
+globalThis.fetch = async () => new Response(rawList.padEnd(128001));
+await assert.rejects(refreshDaily(key), /Oversized forecast index/);
+assert.equal(dailyRuns(key).length,512);
+assert.equal(preparedTimes(key,cycle).length,native.length);
+// A smaller valid catalog can retire the old option without touching the live index.
+globalThis.fetch = async () => new Response(rawList.padEnd(128000));
 await refreshDaily(key);
+assert.deepEqual(dailyRuns(key),[runs[0].run]);
 assert.equal(preparedTimes(key,cycle),undefined);
 assert.equal(preparedTimes(key,complete.models[key].run).length,109);
+for (const name of ['msm','gsm','gfs']) {
+  const list = expandedRuns(9, name === 'msm' ? 3 : 6);
+  globalThis.fetch = async () => Response.json({version:1,key:name,runs:list});
+  await refreshDaily(name);
+  assert.deepEqual(dailyRuns(name),list.map(item => item.run));
+}
 console.log('Daily forecast list, independent map and point routes, hash checks and retirement passed.');
 
 // Model-specific indexes must work independently, even when a sibling fails.

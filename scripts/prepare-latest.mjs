@@ -1,14 +1,15 @@
 // Build one model at a time in its own process. Never read another cycle to
 // fill a missing hour. The publisher snapshots the atomic index between waves.
 import { readFile, writeFile, rename } from 'node:fs/promises';
+import { endianness } from 'node:os';
 import { join, resolve } from 'node:path';
 import { installReader, saveFrame } from './prepare-frames.mjs';
-import { regionalInputs, regionalSeries } from '../archive.js';
+import { regionalGsmSeed, regionalInputs, regionalSeries } from '../archive.js';
 
 const [key, location, plan, phase] = process.argv.slice(2);
 if (!['msm','gsm','ecmwf','gfs'].includes(key) || !['first','finish'].includes(phase)) throw new Error('Invalid build');
 const directory = resolve(location);
-const { run, times, complete } = JSON.parse(await readFile(plan, 'utf8')).models[key];
+const { run, times, complete, gsmCells } = JSON.parse(await readFile(plan, 'utf8')).models[key];
 const name = join(directory, 'prepared-' + key + '.json');
 const model = { run, times, frames: {} };
 const inventory = { version: 1, models: { [key]: model } };
@@ -30,6 +31,7 @@ function report(event, info = {}) {
 const lead = t => (Date.parse(t) - Date.parse(run)) / 3600000;
 const queue = times.filter(end => !model.frames[end]?.[upper ? 'upper' : 'surface']);
 const first = phase === 'first';
+const gsmSeed = key === 'gsm' && !first && gsmCells !== undefined;
 // Let short runs finish in the first deployment while long ones keep
 // checkpointing. Include completed frames up to a time budget, not an FT cap.
 const firstBudget = 45000;
@@ -66,7 +68,13 @@ globalThis.fetch = async (input, options) => {
 
 report('begin', { run, hours: queue.length, upper });
 let series;
-if ((!first || key === 'gsm') && complete && key !== 'msm' && queue.length > 6) {
+if (gsmSeed) {
+  const { points, readSeries } = await regionalGsmSeed(run, times, gsmCells);
+  const buffer = Buffer.from(points.buffer);
+  if (endianness() === 'BE') buffer.swap16();
+  await writeFile(join(directory, 'point-input-gsm-' + run.slice(0, 13).replace(/\D/g, '') + '.bin'), buffer);
+  series = readSeries;
+} else if ((!first || key === 'gsm') && complete && key !== 'msm' && queue.length > 6) {
   // Prefer one regional extraction per variable. Newly arriving runs may
   // have spatial objects before a matching series; keep the spatial route.
   try {
@@ -83,7 +91,8 @@ async function work() {
     let input;
     for (let i = 0; i < 2 && !input; i++) {
       try {
-        const candidate = await regionalInputs(key, run, end, upper ? 'map' : 'surface', i ? undefined : series);
+        const mode = gsmSeed ? 'gsm-seed' : upper ? 'map' : 'surface';
+        const candidate = await regionalInputs(key, run, end, mode, i && !gsmSeed ? undefined : series);
         const ground = ['pressure', 'temperature', 'humidity', 'u', 'v'];
         if (key !== 'gfs' || end !== run) ground.push('cloud_total');
         if (end !== run) ground.push('rain');

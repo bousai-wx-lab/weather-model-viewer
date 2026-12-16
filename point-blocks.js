@@ -2,7 +2,7 @@
 // Repeated clicks within this group reuse the same small block.
 import { MISSING, cellIndex } from './layers.js?v=model-sites-1';
 import { dataDirectory, mixedCadence, nativeForecastHours } from './forecast-models.js?v=model-sites-1';
-import { dailyData, previousPrepared } from './prepared.js?v=model-sites-1';
+import { dailyData, previousPrepared } from './prepared.js?v=model-sites-2';
 
 const manifests = new Map();
 const blocks = new Map();
