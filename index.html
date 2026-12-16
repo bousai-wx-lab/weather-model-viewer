@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=run-colors-1">
-  <script src="app.js?v=snow-totals-1" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=place-values-1">
+  <script src="app.js?v=place-values-1" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -181,6 +181,15 @@
             <label class="check"><input id="place-labels" type="checkbox"> 地名を表示</label>
             <label class="check"><input id="amedas-visible" type="checkbox" aria-describedby="amedas-status"> アメダス地点</label>
             <p class="hint basemap-settings" id="amedas-status" role="status" hidden></p>
+            <div class="place-values" id="place-values" hidden>
+              <label class="check"><input id="place-value-toggle" type="checkbox" aria-controls="place-value-settings"> 地点に予報値を表示</label>
+              <div id="place-value-settings" hidden>
+                <p class="hint" id="place-value-label">表示する要素（複数選択可）</p>
+                <div id="place-value-choices" class="place-value-choices" role="group" aria-labelledby="place-value-label"></div>
+                <p class="hint" id="place-value-status" role="status" hidden></p>
+                <p class="hint" id="place-value-note" hidden>アメダス地点にもモデルの予報値を表示します。</p>
+              </div>
+            </div>
             <label class="check"><input id="detail-visible" type="checkbox" aria-controls="detail-settings"> 詳細地図（市町村境・道路）</label>
             <div id="detail-settings" class="basemap-settings" hidden>
               <label class="field subfield" for="detail-opacity">詳細地図の濃さ <output id="detail-opacity-value" for="detail-opacity">70%</output></label>
@@ -483,6 +492,10 @@
           </div>
           <label><input type="checkbox" id="volume-amedas" aria-describedby="volume-amedas-status"> アメダス地点</label>
           <small id="volume-amedas-status" role="status" hidden></small>
+          <div id="volume-place-values" hidden>
+            <label><input type="checkbox" id="volume-value-toggle" aria-controls="volume-value-field"> 地点に予報値を表示</label>
+            <label id="volume-value-field" class="volume-control-row" hidden>表示する値 <select id="volume-value-select"></select></label>
+          </div>
           <label><input type="checkbox" id="volume-pressure"> 等圧線</label>
           <div class="contour-settings volume-pressure-settings" id="volume-pressure-settings" hidden>
             <label>等圧線の間隔 <span><input type="number" id="volume-pressure-interval" min="1" max="50" step="1" value="2"> hPa</span></label>
@@ -808,6 +821,7 @@
     <p>Surfaceの「気温」の歯車で「雨雪判別モード」をオンにすると、地上2 mの気温を湿球温度・露点温度と同じ温度区分で色分けします。</p>
     <p>「レイヤー調整」の歯車で、等値線の間隔と色、色塗りがある要素の段階数を変更できます。色塗りの凡例も連動します。「既定に戻す」で元の配色と間隔に戻ります。</p>
     <p>「地図レイヤー」で海岸線・県境・アメダス地点を切り替えられます。「レイヤー調整」でも表示を切り替え、描画順や濃さを変更できます。アメダス地点は<a href="https://www.jma.go.jp/bosai/amedas/const/amedastable.json">気象庁の地点一覧</a>の座標を地図上の位置に変換し、黄色い丸で表示します。拡大すると地点名も表示します。詳細地図や航空写真の画像に含まれる線や地形は、重ね描きする線の表示を切り替えても残ります。</p>
+    <p>「地名を表示」か「アメダス地点」をオンにすると「地点に予報値を表示」が使えます。地図に重ねた要素から、地点名に添える値を複数選べます。総降雪量や期間総降水量は各レイヤーで指定した期間の合計です。アメダス地点にもモデルの予報値を表示します。表示が重なる場所は地図を拡大してください。3D Viewerでは「オプション」から表示する値を1つ選べます。</p>
     <p>「指数」ではCAPE・CIN（J/kg）、LCL・LFC・EL（hPa）、2種類のSSI（℃）、可降水量（mm）を高層格子に表示します。CAPE・CIN・LCL・LFC・ELは、SFC、ML、FCST、MU、または配信されている1000・975・950 hPaを出発点に選べます。地表気圧はモデル格子の標高で補正します。詳細なSoundingでは地点の標高や海上格子も使うため、地図と値が異なることがあります。</p>
     <p>SSI（850-500）とSSI（925-700）は、850 hPaから500 hPa、または925 hPaから700 hPaまで空気塊を持ち上げたときの、到達面の環境気温と空気塊の気温との差です。CAPEが0の格子と、LFC・ELが存在しない格子は着色しません。CINはLFCがある格子を着色します。地下にあたる出発面や、入力不足などで計算できない格子は灰色です。</p>
     <p>「指数」の「可降水量」は、気温と相対湿度から求めた比湿を、モデル地形で補正した地表気圧から300 hPaまで積分した水蒸気量（mm）です。地上と高層の予報が同じ初期値・時刻にそろう場合に高層の格子で計算します。</p>

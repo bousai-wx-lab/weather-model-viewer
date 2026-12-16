@@ -1,5 +1,5 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=gsm-native-times';
-import { combinedSnowField, elementScale, fieldAt, gridSample, ISOTACH_LEVELS, isMoistureTemperature, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, WET_AREA_LIMIT } from './layers.js?v=snow-totals-1';
+import { cellIndex, combinedSnowField, elementScale, fieldAt, gridSample, ISOTACH_LEVELS, isMoistureTemperature, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, reading, WET_AREA_LIMIT } from './layers.js?v=snow-totals-1';
 import {
   EDITABLE_LAYER_COLORS, fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
   isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
@@ -193,6 +193,7 @@ export class WeatherMap {
     this.rasterBasemap = new RasterBasemap(() => this.draw());
     this.rasterLayers = [];
     this.amedasStations = [];
+    this.placeValues = [];
     this.overlayAnimations = new Map();
     this.windBarbs = new WindBarbTiles(this);
     this.stackCanvases = [];
@@ -235,6 +236,7 @@ export class WeatherMap {
     this.borders = source.borders;
     this.contourLand = null;
     this.setPlaceLabels(source.showPlaceLabels);
+    this.setPlaceValues(source.placeValues);
     this.setAmedasStations(source.amedasStations);
     this.setRasterLayers(source.rasterLayers);
     this.setLayers(source.weatherOverlays);
@@ -261,6 +263,34 @@ export class WeatherMap {
   setPlaceLabels(visible) {
     this.showPlaceLabels = visible;
     this.draw();
+  }
+
+  setPlaceValues(choices) {
+    this.placeValues = choices;
+    this.draw();
+  }
+
+  // Resolve the current frame on every redraw, including copied maps in
+  // Sounding and cross sections. Never retain a previous frame's values.
+  placeValueLayers() {
+    const values = [];
+    for (const { element, level, label } of this.placeValues) {
+      const layer = this.weatherOverlays.find(l => l.element === element && l.level === level && l.fields);
+      if (layer) values.push({ layer, label });
+    }
+    return values;
+  }
+
+  pointLabel(layer, point) {
+    const { grid, fields, element, level } = layer;
+    const cell = cellIndex(grid, point);
+    if (!cell) return;
+    if (isMoistureTemperature(element)) {
+      const value = this.moistureTemperatureAt(layer, point);
+      return Number.isFinite(value) ? value.toFixed(2) + ' ℃' : undefined;
+    }
+    const { label } = reading(element, fields, cell, level);
+    if (label !== '欠測') return label;
   }
 
   setAmedasStations(stations) {
@@ -482,26 +512,30 @@ export class WeatherMap {
     if (!foregroundBoundaries) {
       this.paintGraticule();
     }
-    const centers = this.paintWeatherStack(tiles);
+    const values = this.placeValueLayers();
+    const labels = values.length ? { values, boxes: [] } : null;
     this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.annotationContext.clearRect(0, 0, width, height);
     if (foregroundBoundaries) {
       this.paintGraticule(this.annotationContext);
     }
-    if (this.land && this.showPlaceLabels) this.paintPlaces(centers, detailTiles);
+    this.paintWeatherStack(tiles, detailTiles, labels);
     this.callbacks.paintAnnotations?.(this.annotationContext);
     if (this.sectionRoute) this.paintSectionRoute();
     if (this.pin) this.paintPin();
     this.paintScale();
   }
 
-  paintWeatherStack(tiles) {
+  paintWeatherStack(tiles, detailTiles, labels) {
     this.windBarbs.beginFrame();
     const background = this.context;
     const stack = weatherDrawOrder(this.weatherOverlays);
     const placed = [];
     const stamps = stack.find((layer) => layer.kind === 'pressure-stamps' && layer.opacity > 0);
     const centers = stamps ? visiblePressureCenters(this.contourFeatures(stamps).centers, this) : [];
+    // Reserve space on the annotation canvas for cities before the denser
+    // station network. Station symbols keep their chosen drawing order.
+    if (this.land && this.showPlaceLabels) this.paintPlaces(centers, detailTiles, labels);
     const isobars = stack.some((layer) => layer.kind === 'pressure' && layer.opacity > 0);
     const highlightedLabels = stack.some((layer) => isHighlightedContour(layer.kind))
       ? this.highlightedLabelPlacement(stack, tiles, centers) : null;
@@ -544,7 +578,7 @@ export class WeatherMap {
         } else if (layer.kind === 'prefectures') {
           if (layer.opacity > 0) this.paintPrefectures(tiles, layer.opacity);
         } else if (layer.kind === 'amedas') {
-          if (layer.opacity > 0 && this.amedasStations.length) this.paintAmedas(centers, layer.opacity);
+          if (layer.opacity > 0 && this.amedasStations.length) this.paintAmedas(centers, layer.opacity, labels);
         } else if (layer.kind === 'raster') {
           if (layer.element === 'wind' && ISOTACH_LEVELS.includes(layer.level)) {
             this.paintIsotachs(layer, placed, { fill, lines });
@@ -585,7 +619,6 @@ export class WeatherMap {
       if (canvas.nextElementSibling !== nextCanvas) nextCanvas.before(canvas);
       nextCanvas = canvas;
     }
-    return centers;
   }
 
   clearStackCanvas(index) {
@@ -942,7 +975,57 @@ export class WeatherMap {
     c.restore();
   }
 
-  paintPlaces(centers, detailTiles) {
+  paintValueLabel(c, { values, boxes }, point, x, y, name, color, centers) {
+    if (x < 0 || x > this.width || y < 0 || y > this.height) return false;
+    const gap = clamp(1400 / this.view.scale, 4, this.width < 600 ? 9 : 24);
+    if (boxes.some(([l, t, r, b]) => x > l - gap && x < r + gap && y > t - gap && y < b + gap)) return false;
+    const lines = [];
+    for (const { layer, label } of values) {
+      const value = this.pointLabel(layer, point);
+      if (!value) continue;
+      if (combinedSnowField(layer.element)) {
+        // This reading already includes 降水 or 降雪. Distinguish the two
+        // methods without repeating both words in each row.
+        const prefix = this.placeValues.length > 1 ? (layer.element === 'rain_snow' ? '地上雪水比 ' : '上空考慮 ') : '';
+        lines.push(prefix + value);
+      } else {
+        lines.push(label + ' ' + value);
+      }
+    }
+    const fontSize = this.width < 600 ? 11 : 12;
+    const step = fontSize + 3;
+    c.save();
+    c.font = '600 ' + fontSize + 'px system-ui';
+    c.textAlign = 'left';
+    c.textBaseline = 'middle';
+    const width = Math.ceil(Math.max(...[name, ...lines].map(text => c.measureText(text).width))) + 10;
+    const height = (1 + lines.length) * step + 6;
+    const top = clamp(y - 3 - step / 2, 2, this.height - height - 2);
+    const bottom = top + height;
+    const left = [x + 6, x - 6 - width].find(start => {
+      const end = start + width;
+      return start >= 2 && end <= this.width - 2 &&
+        !boxes.some(([l, t, r, b]) => start < r + gap && end > l - gap && top < b + gap && bottom > t - gap) &&
+        !centers.some(p => p.x > start - 37 && p.x < end + 37 && p.y > top - 32 && p.y < bottom + 32);
+    });
+    if (left === undefined || bottom > this.height - 2) {
+      c.restore();
+      return false;
+    }
+    boxes.push([Math.min(left, x), top, Math.max(left + width, x), bottom]);
+    c.fillStyle = '#0b151fdf';
+    c.beginPath();
+    c.roundRect(left, top, width, height, 4);
+    c.fill();
+    c.fillStyle = color;
+    c.fillText(name, left + 5, top + 3 + step / 2);
+    c.fillStyle = '#b6f5ee';
+    lines.forEach((text, i) => c.fillText(text, left + 5, top + 3 + step * (1.5 + i)));
+    c.restore();
+    return true;
+  }
+
+  paintPlaces(centers, detailTiles, labels) {
     const c = this.annotationContext;
     const occupied = [];
     c.font = (this.width < 600 ? '10' : '11') + 'px system-ui';
@@ -951,9 +1034,19 @@ export class WeatherMap {
     c.fillStyle = '#eef3f6';
     for (const [lon, lat, label, minScale] of PLACES) {
       if (this.view.scale < minScale) continue;
-      if (detailTiles.some(({ west, east, south, north }) =>
+      if (!labels && detailTiles.some(({ west, east, south, north }) =>
         lon >= west && lon <= east && lat >= south && lat <= north)) continue;
       const [x, y] = this.pixel([lon, lat]);
+      if (labels) {
+        if (this.paintValueLabel(c, labels, [lon, lat], x, y, label, '#eef3f6', centers)) {
+          c.beginPath();
+          c.arc(x, y, 2, 0, 2 * Math.PI);
+          c.lineWidth = 1.2;
+          c.stroke();
+          c.fill();
+        }
+        continue;
+      }
       const labelWidth = c.measureText(label).width;
       if (x < 5 || x + labelWidth + 8 > this.width || y < 10 || y > this.height - 5) continue;
       if (occupied.some(([px, py, w]) => Math.abs(py - y) < 13 && px - 4 < x + labelWidth && x - 4 < px + w)) continue;
@@ -970,7 +1063,7 @@ export class WeatherMap {
     }
   }
 
-  paintAmedas(centers, opacity) {
+  paintAmedas(centers, opacity, labels) {
     const c = this.context;
     const occupied = [];
     const showNames = this.view.scale >= 145;
@@ -987,14 +1080,19 @@ export class WeatherMap {
       if (x < 0 || x > this.width || y < 0 || y > this.height) continue;
       c.moveTo(x + radius, y);
       c.arc(x, y, radius, 0, 2 * Math.PI);
-      if (showNames) visible.push([x + 6, y - 2, name]);
+      if (showNames || labels) visible.push([x, y, name, point]);
     }
     c.stroke();
     c.fill();
     c.font = '11px system-ui';
     c.lineWidth = 3;
     c.lineJoin = 'round';
-    for (const [x, y, name] of visible) {
+    for (const [px, py, name, point] of visible) {
+      if (labels) {
+        this.paintValueLabel(c, labels, point, px, py, name, '#ffdc78', centers);
+        continue;
+      }
+      const x = px + 6, y = py - 2;
       const width = c.measureText(name).width;
       if (x + width > this.width - 3 || y < 10) continue;
       if (occupied.some(([px, py, w]) => Math.abs(py - y) < 13 && px - 4 < x + width && x - 4 < px + w)) continue;

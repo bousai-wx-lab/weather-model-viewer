@@ -301,6 +301,13 @@ h1, h2, h3, p { margin: 0; }
 
 .basemap-settings { margin-left: 23px; }
 .basemap-settings select { height: 31px; }
+.place-values { margin: 10px 0 0 2px; padding: 9px 8px 9px 12px; border-left: 2px solid #487571; background: #182328; }
+.place-values .check { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.place-values .check input { flex: none; }
+.place-values > .check { color: var(--accent); font-weight: 650; }
+.place-values .hint { margin: 8px 0 0; }
+.place-value-choices .check { padding: 5px 0; }
+.place-value-choices .check:has(:checked) { color: #b2eee7; }
 .map-layers-label + div > .check:first-child { margin-top: 8px; }
 
 .stage { position: relative; height: 100%; min-height: 0; min-width: 0; display: flex; flex-direction: column; background: #141b25; }
@@ -957,6 +964,7 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 #volume-names .station { color: #bde9ff; }
 #volume-names .amedas { color: #ffdc78; }
 #volume-names .amedas::before { content: none; }
+#volume-names small { display: block; font-size: 12px; font-weight: 700; line-height: 16px; color: #e1faf8; }
 #volume-canvas:active { cursor: grabbing; }
 .volume-site, #volume-message, #volume-scale { position: absolute; }
 .volume-site, #volume-message, #volume-scale { background: #101921df; border-radius: 5px; padding: 5px 9px; pointer-events: none; }
@@ -997,6 +1005,8 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .volume-controls :is(button, select) { border-radius: 5px; font-weight: 500; }
 .volume-controls .volume-control-row { justify-content: space-between; }
 .volume-control-row select { min-width: 0; max-width: 72%; min-height: 25px; padding-inline: 5px; }
+#volume-value-field { display: grid; gap: 3px; grid-template-columns: minmax(0, 1fr); }
+#volume-value-select { width: 100%; max-width: 100%; }
 .volume-controls .volume-map-control select { max-width: 82%; }
 .volume-height-readout { justify-content: space-between; color: #c6d2db; white-space: nowrap; }
 #volume-agl {

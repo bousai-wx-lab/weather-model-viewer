@@ -1,10 +1,10 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-profiles-v22';
 import { canvasGraphics } from './volume-canvas.js?v=wind-curves-1';
-import { createPlaceLabels } from './volume-labels.js?v=volume-map-layers';
+import { createPlaceLabels } from './volume-labels.js?v=place-values-1';
 import { groundLineOpacity,createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=terrain-lines-1';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
-import { elementScale, gridSample } from './layers.js?v=gsm-native-times';
+import { cellIndex, elementScale, gridSample } from './layers.js?v=gsm-native-times';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=wind-trails-v26';
 import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-curves-1';
 import { createWindColors, horizontalThreshold, tipDefaults, windStride } from './volume-wind-colors.js?v=wind-vertical-v29';
@@ -22,6 +22,71 @@ const tokyoBayView = { lon: 139.86, lat: 35.56, yaw: .84, pitch: .19, height: 50
 const deg = 180 / Math.PI;
 const format = n => Math.round(n).toLocaleString('ja-JP');
 const windLayerName = layer => layer === '10m' ? '地上10 m' : layer+' hPa';
+
+// Read only the selected forecast time. The animated wind can also use a
+// later frame, but its moving particles are not observations at a station.
+function placeValueFields(fields,layers,pressure,initial) {
+  const choices=[];
+  if (!fields) return choices;
+  const {ground,air,levels,surfaceGrid,rainHours}=fields;
+  const cell=(values,point,grid=surfaceGrid)=>values?.[cellIndex(grid,point)?.index];
+  const profile=(point,p)=>columnAt(fields,point)?.profile.find((row,i)=>p ? i>0 && row.pressure===p : i===0);
+  if (layers.rain.on && !initial && ground.precipitation && rainHours>0) {
+    choices.push(['rain','地上の'+rainHours+'時間降水量',point=>{
+      const v=cell(ground.precipitation,point);
+      return Number.isFinite(v) && v>=0 ? '地上'+rainHours+'h '+v.toFixed(1)+' mm' : '';
+    }]);
+    if (fields.groundPhaseStatus==='ready') choices.push(['phase','地上の降水相',point=>{
+      const phase=cell(fields.groundPhase,point);
+      return phase===0 ? '地上 降水なし' : phases.labels[phase-1] ? '地上 '+phases.labels[phase-1] : '';
+    }]);
+  }
+  if (pressure && ground.pressure_msl) choices.push(['pressure','海面更正気圧',point=>{
+    const v=gridSample(surfaceGrid,point)(ground.pressure_msl);
+    return Number.isFinite(v) && v>0 ? '海面 '+v.toFixed(1)+' hPa' : '';
+  }]);
+  if (layers.clouds.on && fields.cloudStatus==='ready') {
+    const {cover,total,totalGrid}=fields.cloudInputs;
+    const names=['全雲量','下層雲量','中層雲量','上層雲量'];
+    ['cloud_total',...coverKeys].forEach((key,i)=>{
+      const values=i ? cover[key] : total, grid=i ? surfaceGrid : totalGrid;
+      if (!values || values.length!==grid[4]*grid[5]) return;
+      choices.push([key,names[i],point=>{
+        const v=cell(values,point,grid);
+        return v>=0 && v<=100 ? names[i]+' '+Math.round(v)+'%' : '';
+      }]);
+    });
+  }
+  if (layers.wind.on) {
+    const all=layers.wind.scope==='all';
+    for (const layer of all ? ['10m',...levels] : layers.wind.scope) {
+      const p=layer==='10m' ? null : layer, source=p ? air : ground, suffix=p ? p+'hPa' : '10m';
+      if (!source['wind_u_component_'+suffix] || !source['wind_v_component_'+suffix]) continue;
+      const name=windLayerName(layer);
+      const when=layers.wind.evolve && fields.nextWind ? '（選択時刻）' : '';
+      choices.push(['wind-'+layer,name+'の風速'+when,point=>{
+        const row=profile(point,p);
+        const speed=Math.hypot(row?.u,row?.v);
+        return Number.isFinite(speed) ? name+' '+speed.toFixed(1)+' m/s' : '';
+      }]);
+      if (all && p && (layers.wind.verticalColor || layers.wind.verticalFlow) && air['vertical_velocity_'+suffix]) {
+        choices.push(['vertical-'+p,name+'の鉛直風速'+when,point=>{
+          const w=profile(point,p)?.w;
+          return Number.isFinite(w) ? name+' 鉛直 '+(w*100).toFixed(1)+' cm/s' : '';
+        }]);
+      }
+    }
+  }
+  if (layers.wet.on) for (const p of [null,...levels]) {
+    if (p && (!air['temperature_'+p+'hPa'] || !air['relative_humidity_'+p+'hPa'])) continue;
+    const name=p ? windLayerName(p) : '地上2 m';
+    choices.push(['wet-'+(p || '2m'),name+'の湿数',point=>{
+      const wet=profile(point,p)?.wet;
+      return Number.isFinite(wet) ? name+' 湿数 '+wet.toFixed(1)+' ℃' : '';
+    }]);
+  }
+  return choices;
+}
 
 export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt, geographicNames, loadStations) {
   const get = id => dialog.querySelector('#volume-' + id);
@@ -70,6 +135,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   let flow=null;
   const windColors=createWindColors(get,()=>{
     layers.wind.verticalColor=get('wind-color-mode').value==='vertical';
+    syncPlaceValues();
     if (grid && layers.wind.on) paintWind();
     legend(); refresh();
   });
@@ -84,8 +150,34 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const imagery=createGroundImagery();
   const sceneBuildingLimit=1.4;
   const places=createPlaceLabels(get('names'),get('labels'),geographicNames,surfaceHeight,point=>renderedHeight(point)+1);
+  const valueToggle=get('value-toggle'),valueSelect=get('value-select');
+  let valueId='';
+  function syncPlaceValues() {
+    const visible=get('labels').checked || get('amedas').checked;
+    get('place-values').hidden=!visible;
+    const enabled=visible && valueToggle.checked;
+    get('value-field').hidden=!enabled;
+    const choices=enabled ? placeValueFields(data,layers,get('pressure').checked,time.value===context?.run) : [];
+    if (!valueId && choices.length) valueId=choices[0][0];
+    const selected=choices.find(([id])=>id===valueId);
+    const options=choices.map(([id,label])=>new Option(label,id));
+    // Keep the selected field across frame changes and deferred cloud loads.
+    // A missing value must never turn into a different forecast quantity.
+    if (enabled && !selected) {
+      const placeholder=new Option(choices.length ? '値を選択' : '表示できる値なし','');
+      placeholder.disabled=true;
+      options.unshift(placeholder);
+    }
+    valueSelect.replaceChildren(...options);
+    valueSelect.value=selected?.[0] ?? '';
+    valueSelect.disabled=!choices.length;
+    places.setValues(selected?.[2]);
+  }
+  valueToggle.onchange=()=>{ syncPlaceValues(); refresh(); };
+  valueSelect.onchange=()=>{ valueId=valueSelect.value; syncPlaceValues(); refresh(); };
   get('labels').onchange=()=>{
     if (scene) places.load(scene);
+    syncPlaceValues();
     mapStatus();refresh();
   };
   function updateSun() {
@@ -201,6 +293,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   }
   async function updateAmedas() {
     const toggle=get('amedas'), status=get('amedas-status');
+    syncPlaceValues();
     status.hidden=true;
     if (toggle.checked && !stations) {
       status.textContent='アメダス地点を読み込み中…';
@@ -280,6 +373,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   const redrawGround=()=>{scene?.bands.forEach(paintGround);refresh();};
   get('pressure').onchange=()=>{
     get('pressure-settings').hidden=!get('pressure').checked;
+    syncPlaceValues();
     redrawGround();
   };
   function updatePressure() {
@@ -456,6 +550,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     } catch { /* No freezing-rain colour without the ground classification. */ }
     if (fields!==data || !dialog.open) return;
     fields.groundPhaseStatus=fields.groundPhase ? 'ready' : 'unavailable';
+    syncPlaceValues();
     buildLayer('rain'); legend(); refresh();
   }
   async function prepareClouds() {
@@ -477,12 +572,14 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       fields.overview=await cloudOverview(fields.cloudField,total,totalGrid,cover,()=>data===fields && dialog.open);
       if (data!==fields || !dialog.open) return;
       if (!fields.overview && !Object.keys(cover).length) throw new Error('missing cover');
+      fields.cloudInputs={cover,total,totalGrid:totalGrid ?? fields.surfaceGrid};
       fields.cloudStatus='ready';
       buildLayer('clouds'); readout();
     } catch {
       if (fields!==data || !dialog.open) return;
       fields.cloudStatus='unavailable';
     }
+    syncPlaceValues();
     legend(); refresh();
   }
   function windCoverage() {
@@ -577,6 +674,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
         if (data?.groundPhaseStatus==='unavailable') data.groundPhaseStatus=undefined;
         void prepareGroundPhase();
       }
+      syncPlaceValues();
       readout(); legend(); refresh();
     };
   }
@@ -614,6 +712,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   setWindLayers([]);
   get('scope-control').onchange=()=>{
     updateWindScope();
+    syncPlaceValues();
     showStyle(); buildLayer('wind'); legend(); refresh();
   };
   get('plan').onclick=()=>{
@@ -656,6 +755,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
   updateLineSpeed();
   verticalFlow.onchange=()=>{
     layers.wind.verticalFlow=verticalFlow.checked;
+    syncPlaceValues();
     tipColors.hidden=!verticalFlow.checked;
     legend(); refresh();
   };
@@ -1246,6 +1346,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const request=new AbortController();
     controller=request;
     data=grid=null;
+    syncPlaceValues();
     windStrata.clear(); flow=null; windColors.setLines([]);
     graphics?.clear();
     readout(); legend(); refresh();
@@ -1261,6 +1362,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
       if (request.signal.aborted) return;
       data={...fields,nextWind:later,windEnd:next?.end,windSeconds:later ? (Date.parse(next.end)-Date.parse(start))/1000 : undefined};
       setWindLayers(fields.levels);
+      syncPlaceValues();
       showStyle();
       void prepareGroundPhase(); void prepareClouds();
       cameraChanged();
@@ -1281,6 +1383,7 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     last=0; cameraReadoutPending=false;
     clearTimeout(recenterTimer); recenterTimer=0;
     data=grid=null; graphics?.clear(true); context=null;
+    syncPlaceValues();
     flow=null; windColors.setLines([]);
     coastData.pause();
     for (const {overlay} of groundLines) overlay.hide();

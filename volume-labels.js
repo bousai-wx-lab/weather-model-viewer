@@ -80,7 +80,7 @@ function projector(view,width,height,elevation) {
 
 export function createPlaceLabels(host,toggle,geography,elevation,stationElevation) {
   let request,scene,currentView,names=[],base=[],stamp='',version=0;
-  let stations=[];
+  let stations=[],valueAt;
   const invalidate=()=>{version++;};
   function clear() {
     request?.abort(); request=null; scene=null; currentView=null; names=[];host.replaceChildren();invalidate();
@@ -91,6 +91,11 @@ export function createPlaceLabels(host,toggle,geography,elevation,stationElevati
   }
   function setStations(next) {
     stations=next;
+    invalidate();
+  }
+  function setValues(sample) {
+    if (valueAt===sample) return;
+    valueAt=sample;
     invalidate();
   }
   async function load(target) {
@@ -150,7 +155,7 @@ export function createPlaceLabels(host,toggle,geography,elevation,stationElevati
       for (const {name,point} of stations) {
         const p=projectStation(point);
         if (p && p.depth<=.35*(view.lens*.5)*height) {
-          candidates.push({name,type:'amedas',rank:2,order:-1,...p});
+          candidates.push({name,point,type:'amedas',rank:2,order:-1,...p});
         }
       }
     }
@@ -160,17 +165,29 @@ export function createPlaceLabels(host,toggle,geography,elevation,stationElevati
     for (const c of candidates) {
       if (seen.has(c.name)) continue;
       const size=c.rank<=2 ? 15 : c.rank<=5 ? 13 : 12;
-      const span=7+Array.from(c.name).reduce((n,ch)=>n+size*(ch.charCodeAt(0)<256 ? .62 : 1),0);
-      const left=Math.round(c.x+(c.type==='amedas' ? 6 : 0)),top=Math.round(c.y-9),right=left+span;
-      if (right>width-4 || boxes.some(([l,t,r,b])=>left<r+28 && right>l-28 && top<b+15 && top+18>t-15)) continue;
+      const span=(text,px)=>Array.from(text).reduce((n,ch)=>n+px*(ch.charCodeAt(0)<256 ? .62 : 1),0);
+      const left=Math.round(c.x+(c.type==='amedas' ? 6 : 0)),top=Math.round(c.y-9);
+      const nameRight=left+7+span(c.name,size);
+      const blocked=(right,bottom)=>right>width-4 || boxes.some(([l,t,r,b])=>
+        left<r+28 && right>l-28 && top<b+15 && bottom>t-15);
+      if (blocked(nameRight,top+18)) continue;
       if (!c.visible()) continue;
+      const value=valueAt?.(c.point);
+      const right=value ? Math.max(nameRight,left+span(value,12)+5) : nameRight;
+      const bottom=top+(value ? 34 : 18);
+      if (value && (bottom>height || blocked(right,bottom))) continue;
       const el=document.createElement('span');
       el.className=c.type;el.textContent=c.name;el.style.fontSize=size+'px';
+      if (value) {
+        const line=document.createElement('small');
+        line.textContent=value;
+        el.append(line);
+      }
       el.style.transform='translate('+left+'px,'+top+'px)';
-      fragment.append(el);boxes.push([left,top,right,top+18]);seen.add(c.name);
+      fragment.append(el);boxes.push([left,top,right,bottom]);seen.add(c.name);
       if (boxes.length===budget) break;
     }
     host.replaceChildren(fragment);
   }
-  return {load,draw,clear,invalidate,setStations};
+  return {load,draw,clear,invalidate,setStations,setValues};
 }

@@ -1147,7 +1147,27 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       entry.domain === 'upper' ? entry.level + ' hPa ' + entry.name : entry.name);
   }
 
+  // Keep selections stable while frames load or a layer has no value at FT0.
+  // Different drawing styles of the same field share one reading.
+  function valueChoices() {
+    const choices = new Map();
+    for (const entry of layers) {
+      if (entry.mapLayer || !layerShown(entry)) continue;
+      const element = entry.field;
+      const level = Number(entry.level) || undefined;
+      const key = level ? element + ':' + level : element;
+      if (choices.has(key)) continue;
+      const name = ELEMENTS[element].name;
+      const label = level ? level + ' hPa ' + name
+        : element.startsWith('surface_') ? '地上' + name
+        : SHOWALTER_LEVELS[element] ? 'SSI（' + SHOWALTER_LEVELS[element].join('–') + ' hPa）'
+        : hoverLayerNames[element] ?? name;
+      choices.set(key, { key, label, element, level });
+    }
+    return [...choices.values()];
+  }
+
   updateOrder();
   return { prepare, captureMap, prefetchRequests, presetRequests, isWaiting, isLoadingPeriod, clearLayers, replaceOverlays, matchesPreset,
-    activeLayerNames, hasWeatherLayers: () => layers.some((entry) => !entry.mapLayer) };
+    activeLayerNames, valueChoices, hasWeatherLayers: () => layers.some((entry) => !entry.mapLayer) };
 }

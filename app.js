@@ -1,10 +1,10 @@
 import { columnIndex } from './point-blocks.js?v=snow-totals-1';
-import { WeatherMap } from './map.js?v=snow-totals-1';
+import { WeatherMap } from './map.js?v=place-values-1';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=snow-totals-1';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=place-values-1';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=columns2';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=snow-totals-1';
+import { MISSING, WEATHER_CLOUD_FIELDS, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=snow-totals-1';
 import { mixedCadence } from './forecast-models.js?v=model-sites-1';
 import { dailyData, dailyRuns, preparedAt, preparedFrame, preparedPeriod, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious, upperSnowPeriod } from './prepared.js?v=snow-totals-1';
 
@@ -200,6 +200,63 @@ function loadAmedasStations() {
   });
 }
 
+function bindPlaceValues({ get, map, stack }) {
+  const places = get('place-labels'), stations = get('amedas-visible');
+  const group = get('place-values'), toggle = get('place-value-toggle');
+  const settings = get('place-value-settings'), list = get('place-value-choices');
+  const status = get('place-value-status');
+  let choices = [], signature;
+  const selected = new Set();
+
+  function update() {
+    group.hidden = !places.checked && !stations.checked;
+    settings.hidden = !toggle.checked;
+    get('place-value-note').hidden = !stations.checked;
+    const enabled = !group.hidden && toggle.checked;
+    const options = enabled ? stack.valueChoices() : [];
+    const next = JSON.stringify(options.map(option => option.key));
+    if (signature !== next) {
+      signature = next;
+      choices = options;
+      if (enabled && choices.length) {
+        for (const key of selected) if (!choices.some(c => c.key === key)) selected.delete(key);
+        if (!selected.size) {
+          const preferred = choices.find(c => ['rain_total', 'snow_total', 'snow_upper_total'].includes(c.element)) ??
+            choices.find(c => combinedSnowField(c.element) || ['rain', 'precipitation_phase'].includes(c.element)) ??
+            choices.find(c => c.element !== 'wind' && c.element !== 'pressure') ?? choices[0];
+          selected.add(preferred.key);
+        }
+      }
+      list.replaceChildren(...choices.map(({ key, label }) => {
+        const row = document.createElement('label');
+        row.className = 'check';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.value = key;
+        input.checked = selected.has(key);
+        row.append(input, label);
+        return row;
+      }));
+      get('place-value-label').hidden = !choices.length;
+      map.setPlaceValues(choices.filter(c => selected.has(c.key)));
+    }
+    if (!enabled) return;
+    const message = !choices.length ? '気象レイヤーを追加してください。' :
+      !selected.size ? '表示する要素を選んでください。' :
+      !map.placeValueLayers().length ? '選択した要素が地図に表示されると、地点の値も表示されます。' : '';
+    if (status.textContent !== message) status.textContent = message;
+    status.hidden = !message;
+  }
+  list.addEventListener('change', ({ target }) => {
+    if (target.checked) selected.add(target.value);
+    else selected.delete(target.value);
+    map.setPlaceValues(choices.filter(c => selected.has(c.key)));
+    update();
+  });
+  for (const input of [places, stations, toggle]) input.addEventListener('change', update);
+  return update;
+}
+
 function bindAmedasLayer({ get, map }) {
   const toggle = get('amedas-visible');
   const status = get('amedas-status');
@@ -382,6 +439,7 @@ function createMapPane(number) {
   get('terrain-style').addEventListener('change', () => updateBasemapLayers(pane));
   get('place-labels').addEventListener('change', (event) => pane.map.setPlaceLabels(event.currentTarget.checked));
   bindAmedasLayer(pane);
+  pane.updatePlaceValues = bindPlaceValues(pane);
   get('inspect').addEventListener('change', (event) => {
     if (!event.currentTarget.checked && pointPane === pane) clearPoint(false);
     showHover(pane);
@@ -926,6 +984,7 @@ function paintSelectedFrame(pane) {
   const overlays = stack.prepare(frame ? layerState(pane) : null);
   pane.views = overlays.filter((layer) => !layer.mapLayer);
   map.setLayers(overlays);
+  pane.updatePlaceValues();
   get('weather-clear').disabled = !stack.hasWeatherLayers();
   syncPresetButtons(pane);
   get('caption-model').textContent = MODEL[modelKey].label;
@@ -1278,18 +1337,10 @@ function showHover(pane, pixels) {
   const values = [];
   const repeatedReadings = new Set();
   for (const layer of views.slice().reverse()) {
-    const { hoverName, name, grid, element, fields, level } = layer;
-    const cell = cellIndex(grid, point);
-    if (!cell) continue;
-    let label;
-    if (isMoistureTemperature(element)) {
-      const value = map.moistureTemperatureAt(layer, point);
-      if (!Number.isFinite(value)) continue;
-      label = value.toFixed(2) + ' ℃（地図）';
-    } else {
-      ({ label } = reading(element, fields, cell, level));
-    }
-    if (label === '欠測') continue;
+    const { hoverName, name, element } = layer;
+    const value = map.pointLabel(layer, point);
+    if (!value) continue;
+    const label = isMoistureTemperature(element) ? value + '（地図）' : value;
 
     let text;
     if (combinedSnowField(element)) {
@@ -2216,7 +2267,7 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=wind-curves-1');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=place-values-1');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'),
     async (key, run, end, signal) => (await archiveModule()).crossSectionFields(key, run, end, signal, { fullColumn:true }),
     async (key, run, end) => (await archiveModule()).upperSnowFrame(key, run, end),

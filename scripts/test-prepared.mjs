@@ -5,6 +5,7 @@ import { layerFile, loadElement, loadRainSeries, MISSING, reading, snowfall, tot
 import { acceptPrepared, dailyRuns, preparedPeriod, preparedSurface, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious, setPrepared, unpack, upperSnowPeriod } from '../prepared.js?v=snow-totals-1';
 import { dataDirectory, EXTERNAL_MODELS, expectedTimes, nativeForecastHours } from '../forecast-models.js';
 import { dailyForecast, interpolateGrid, latestSourceRun, relativeHumidityPercent } from '../archive.js';
+import { WeatherMap } from '../map.js';
 
 // Limit native samples first, without turning genuine gaps into saturation.
 const rh = values => Float32Array.from(values, relativeHumidityPercent);
@@ -98,6 +99,30 @@ console.log('Prepared grid, native cadence, snow, cancellation and fallback chec
   const unavailable = upperSnowPeriod('msm', { run, grid }, [run, '2026-01-01T01:00Z'], () => ({ grid, rain }));
   await assert.rejects(unavailable.total(0, 1, signal), /積算に必要な/);
   console.log('Upper-air snow totals, missing cells and four-model intervals passed.');
+}
+
+// A label uses the selected map grid and level, without holding the last
+// forecast while a replacement frame or accumulation is being loaded.
+{
+  const map = Object.create(WeatherMap.prototype);
+  map.draw = () => {};
+  const point = [123, 24];
+  const snow = { element: 'snow_upper_total', grid, fields: { snow_upper_total: Float32Array.of(0, 7.5, MISSING) } };
+  const air = { element: 'upper_temperature', level: 850, grid, fields: { upper_temperature: Int16Array.of(0, -52) } };
+  map.setPlaceValues([{ element: snow.element }, { element: air.element, level: 850 }]);
+  map.setLayers([{ ...air, level: 500 }, snow, air, { ...air, kind: 'cold-isotherms' }]);
+  assert.deepEqual(map.placeValueLayers().map(v => v.layer), [snow, air]);
+  assert.equal(map.pointLabel(snow, point), '0.75 cm');
+  assert.equal(map.pointLabel(snow, [122, 24]), '0.00 cm');
+  assert.equal(map.pointLabel(snow, [124, 24]), undefined);
+  assert.equal(map.pointLabel(snow, [135, 35]), undefined);
+  assert.equal(map.pointLabel(air, point), '-5.2 ℃');
+  map.setLayers([{ ...air, level: 500 }]);
+  assert.equal(map.placeValueLayers().length, 0);
+  map.setLayers([{ ...snow, fields: { snow_upper_total: Float32Array.of(0, 12.5) } }]);
+  assert.equal(map.pointLabel(map.placeValueLayers()[0].layer, point), '1.25 cm');
+  map.setPlaceValues([]);
+  assert.equal(map.placeValueLayers().length, 0);
 }
 
 // Read the last cell of a short range without accepting a different run,
