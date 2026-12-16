@@ -528,7 +528,9 @@ export class WeatherMap {
       this.paintGraticule();
     }
     const values = this.placeValueLayers();
-    const labels = values.length ? { values, boxes: [] } : null;
+    const labels = values.length ? { values, boxes: this.mapControlBoxes(
+      '.map-caption, .map-quantities, .map-buttons, .map-layer-summary, .map-bottom > *'
+    ) } : null;
     this.annotationContext.setTransform(ratio, 0, 0, ratio, 0, 0);
     this.annotationContext.clearRect(0, 0, width, height);
     if (foregroundBoundaries) {
@@ -651,13 +653,17 @@ export class WeatherMap {
     return context;
   }
 
-  highlightedLabelPlacement(stack, tiles, centers) {
+  mapControlBoxes(selector) {
     const mapBox = this.canvas.getBoundingClientRect();
-    const blocked = [...this.canvas.parentElement.querySelectorAll('.map-caption, .map-buttons, .map-bottom, #map-message')]
+    return [...this.canvas.parentElement.querySelectorAll(selector)]
       .filter((control) => !control.hidden).map((control) => {
         const box = control.getBoundingClientRect();
         return [box.left - mapBox.left, box.top - mapBox.top, box.right - mapBox.left, box.bottom - mapBox.top];
       });
+  }
+
+  highlightedLabelPlacement(stack, tiles, centers) {
+    const blocked = this.mapControlBoxes('.map-caption, .map-quantities, .map-buttons, .map-bottom, #map-message');
     const reserved = [];
     for (const layer of stack) {
       if (layer.kind === 'pressure' && layer.opacity > 0) {
@@ -992,7 +998,7 @@ export class WeatherMap {
 
   paintValueLabel(c, { values, boxes }, point, x, y, name, color, centers) {
     if (x < 0 || x > this.width || y < 0 || y > this.height) return false;
-    const gap = clamp(1400 / this.view.scale, 4, this.width < 600 ? 9 : 24);
+    const gap = clamp(1400 / this.view.scale, 7, this.width < 600 ? 9 : 24);
     if (boxes.some(([l, t, r, b]) => x > l - gap && x < r + gap && y > t - gap && y < b + gap)) return false;
     // Missing and still-loading rows must not shift the numbers below them
     // into another element's position in the legend.
@@ -1002,36 +1008,43 @@ export class WeatherMap {
       if (value) lines[row] = value;
     }
     const fontSize = this.width < 600 ? 11 : 12;
-    const step = fontSize + 3;
+    const step = fontSize + 4;
+    const offset = 6 + fontSize / 2;
+    const top = y - offset - step / 2;
+    const bottom = y + (lines.length ? offset + step * (lines.length - .5) : 4);
+    if (top < 2 || bottom > this.height - 2) return false;
     c.save();
-    c.font = '600 ' + fontSize + 'px system-ui';
-    c.textAlign = 'left';
+    c.font = '700 ' + fontSize + 'px system-ui';
+    c.textAlign = 'center';
     c.textBaseline = 'middle';
-    const width = Math.ceil(lines.reduce((w, line) => Math.max(w, c.measureText(line.text).width),
-      c.measureText(name).width)) + 10;
-    const height = (1 + lines.length) * step + 6;
-    const top = clamp(y - 3 - step / 2, 2, this.height - height - 2);
-    const bottom = top + height;
-    const left = [x + 6, x - 6 - width].find(start => {
-      const end = start + width;
-      return start >= 2 && end <= this.width - 2 &&
-        !boxes.some(([l, t, r, b]) => start < r + gap && end > l - gap && top < b + gap && bottom > t - gap) &&
-        !centers.some(p => p.x > start - 37 && p.x < end + 37 && p.y > top - 32 && p.y < bottom + 32);
-    });
-    if (left === undefined || bottom > this.height - 2) {
+    const halfWidth = lines.reduce((w, line) => Math.max(w, c.measureText(line.text).width),
+      c.measureText(name).width) / 2 + 2;
+    const left = x - halfWidth, right = x + halfWidth;
+    // Keep each point, name and reading together, even at the viewport edges.
+    if (left < 2 || right > this.width - 2 ||
+        boxes.some(([l, t, r, b]) => left < r + gap && right > l - gap && top < b + gap && bottom > t - gap) ||
+        centers.some(p => p.x > left - 37 && p.x < right + 37 && p.y > top - 32 && p.y < bottom + 32)) {
       c.restore();
       return false;
     }
-    boxes.push([Math.min(left, x), top, Math.max(left + width, x), bottom]);
-    c.fillStyle = '#0b151fdf';
-    c.beginPath();
-    c.roundRect(left, top, width, height, 4);
-    c.fill();
+    boxes.push([left, top, right, bottom]);
+    c.strokeStyle = '#09131d';
     c.fillStyle = color;
-    c.fillText(name, left + 5, top + 3 + step / 2);
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.arc(x, y, 2.8, 0, Math.PI * 2);
+    c.stroke();
+    c.fill();
+    c.lineJoin = 'round';
+    c.lineWidth = 3.4;
+    const drawText = (text, cy) => {
+      c.strokeText(text, x, cy);
+      c.fillText(text, x, cy);
+    };
+    drawText(name, y - offset);
     lines.forEach(({ text, snow }, i) => {
       c.fillStyle = snow ? '#ffbfe6' : '#b6f5ee';
-      c.fillText(text, left + 5, top + 3 + step * (1.5 + i));
+      drawText(text, y + offset + step * i);
     });
     c.restore();
     return true;
@@ -1050,13 +1063,7 @@ export class WeatherMap {
         lon >= west && lon <= east && lat >= south && lat <= north)) continue;
       const [x, y] = this.pixel([lon, lat]);
       if (labels) {
-        if (this.paintValueLabel(c, labels, [lon, lat], x, y, label, '#eef3f6', centers)) {
-          c.beginPath();
-          c.arc(x, y, 2, 0, 2 * Math.PI);
-          c.lineWidth = 1.2;
-          c.stroke();
-          c.fill();
-        }
+        this.paintValueLabel(c, labels, [lon, lat], x, y, label, '#eef3f6', centers);
         continue;
       }
       const labelWidth = c.measureText(label).width;
@@ -1083,6 +1090,14 @@ export class WeatherMap {
     const visible = [];
     c.save();
     c.globalAlpha = opacity;
+    if (labels) {
+      for (const { point, name } of this.amedasStations) {
+        const [x, y] = this.pixel(point);
+        this.paintValueLabel(c, labels, point, x, y, name, '#ffdc78', centers);
+      }
+      c.restore();
+      return;
+    }
     c.strokeStyle = '#101821';
     c.fillStyle = '#ffdc78';
     c.lineWidth = 1.25;
@@ -1092,18 +1107,14 @@ export class WeatherMap {
       if (x < 0 || x > this.width || y < 0 || y > this.height) continue;
       c.moveTo(x + radius, y);
       c.arc(x, y, radius, 0, 2 * Math.PI);
-      if (showNames || labels) visible.push([x, y, name, point]);
+      if (showNames) visible.push([x, y, name]);
     }
     c.stroke();
     c.fill();
     c.font = '11px system-ui';
     c.lineWidth = 3;
     c.lineJoin = 'round';
-    for (const [px, py, name, point] of visible) {
-      if (labels) {
-        this.paintValueLabel(c, labels, point, px, py, name, '#ffdc78', centers);
-        continue;
-      }
+    for (const [px, py, name] of visible) {
       const x = px + 6, y = py - 2;
       const width = c.measureText(name).width;
       if (x + width > this.width - 3 || y < 10) continue;

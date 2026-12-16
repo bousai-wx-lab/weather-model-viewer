@@ -1,7 +1,7 @@
 import { columnIndex } from './point-blocks.js?v=snow-totals-1';
-import { WeatherMap } from './map.js?v=place-numbers-1';
+import { WeatherMap } from './map.js?v=place-centers-1';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=place-values-1';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=place-centers-1';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=columns2';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
 import { ELEMENTS, ISOTACH_LEVELS, MISSING, WEATHER_CLOUD_FIELDS, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=snow-totals-1';
@@ -200,6 +200,31 @@ function loadAmedasStations() {
   });
 }
 
+function appendQuantity(row, { element, level, label }, showCodes) {
+  const spec = ELEMENTS[element];
+  const snow = combinedSnowField(element);
+  if (snow) {
+    const snowfall = document.createElement('span');
+    snowfall.className = 'place-snow';
+    snowfall.textContent = ELEMENTS[snow].name + ' cm';
+    row.append('降水量 mm ／ ', snowfall);
+  } else if (spec.labels) {
+    row.append(label + '（区分番号）');
+    if (!showCodes) return;
+    const codes = document.createElement('small');
+    const names = element === 'precipitation_phase' ? ['降水なし', ...spec.labels] : spec.labels;
+    const start = element === 'precipitation_phase' ? 0 : 1;
+    codes.textContent = names.map((name, i) => (i + start).toFixed(1) + ' ' + name).join('　');
+    row.append(codes);
+  } else {
+    const wind = element === 'wind';
+    const unit = document.createElement('span');
+    unit.className = 'quantity-unit';
+    unit.textContent = wind && ISOTACH_LEVELS.includes(level) ? 'kt' : spec.unit;
+    row.append((wind ? label + '速' : label) + '　', unit);
+  }
+}
+
 function renderPlaceLegend(host, choices) {
   host.hidden = !choices.length;
   const key = host.closest('.place-key');
@@ -209,29 +234,47 @@ function renderPlaceLegend(host, choices) {
   const heading = document.createElement('strong');
   heading.textContent = choices.length > 1 ? '地点の予報値（上から順に）' : '地点の予報値';
   host.append(heading);
-  choices.forEach(({ element, level, label }, index) => {
+  choices.forEach((choice, index) => {
     const row = document.createElement('div');
     if (choices.length > 1) row.append((index + 1) + '行目　');
-    const spec = ELEMENTS[element];
-    const snow = combinedSnowField(element);
-    if (snow) {
-      const snowfall = document.createElement('span');
-      snowfall.className = 'place-snow';
-      snowfall.textContent = ELEMENTS[snow].name + ' cm';
-      row.append('降水量 mm ／ ', snowfall);
-    } else if (spec.labels) {
-      const codes = document.createElement('small');
-      const names = element === 'precipitation_phase' ? ['降水なし', ...spec.labels] : spec.labels;
-      const start = element === 'precipitation_phase' ? 0 : 1;
-      codes.textContent = names.map((name, i) => (i + start).toFixed(1) + ' ' + name).join('　');
-      row.append(label + '（区分番号）', codes);
-    } else {
-      const wind = element === 'wind';
-      const unit = wind && ISOTACH_LEVELS.includes(level) ? 'kt' : spec.unit;
-      row.append((wind ? label + '速' : label) + '　' + unit);
-    }
+    appendQuantity(row, choice, true);
     host.append(row);
   });
+}
+
+function renderMapQuantities(host, map, options) {
+  const rows = map.placeValues;
+  const blocks = [];
+  for (const choice of options) {
+    const { element, level } = choice;
+    const layer = map.weatherOverlays.find(l => l.element === element && l.level === level && l.fields);
+    if (!layer) continue;
+    const index = rows.findIndex(row => row.key === choice.key);
+    // User-defined totals have their own time window, independent of the
+    // forecast clock. Keep it visible even with point readings turned off.
+    if (index < 0 && !layer.periodLabel && (rows.length || (options.length > 1 && !layer.periodBounds))) continue;
+    const block = document.createElement('div');
+    if (index >= 0 && rows.length > 1) block.append((index + 1) + '行目　');
+    appendQuantity(block, choice, false);
+    if (layer.periodBounds) {
+      const [start, end] = layer.periodBounds.map(t => new Date(t));
+      const hours = (end - start) / 3600000;
+      const duration = document.createElement('span');
+      duration.className = 'quantity-duration';
+      const type = element === 'shortwave' ? '平均' : element === 'precipitation_phase' ? '' : '積算';
+      duration.textContent = hours + '時間' + type;
+      const range = document.createElement('div');
+      range.className = 'quantity-range';
+      const from = document.createElement('span'), to = document.createElement('span');
+      from.textContent = jst(start) + ' 〜';
+      to.textContent = jst(end) + ' JST';
+      range.append(from, ' ', to);
+      block.append(' ', duration, range);
+    }
+    blocks.push(block);
+  }
+  host.hidden = !blocks.length;
+  host.replaceChildren(...blocks);
 }
 
 function bindPlaceValues({ get, map, stack }) {
@@ -253,7 +296,8 @@ function bindPlaceValues({ get, map, stack }) {
     settings.hidden = !toggle.checked;
     get('place-value-note').hidden = !stations.checked;
     const enabled = !group.hidden && toggle.checked;
-    const options = enabled ? stack.valueChoices() : [];
+    const active = stack.valueChoices();
+    const options = enabled ? active : [];
     const next = JSON.stringify(options.map(option => option.key));
     if (signature !== next) {
       signature = next;
@@ -280,6 +324,7 @@ function bindPlaceValues({ get, map, stack }) {
       get('place-value-label').hidden = !choices.length;
       syncSelection();
     }
+    renderMapQuantities(get('map-quantities'), map, active);
     if (!enabled) return;
     const message = !choices.length ? '気象レイヤーを追加してください。' :
       !selected.size ? '表示する要素を選んでください。' :
@@ -294,6 +339,7 @@ function bindPlaceValues({ get, map, stack }) {
     update();
   });
   for (const input of [places, stations, toggle]) input.addEventListener('change', update);
+  get('overlay-legends').addEventListener('toggle', () => map.draw());
   return update;
 }
 
@@ -2309,7 +2355,7 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=place-numbers-1');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=place-centers-1');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'),
     async (key, run, end, signal) => (await archiveModule()).crossSectionFields(key, run, end, signal, { fullColumn:true }),
     async (key, run, end) => (await archiveModule()).upperSnowFrame(key, run, end),

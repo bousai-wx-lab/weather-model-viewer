@@ -722,6 +722,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     pending.failed = '';
     pending.progress = '';
     pending.range = [start, end];
+    pending.periodBounds = [times[start], times[end]];
     const snowfall = entry.field !== 'rain_total';
     const hours = (Date.parse(times[end]) - Date.parse(times[start])) / 3600000;
     pending.periodLabel = formatTime(times[start]) + '〜' + formatTime(times[end]) +
@@ -919,6 +920,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     // Cached app versions still use name for the map tooltip.
     return {
       ...view, name, hoverName: hoverLayerName(entry, level), periodLabel: entry.load.periodLabel,
+      periodBounds: entry.load.periodBounds,
       fieldsAt(end) {
         if (end === state.end) return view.fields;
         if (isPeriod || (end === state.run && needsElapsedTime(entry.field))) return null;
@@ -1072,6 +1074,9 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       const scale = filled ? elementScale(entry.field, level, entry.fillSteps, entry.rainSnowMode?.checked) : null;
       const forecast = state?.[entry.domain];
       const interval = forecast?.archive?.amountHours?.(state.end) ?? forecast?.interval;
+      if (views[i] && !views[i].periodBounds && needsElapsedTime(entry.field) && interval > 0) {
+        views[i].periodBounds = [Date.parse(state.end) - interval * 3600000, state.end];
+      }
       const detail = describe(entry, { level, interval, scale, periodLabel: views[i]?.periodLabel });
       const status = entry.status.textContent || (initialFrame && needsElapsedTime(entry.field) ? 'FT0では描画なし' : '');
       return [{ entry, level, detail, status, scale }];

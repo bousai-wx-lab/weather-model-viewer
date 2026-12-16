@@ -166,24 +166,26 @@ export function createPlaceLabels(host,toggle,geography,elevation,stationElevati
       if (seen.has(c.name)) continue;
       const size=c.rank<=2 ? 15 : c.rank<=5 ? 13 : 12;
       const span=(text,px)=>Array.from(text).reduce((n,ch)=>n+px*(ch.charCodeAt(0)<256 ? .62 : 1),0);
-      const left=Math.round(c.x+(c.type==='amedas' ? 6 : 0)),top=Math.round(c.y-9);
-      const nameRight=left+7+span(c.name,size);
-      const blocked=(right,bottom)=>right>width-4 || boxes.some(([l,t,r,b])=>
-        left<r+28 && right>l-28 && top<b+15 && bottom>t-15);
-      if (blocked(nameRight,top+18)) continue;
-      if (!c.visible()) continue;
       const value=valueAt?.(c.point);
-      const right=value ? Math.max(nameRight,left+span(value,12)+5) : nameRight;
-      const bottom=top+(value ? 34 : 18);
-      if (value && (bottom>height || blocked(right,bottom))) continue;
+      // When labelled with a forecast, the marker sits in the 10 px gap
+      // between the 18 px name and 16 px value. Both lines share its x axis.
+      const x=value ? c.x : Math.round(c.x+(c.type==='amedas' ? 6 : 0));
+      const top=value ? c.y-23 : Math.round(c.y-9);
+      const nameWidth=span(c.name,size);
+      const widthPx=value ? Math.max(nameWidth,span(value,12))+5 : nameWidth+7;
+      const left=value ? x-widthPx/2 : x, right=left+widthPx, bottom=top+(value ? 44 : 18);
+      if (value && (left<4 || top<0 || bottom>height)) continue;
+      if (right>width-4 || boxes.some(([l,t,r,b])=>
+        left<r+28 && right>l-28 && top<b+15 && bottom>t-15)) continue;
+      if (!c.visible()) continue;
       const el=document.createElement('span');
-      el.className=c.type;el.textContent=c.name;el.style.fontSize=size+'px';
+      el.className=c.type+(value ? ' with-value' : '');el.textContent=c.name;el.style.fontSize=size+'px';
       if (value) {
         const line=document.createElement('small');
         line.textContent=value;
         el.append(line);
       }
-      el.style.transform='translate('+left+'px,'+top+'px)';
+      el.style.transform='translate('+x+'px,'+top+'px)'+(value ? ' translateX(-50%)' : '');
       fragment.append(el);boxes.push([left,top,right,bottom]);seen.add(c.name);
       if (boxes.length===budget) break;
     }

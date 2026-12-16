@@ -1,6 +1,6 @@
 import { cloudOverview, coverKeys, estimateClouds, jetCirrusLabel } from './volume-clouds.js?v=cloud-profiles-v22';
 import { canvasGraphics } from './volume-canvas.js?v=wind-curves-1';
-import { createPlaceLabels } from './volume-labels.js?v=place-values-1';
+import { createPlaceLabels } from './volume-labels.js?v=place-centers-1';
 import { groundLineOpacity,createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=terrain-lines-1';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
@@ -170,6 +170,18 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     const legend=get('place-legend');
     legend.hidden=!selected;
     legend.textContent=selected ? '地点の予報値　'+selected[1]+'（'+selected[3]+'）' : '';
+    const caption=get('quantity');
+    caption.hidden=!selected;
+    caption.replaceChildren();
+    if (selected) {
+      caption.append(selected[1]+'　'+selected[3]);
+      const range=document.createElement('div');
+      const hours=['rain','phase'].includes(selected[0]) ? data.rainHours : 0;
+      const start=hours ? context.formatTime(Date.parse(time.value)-hours*3600000)+' 〜 ' : '';
+      range.className='quantity-range';
+      range.textContent=start+context.formatTime(time.value)+' JST';
+      caption.append(range);
+    }
     if (selected?.[0]==='phase') {
       legend.append(document.createElement('br'),phaseNames.map((name,i)=>placeNumber(i)+' '+name).join('　'));
     }

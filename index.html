@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=place-numbers-1">
-  <script src="app.js?v=place-numbers-1" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=place-centers-1">
+  <script src="app.js?v=place-centers-1" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -352,6 +352,7 @@
               </div>
               <button id="reset" type="button" aria-label="全国表示" title="全国表示">全国</button>
             </div>
+            <div id="map-quantities" class="map-quantities" hidden></div>
             <p id="map-layer-summary" class="map-layer-summary" hidden></p>
           </div>
           <div id="map-message" class="map-message" role="status">予報データを読み込み中</div>
@@ -406,7 +407,10 @@
       <div class="volume-stage">
         <canvas id="volume-canvas" tabindex="0" aria-label="気象の立体地図。ホイールで前後に進み、ドラッグで移動、Shift＋ドラッグで見回せます。"></canvas>
         <div id="volume-names" aria-label="地図上の地名"></div>
-        <div class="volume-site"><strong id="volume-location"></strong></div>
+        <div class="volume-site">
+          <strong id="volume-location"></strong>
+          <div id="volume-quantity" class="map-quantities" hidden></div>
+        </div>
         <div id="volume-message" role="status" hidden></div>
         <div id="volume-scale"></div>
         <div class="volume-credit"><a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a><span id="volume-building-credit" hidden> · <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></span></div>
