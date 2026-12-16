@@ -262,7 +262,7 @@ def get_bytes(address, limit):
 def previous_manifest():
     try:
         name = 'data/ifs-upper.json'
-        release = json.loads(get_bytes(VIEWER + 'release.json', 500_000))['files']
+        release = json.loads(get_bytes(VIEWER + 'release.json', 750_000))['files']
         if name not in release:
             return None, None
         data = get_bytes(VIEWER + name, 25_000)

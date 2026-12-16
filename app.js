@@ -1,12 +1,12 @@
-import { columnIndex } from './point-blocks.js?v=columns2';
+import { columnIndex } from './point-blocks.js?v=previous';
 import { WeatherMap } from './map.js?v=columns2';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=latest-maps';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=previous';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=columns2';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=selected-period';
 import { mixedCadence } from './forecast-models.js';
-import { preparedAt, preparedFrame, preparedPeriod, preparedTimes, refreshPrepared } from './prepared.js?v=columns2';
+import { preparedAt, preparedFrame, preparedPeriod, preparedTimes, previousPrepared, refreshPrepared, refreshPrevious } from './prepared.js?v=previous';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');
@@ -58,7 +58,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, year: 'numeric', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=columns2');
+const archiveModule = () => import('./archive.js?v=previous');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation-upper'];
@@ -82,6 +82,7 @@ let mapGeometry;
 const runCatalogs = new Map();
 const sourceRuns = new Map();
 const preparedRuns = new Map();
+const previousRuns = new Map();
 const sourcePending = new Map();
 const checkedRuns = new Map();
 const incomingRuns = new Map();
@@ -266,7 +267,10 @@ function runOptions(pane, domain) {
   const available = domain === 'upper'
     ? includeSourceRun(forecasts.upper?.[key] ?? [], sourceRuns.get(key)?.upper) : surfaceRuns(key);
   const ready = includeSourceRun(available, preparedRuns.get(key)?.[domain]);
-  return includeSourceRun(includeSourceRun(ready, pane.archives[key]?.[domain]), pane.displayedRuns[key]?.[domain]);
+  const retained = previousRuns.get(key)?.[domain];
+  // A source list can still contain a shorter timeline from the initial delivery.
+  const options = retained ? [retained, ...ready.filter(item => item.run !== retained.run)] : ready;
+  return includeSourceRun(includeSourceRun(options, pane.archives[key]?.[domain]), pane.displayedRuns[key]?.[domain]);
 }
 function clonePaneMarkup(template, prefix) {
   const clone = template.cloneNode(true);
@@ -628,6 +632,7 @@ function reconcileModel(pane, preferred = pane.requestedEnd) {
 }
 
 function archiveRunNotice(pane) {
+  if (previousRuns.get(pane.modelKey)?.surface.run === pane.model?.run) return '';
   const pair = pane.archives[pane.modelKey];
   return (pair?.surface ?? pair?.upper)?.run === pane.model?.run ? pair?.missingData : '';
 }
@@ -636,10 +641,16 @@ function showStatus(pane) {
   const { model, modelKey } = pane;
   if (!model) return;
   const notice = archiveRunNotice(pane);
+  const retained = previousRuns.get(modelKey)?.surface.run;
+  const hint = retained && model.run === latestReadyRun(modelKey) ? '「初期値」で準備済みの回を選べます。' : '';
   if (notice) {
-    setStatus(pane, notice, true);
+    setStatus(pane, notice + hint, true);
   } else if (model.archive?.prepared && !overlayForecast(pane, 'upper')) {
-    setStatus(pane, '地上データを先に表示しています。上層データは準備中です。');
+    setStatus(pane, '地上データを先に表示しています。上層データは準備中です。' + hint);
+  } else if (hint) {
+    setStatus(pane, '一部の予報は準備中です。' + hint);
+  } else if (model.run === retained) {
+    setStatus(pane, '全予報時刻の準備ができた初期値を表示中です。');
   } else if (model.archive && !model.archive.prepared && !Object.values(sourceRuns.get(modelKey) ?? {}).includes(model)) {
     const source = model.archive.source;
     setStatus(pane, '過去予報 · ' + (source === 'data_spatial' ? '直近7日（data_spatial）' : '7日より前（data_run）'));
@@ -1307,7 +1318,7 @@ function selectPoint(pane, point, event) {
   }
   if (selectingSounding(pane)) {
     if (modelKey === 'ecmwf' && model.archive?.prepared && !overlayForecast(pane, 'upper')) {
-      const paired = sourceRuns.get(modelKey)?.upper?.run;
+      const paired = previousRuns.get(modelKey)?.upper.run ?? sourceRuns.get(modelKey)?.upper?.run;
       setStatus(pane, 'この初期値の上層データは準備中です。' +
         (paired ? 'Soundingは初期値を ' + jst(paired) + ' JST に切り替えると見られます。' : ''), true);
       return;
@@ -1789,7 +1800,8 @@ function renderRunControl(pane = activePane()) {
   const days = [...names].sort().reverse();
   const latestRun = latestReadyRun(modelKey);
   latestRunButton.disabled = !latestRun || pendingRun?.run === latestRun;
-  const key = [modelKey, missingRun, ...days].join('/');
+  const retained = previousRuns.get(modelKey)?.surface.run;
+  const key = [modelKey, missingRun, retained, ...days].join('/');
   if (runListKey !== key) {
     const groups = new Map();
     const previousActive = activeRunItem?.dataset.run;
@@ -1808,7 +1820,7 @@ function renderRunControl(pane = activePane()) {
         group.append(heading);
         groups.set(month, group);
       }
-      const suffix = run === missingRun ? ' ・ 配信なし' : '';
+      const suffix = run === missingRun ? ' ・ 配信なし' : run === retained ? ' ・ 準備済み' : '';
       const choice = document.createElement('div');
       choice.setAttribute('role', 'option');
       choice.setAttribute('aria-selected', 'false');
@@ -1831,7 +1843,8 @@ function renderRunControl(pane = activePane()) {
     selected?.setAttribute('aria-selected', 'true');
     selectedRunItem = selected;
   }
-  runValue.textContent = selected?.textContent ?? '選択できる初期値なし';
+  runValue.textContent = selected && selection === retained ? jst(selection) + ' JST' :
+    selected?.textContent ?? '選択できる初期値なし';
   const message = runProblem || (pendingRun ? jst(pendingRun.run) + ' JSTの予報を読み込み中' :
     catalog?.failed ? '過去の初期値一覧を取得できませんでした。' :
       catalog?.pending && !catalog.runs ? '過去の初期値一覧を読み込み中' : '');
@@ -1964,7 +1977,7 @@ async function selectRun(pane, run) {
   const retryPartial = Boolean(archiveRunNotice(pane)) && pane.model?.run === run;
   if (!retryPartial && available.some((item) => item.run === run)) {
     const pair = pane.archives[key];
-    const archived = pair?.surface?.run === run || pair?.upper?.run === run;
+    const archived = !preparedTimes(key, run) && (pair?.surface?.run === run || pair?.upper?.run === run);
     pane.selectedRuns[key] = run;
     reconcileModel(pane, archived ? run : pane.requestedEnd);
     return;
@@ -2298,11 +2311,20 @@ function forecastArrived(key, changedRun, timelineChanged = false) {
 
 async function updatePrepared(key) {
   const [index, { preparedForecast }] = await Promise.all([refreshPrepared(key), archiveModule()]);
+  // Retire only the fast option. A pane displaying the previous run keeps
+  // its selection and can still use the original source after the handover.
+  const retired = previousRuns.get(key)?.surface.run !== previousPrepared(key)?.run && previousRuns.delete(key);
+  refreshPrevious(key).then(prior => {
+    if (!prior || prior !== previousPrepared(key) || previousRuns.get(key)?.surface.run === prior.run) return;
+    previousRuns.set(key, preparedForecast(key, prior));
+    columnIndex(key, prior.run).catch(() => {});
+    forecastArrived(key, prior.run, true);
+  }).catch(() => {});
   if (!index) return;
-  columnIndex(key, index.run).catch(() => {});
+  columnIndex(key, index.run, false, true).catch(() => {});
   const previous = preparedRuns.get(key);
   const sameRun = previous?.surface.run === index.run;
-  const timelineChanged = !sameRun || previous.surface.archive.meta.times.length !== index.times.length ||
+  const timelineChanged = retired || !sameRun || previous.surface.archive.meta.times.length !== index.times.length ||
     Boolean(previous.upper) !== Object.values(index.frames).some(frame => frame.upper);
   if (timelineChanged) preparedRuns.set(key, preparedForecast(key, index));
   forecastArrived(key, index.run, timelineChanged);

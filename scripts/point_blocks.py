@@ -192,9 +192,10 @@ def available(key, model, upper):
     return hours
 
 
-def point_assets(directory, key, model, ifs_run, paired=False):
+def point_assets(directory, key, model, ifs_run, paired=False, *, previous=False):
     from package_pages import prepared_json
-    name = 'columns-ecmwf-profile.json' if paired else f'columns-{key}.json'
+    suffix = '-previous' if previous else ''
+    name = 'columns-ecmwf-profile.json' if paired else f'columns-{key}{suffix}.json'
     path = directory / name
     if not path.is_file() or path.is_symlink() or path.stat().st_size > 900_000:
         raise ValueError('Invalid column metadata')
@@ -300,6 +301,10 @@ def prepare_points(directory, key, payload, phase, previous, gfs=None):
         axis = available(key, model, upper)
         hours = list(axis)
         old = prior.get(domain) if upper or same else None
+        # In a crowded release the point table can include later hours than
+        # the fast maps. Rebuild it from this wave's exact selection.
+        if not upper and old and old['hours'] != hours:
+            old = None
         if upper and key in MODELS and prior.get('precision') != 'point':
             old = None
         if upper and key == 'ecmwf' and ifs['run'] != run:

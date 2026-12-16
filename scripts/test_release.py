@@ -21,6 +21,66 @@ from privacy_gate import ROOT, scan_text
 
 
 class ArrivalTests(unittest.TestCase):
+    def test_previous_requires_both_domains_full_period_and_point_hours(self):
+        from point_blocks import available
+        from update_maps import fully_prepared, previous_complete, unlinked
+        for key in ('msm', 'gsm', 'ecmwf', 'gfs'):
+            with self.subTest(key=key):
+                run = '2026-06-01T12:00Z'
+                times = prepared_times(key, instant(run))
+                frames = {t: dict(surface={}, upper={}, period={}) for t in times}
+                del frames[run]['period']
+                model = dict(run=run, times=times, frames=frames)
+                index = dict(version=1, key=key, run=run, snow=True, precision='point',
+                             surface=dict(hours=list(available(key, model, False))),
+                             upper=dict(hours=list(available(key, model, True))))
+                self.assertTrue(fully_prepared(key, model, index))
+                self.assertFalse(fully_prepared(key, model, dict(index, snow=False)))
+                self.assertFalse(fully_prepared(key, model, dict(index, upper={'hours': [0]})))
+                self.assertFalse(fully_prepared(key, model, dict(index, run=times[1])))
+                self.assertFalse(fully_prepared(key, dict(model, times=times[:-1]), index))
+                for kind in ('period', 'upper', 'surface'):
+                    last = frames[times[-1]]
+                    saved = last.pop(kind)
+                    self.assertFalse(fully_prepared(key, model, index))
+                    last[kind] = saved
+                # If two successive arrivals are partial, retain only the
+                # last complete run. A finished outgoing run supersedes it.
+                partial = dict(run='2026-06-01T18:00Z', times=[], frames={})
+                raw = json.dumps(dict(version=1, models={key: partial}, previousRun=run)).encode()
+                self.assertNotIn('previousRun', json.loads(unlinked(raw)))
+                older = json.dumps(dict(version=1, models={key: model})).encode()
+                assets = {f'prepared-{key}.json': raw, f'prepared-{key}-previous.json': older,
+                          f'columns-{key}-previous.json': json.dumps(index).encode()}
+                def read(name, limit):
+                    return assets.get(name)
+                self.assertEqual(previous_complete(key, '2026-06-02T00:00Z', read), (model, index))
+                self.assertIsNone(previous_complete(key, run, read))
+                assets[f'prepared-{key}.json'] = older
+                assets[f'columns-{key}.json'] = assets.pop(f'columns-{key}-previous.json')
+                self.assertEqual(previous_complete(key, partial['run'], read), (model, index))
+
+    def test_space_pressure_keeps_completed_selection_and_newest_timetable(self):
+        from package_pages import publish_previous
+        with TemporaryDirectory() as work:
+            run = '2026-06-01T18:00Z'
+            times = prepared_times('ecmwf', instant(run))[:3]
+            frames = {t: {'surface': {'sha': str(n)}} for n,t in enumerate(times)}
+            model = dict(run=run, times=times, frames=frames)
+            name = 'prepared-ecmwf.json'
+            files = {'data/' + name: json.dumps(dict(version=1, models={'ecmwf': model})).encode(),
+                     'data/prepared-ecmwf-previous.json': b'previous'}
+            files.update({f'data/prepared-{n}.bin': bytes(200) for n in range(3)})
+            old = '2026-06-01T12:00Z'
+            publish_previous(Path(work), files, {'ecmwf': old}, sum(map(len, files.values()))-50)
+            out = json.loads(files['data/' + name])
+            self.assertEqual((Path(work) / name).read_bytes(), files['data/' + name])
+            self.assertEqual(out['previousRun'], old)
+            self.assertEqual(out['models']['ecmwf']['times'], times)
+            self.assertEqual(list(out['models']['ecmwf']['frames']), times[:2])
+            self.assertEqual(files['data/prepared-ecmwf-previous.json'], b'previous')
+            self.assertNotIn('data/prepared-2.bin', files)
+
     def test_extend_only_the_identical_cycle_and_prefix(self):
         from update_maps import advances
         old = dict(run='2026-12-16T00:00Z', times=['a', 'b'])

@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tarfile
+from tempfile import TemporaryDirectory
 import time
 from urllib.error import HTTPError
 
@@ -106,7 +107,7 @@ def candidate(key, now):
 def read_release(expected=None):
     for i in range(12):
         revision = f'{expected}-{i}' if expected else str(int(time.time() // 60))
-        raw = fetch(PUBLISHED + '/release.json?snapshot=' + revision, 500_000)
+        raw = fetch(PUBLISHED + '/release.json?snapshot=' + revision, 750_000)
         if not expected or sha256(raw).hexdigest() == expected:
             return raw
         time.sleep(5)
@@ -137,8 +138,11 @@ def plan(root, commit):
         for key, future in tasks.items():
             name = f'prepared-{key}.json'
             known = {}
+            previous_run = None
             if 'data/' + name in files:
-                known = json.loads(existing(root, files, name, 160_000))['models'][key]
+                published = json.loads(existing(root, files, name, 160_000))
+                known = published['models'][key]
+                previous_run = published.get('previousRun')
             try:
                 source = future.result()
             except RETRYABLE:
@@ -160,14 +164,20 @@ def plan(root, commit):
                 columns = f'columns-{key}.json'
                 if 'data/' + columns not in files:
                     again = True
-                elif key == 'ecmwf' and regional < source['run'] and 'data/columns-ecmwf-profile.json' not in files:
-                    again = True
+                elif key == 'ecmwf' and regional < source['run']:
+                    # A paired sounding alone does not cover the previous maps.
+                    again |= previous_run != regional
                 elif key == 'gfs':
                     from point_blocks import available
                     delivered = json.loads(existing(root, files, columns, 900_000))
                     ready_hours = set(delivered.get('upper', {}).get('hours', []))
                     again |= any(end <= known['times'][-1] and h not in ready_hours
                                  for h, end in available(key, known, True).items())
+                elif not source['pending'] and maps_complete(key, known):
+                    # A map can finish before its point inputs, especially when
+                    # the Japanese upper-level bundles refresh in wave two.
+                    delivered = json.loads(existing(root, files, columns, 900_000))
+                    again |= not fully_prepared(key, known, delivered)
             if key in MODELS and source['complete'] and source['run'] > base['models'][key]['run']:
                 again = True
             print(key, source['run'], len(source['times']), 'native times;', source['pending'], 'pending')
@@ -185,6 +195,33 @@ def save(path, data):
     path.write_text(json.dumps(data, separators=(',', ':')) + '\n')
 
 
+def maps_complete(key, model):
+    run = model['run']
+    times = prepared_times(key, instant(run))
+    frames = model['frames']
+    return (model['times'] == times and set(frames) == set(times)
+            and all('surface' in frame and 'upper' in frame and (end == run or 'period' in frame)
+                    for end, frame in frames.items()))
+
+
+def fully_prepared(key, model, columns):
+    """Only a complete, self-contained run may replace the last fast selection."""
+    from point_blocks import available
+    return bool(model and columns and columns.get('run') == model['run'] and columns.get('key') == key
+                and columns.get('snow') is True and columns.get('precision') == 'point'
+                and maps_complete(key, model)
+                and all(columns.get(domain, {}).get('hours') == list(available(key, model, domain == 'upper'))
+                        for domain in ('surface', 'upper')))
+
+
+def unlinked(raw):
+    index = json.loads(raw)
+    if 'previousRun' not in index:
+        return raw
+    del index['previousRun']
+    return (json.dumps(index, separators=(',', ':')) + '\n').encode()
+
+
 def copy_frames(directory, target, files, key, run):
     name = f'prepared-{key}.json'
     if 'data/' + name not in files:
@@ -193,18 +230,86 @@ def copy_frames(directory, target, files, key, run):
     model = json.loads(raw)['models'][key]
     if run and model['run'] != run:
         return
+    copy_map_files(target, model, lambda name, limit: existing(directory, files, name, limit))
+    # Availability of the previous run is decided again by the packager.
+    (target / name).write_bytes(unlinked(raw))
+
+
+def copy_map_files(target, model, previous):
     def copy(ref):
         digest = ref['sha']
         if not re.fullmatch('[0-9a-f]{64}', digest):
             raise ValueError('Unexpected map reference')
         filename = f'prepared-{digest}.bin'
-        data = existing(directory, files, filename, 16_000_000)
-        if len(data) != ref['bytes'] or sha256(data).hexdigest() != digest:
+        data = previous(filename, 16_000_000)
+        if not data or len(data) != ref['bytes'] or sha256(data).hexdigest() != digest:
             raise ValueError('Unexpected previous map')
         (target / filename).write_bytes(data)
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(copy, [ref for frame in model['frames'].values() for ref in frame.values()]))
-    (target / name).write_bytes(raw)
+
+
+def previous_complete(key, run, previous):
+    """Prefer the outgoing latest, then its retained predecessor. Never chain."""
+    for suffix in ('', '-previous'):
+        raw = previous(f'prepared-{key}{suffix}.json', 160_000)
+        if not raw:
+            continue
+        model = json.loads(raw)['models'][key]
+        if model['run'] >= run or not maps_complete(key, model):
+            continue
+        columns = json.loads(previous(f'columns-{key}{suffix}.json', 900_000) or 'null')
+        if fully_prepared(key, model, columns):
+            return model, columns
+
+
+def stage_previous(key, target, model, columns, read):
+    from point_blocks import LIM, filename
+    copy_map_files(target, model, read)
+    for domain in ('surface', 'upper'):
+        part = columns[domain]
+        name = filename(part)
+        data = read(name, LIM)
+        if not data or sha256(data).hexdigest() != part['sha']:
+            raise ValueError('Unexpected previous point block')
+        (target / name).write_bytes(data)
+    save(target / f'prepared-{key}-previous.json', dict(version=1, models={key: model}))
+    save(target / f'columns-{key}-previous.json', columns)
+    print('Retained complete forecast', key, model['run'])
+
+
+def bootstrap_ec(target, previous):
+    """Upgrade an existing upper-air-only selection to a complete prepared run."""
+    from point_blocks import prepare_points
+    source = json.loads((target / 'ifs-upper.json').read_bytes())
+    run, _, names = ifs_upper.expected_assets(source)
+    model = dict(run=source['run'], times=prepared_times('ecmwf', run), complete=True)
+    with TemporaryDirectory(dir=target.parent) as temp:
+        work = Path(temp)
+        for name in ['ifs-upper.json', *names]:
+            (work / name).hardlink_to(target / name)
+        plan_path = work / 'plan.json'
+        save(plan_path, dict(models={'ecmwf': model}))
+        subprocess.run(['node', '--max-old-space-size=4096', 'scripts/prepare-latest.mjs',
+                        'ecmwf', str(work), str(plan_path), 'finish'], timeout=900, check=True)
+        model = json.loads((work / 'prepared-ecmwf.json').read_bytes())['models']['ecmwf']
+        if model['run'] != source['run'] or not maps_complete('ecmwf', model):
+            return None
+
+        def profile(name, limit):
+            # The old profile has no snowfall. Its upper rows alone are reusable.
+            if name == 'columns-ecmwf.json':
+                return previous('columns-ecmwf-profile.json', limit)
+            if name == 'prepared-ecmwf.json':
+                return None
+            return previous(name, limit)
+
+        prepare_points(work, 'ecmwf', {}, 'finish', profile)
+        columns = json.loads((work / 'columns-ecmwf.json').read_bytes())
+        if not fully_prepared('ecmwf', model, columns):
+            return None
+        stage_previous('ecmwf', target, model, columns, lambda name, limit: (work / name).read_bytes())
+        return model['run']
 
 
 def keep_forecast(store, target, files):
@@ -236,7 +341,10 @@ def build(root, commit, phase):
     from point_blocks import start_gfs
     def previous_asset(name, limit):
         if 'data/' + name in files:
-            return existing(store, files, name, limit)
+            raw = existing(store, files, name, limit)
+            if name.startswith('prepared-') and name.endswith('.json'):
+                return unlinked(raw)
+            return raw
 
     def gfs_columns():
         if 'gfs' in models:
@@ -336,24 +444,42 @@ def build(root, commit, phase):
         count = sum(kind in f for f in model['frames'].values()) if model and model['run'] == source['run'] else 0
         more |= count < len(source['times'])
         print(key, source['run'], kind, count, '/', len(source['times']))
-    from point_blocks import prepare_points
+    from point_blocks import prepare_active_profile, prepare_points
     def points(key):
         try:
             pending = prepare_points(target, key, payload, phase, previous_asset,
                                      columns.result() if key == 'gfs' else None)
-            if key == 'ecmwf' and (target / 'prepared-ecmwf.json').is_file():
-                from point_blocks import prepare_active_profile
-                paired_run = json.loads((target / 'prepared-ecmwf.json').read_bytes())['models'][key]['run']
-                if (paired_run != regional_run and phase == 'first'
-                        and 'data/columns-ecmwf-profile.json' not in files
-                        and 'data/columns-ecmwf.json' in files
-                        and json.loads(previous_asset('columns-ecmwf.json', 900_000))['run'] != regional_run):
-                    return True
-                prepare_active_profile(target, previous_asset)
-            return pending
         except (OSError, subprocess.SubprocessError) as error:
             print('Point inputs unavailable', key, type(error).__name__)
-            return True
+            pending = True
+        index = target / f'prepared-{key}.json'
+        if not index.is_file():
+            return pending
+        active = json.loads(index.read_bytes())['models'][key]
+        path = target / f'columns-{key}.json'
+        current = json.loads(path.read_bytes()) if path.is_file() else None
+        if fully_prepared(key, active, current):
+            return pending
+        retained = previous_complete(key, active['run'], previous_asset)
+        paired = key == 'ecmwf' and regional_run < active['run']
+        if paired and (not retained or retained[0]['run'] != regional_run):
+            pending = True
+            if phase == 'finish':
+                try:
+                    if bootstrap_ec(target, previous_asset):
+                        return False
+                except (OSError, subprocess.SubprocessError) as error:
+                    print('Earlier ECMWF maps unavailable', type(error).__name__)
+            # Keep an existing profile usable during the bootstrap, or in
+            # case the earlier surface files are temporarily unavailable.
+            if phase == 'finish' or 'data/columns-ecmwf-profile.json' in files:
+                try:
+                    prepare_active_profile(target, previous_asset)
+                except (OSError, subprocess.SubprocessError) as error:
+                    print('Earlier ECMWF profile unavailable', type(error).__name__)
+        if retained:
+            stage_previous(key, target, *retained, previous_asset)
+        return pending or maps_complete(key, active)
     with ThreadPoolExecutor(max_workers=3) as pool:
         more |= any(list(pool.map(points, DATASETS)))
     output = root / 'artifact.tar'

@@ -603,7 +603,7 @@ def encode_frame(key, domain, run, end, directory):
 def get_previous():
     try:
         raw = get(f'{PUBLISHED}/data/forecast.json', JSON_LIMIT)
-        release = json.loads(get(f'{PUBLISHED}/release.json', 500_000))
+        release = json.loads(get(f'{PUBLISHED}/release.json', 750_000))
         if release['files']['data/forecast.json'] != {'bytes': len(raw), 'sha256': sha256(raw).hexdigest()}:
             raise ValueError('Previous public release fingerprint mismatch')
         payload = json.loads(raw)

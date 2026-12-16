@@ -156,11 +156,12 @@ def validate_prepared_frame(raw, key, run, end, kind, has_upper):
         return sha256(body[offset:offset + step]).digest()
 
 
-def prepared_assets(directory, key, minimum_run=None, ifs_run=None, *, budget=PAGES_LIMIT):
+def prepared_assets(directory, key, minimum_run=None, ifs_run=None, *, budget=PAGES_LIMIT, previous=False):
     """Verify a single immutable snapshot. Only named files enter the archive."""
     if key not in PREPARED_MODELS or directory.is_symlink():
         raise ValueError('Unknown prepared forecast source')
-    index = directory / f'prepared-{key}.json'
+    suffix = '-previous' if previous else ''
+    index = directory / f'prepared-{key}{suffix}.json'
     if index.is_symlink() or not index.is_file() or not 0 < index.stat().st_size <= 160_000:
         raise ValueError('Invalid prepared index')
     raw = index.read_bytes()
@@ -206,6 +207,59 @@ def prepared_assets(directory, key, minimum_run=None, ifs_run=None, *, budget=PA
         if end != run and rain['surface'] != rain['period']:
             raise ValueError('Prepared precipitation differs from period input')
     return assets
+
+
+def previous_assets(directory, key, current, columns):
+    """Accept exactly one older, self-contained map + point selection."""
+    from point_blocks import point_assets
+    from update_maps import fully_prepared
+    name = f'prepared-{key}-previous.json'
+    # Its own upper-air maps and profiles are already encoded. The active
+    # regional OM files may now point to a newer, still incomplete cycle.
+    assets = prepared_assets(directory, key, previous=True)
+    model = prepared_json(assets[name])['models'][key]
+    if model['run'] >= current['run'] or fully_prepared(key, current, columns):
+        raise ValueError('Unexpected previous initialization')
+    points = point_assets(directory, key, model, model['run'], previous=True)
+    if not fully_prepared(key, model, prepared_json(points[f'columns-{key}-previous.json'])):
+        raise ValueError('Incomplete previous initialization')
+    assets.update(points)
+    return model['run'], assets
+
+
+def publish_previous(directory, files, previous, budget):
+    """Keep each completed selection intact, even during overlapping arrivals."""
+    if not previous:
+        return
+    inventories = {}
+    for key, run in previous.items():
+        inventory = prepared_json(files[f'data/prepared-{key}.json'])
+        inventory['previousRun'] = run
+        inventories[key] = inventory
+    # Reserve the archive headers and release inventory before adding pointers.
+    # Only the newest incomplete selections can fall back to the source reader.
+    # Keep the full native timetable and point columns, trimming whole frames
+    # furthest out first. The next build sees these as pending from the index.
+    excess = sum(map(len, files.values())) + 64 * len(previous) - budget
+    pending = []
+    if excess > 0:
+        for key, inventory in inventories.items():
+            model = inventory['models'][key]
+            for end in sorted(model['frames'])[1:]:
+                pending.append((instant(end) - instant(model['run']), key, end))
+    for _, key, end in sorted(pending, reverse=True):
+        if excess <= 0:
+            break
+        frame = inventories[key]['models'][key]['frames'].pop(end)
+        for ref in frame.values():
+            excess -= len(files.pop('data/prepared-' + ref['sha'] + '.bin'))
+    if excess > 0:
+        raise ValueError('Insufficient room for complete previous forecasts')
+    for key, inventory in inventories.items():
+        name = f'prepared-{key}.json'
+        raw = (json.dumps(inventory, separators=(',', ':')) + '\n').encode()
+        (directory / name).write_bytes(raw)
+        files['data/' + name] = raw
 
 
 def package(forecast, output, commit):
@@ -293,7 +347,20 @@ def package(forecast, output, commit):
         for name, value in assets.items():
             files['data/' + name] = value
             regional.add('data/' + name)
-    if (forecast.parent / 'columns-ecmwf-profile.json').is_file():
+    previous = {}
+    for key in PREPARED_MODELS:
+        older = forecast.parent / f'prepared-{key}-previous.json'
+        if not older.exists() and not older.is_symlink():
+            continue
+        current = prepared_json(files[f'data/prepared-{key}.json'])['models'][key]
+        columns = files.get(f'data/columns-{key}.json')
+        previous[key], assets = previous_assets(forecast.parent, key, current,
+                                                 prepared_json(columns) if columns else None)
+        for name, value in assets.items():
+            files['data/' + name] = value
+            if name.endswith('.bin') or name.startswith('columns-'):
+                regional.add('data/' + name)
+    if (forecast.parent / 'columns-ecmwf-profile.json').is_file() and previous.get('ecmwf') != ifs_run:
         from point_blocks import paired_model
         current = prepared_json(files['data/prepared-ecmwf.json'])['models']['ecmwf']
         if not ifs_run or ifs_run >= current['run']:
@@ -303,12 +370,13 @@ def package(forecast, output, commit):
             for name, value in assets.items():
                 files['data/' + name] = value
                 regional.add('data/' + name)
+    publish_previous(forecast.parent, files, previous, PAGES_LIMIT - 5_000_000)
     files['release.json'] = (json.dumps({
         'commit': commit,
         'files': {name: record(bytes_) for name, bytes_ in files.items()},
     }, sort_keys=True, separators=(',', ':')) + '\n').encode()
     directories = {'.', './data', './om-codec'}
-    if sum(map(len, files.values())) >= PAGES_LIMIT:
+    if len(files['release.json']) > 750_000 or sum(map(len, files.values())) >= PAGES_LIMIT:
         raise ValueError('Pages site exceeds size limit')
     with tarfile.open(output, 'w', format=tarfile.USTAR_FORMAT) as archive:
         for name in sorted(directories):

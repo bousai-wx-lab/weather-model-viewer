@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { pack } from './prepare-frames.mjs';
 import { MISSING, totalSnowfall } from '../layers.js';
-import { preparedPeriod, setPrepared, unpack } from '../prepared.js';
+import { acceptPrepared, preparedPeriod, preparedTimes, previousPrepared, refreshPrevious, setPrepared, unpack } from '../prepared.js?v=previous';
+import { expectedTimes } from '../forecast-models.js';
 
 const run = '2026-01-01T00:00Z';
 const key = 'ecmwf';
@@ -90,3 +91,38 @@ assert.equal(point.rows[0].fields.temperature[2], MISSING);
 assert.equal(point.rows[0].fields.temperature[3], -9);
 assert.equal(point.rows[0].fields.snow_upper[3],3.25);
 console.log('Point range and fallback checks passed.');
+
+// The old cycle can arrive after the new one, but never changes its FT axis.
+const warm = (cycle, hours) => {
+  const axis = expectedTimes(key, cycle, false).slice(0, hours);
+  const ref = { bytes: 2, sha: 'a'.repeat(64) };
+  return {version:1, models:{ [key]:{ run:cycle, times:axis, frames:Object.fromEntries(
+    axis.map(t => [t, {surface: ref, upper: ref, period: ref}])) } }};
+};
+setPrepared();
+const current = warm('2026-01-01T06:00Z', 5);
+acceptPrepared(key, { ...current, previousRun: run });
+let incoming = warm('2025-12-31T18:00Z');
+globalThis.fetch = async url => {
+  assert.ok(url.pathname.endsWith('/prepared-ecmwf-previous.json'));
+  return Response.json(incoming);
+};
+assert.equal(await refreshPrevious(key), undefined);
+incoming = warm(run, 4);
+assert.equal(await refreshPrevious(key), undefined);
+incoming = warm(run);
+assert.equal((await refreshPrevious(key)).run, run);
+assert.equal(preparedTimes(key, run).length, 145);
+assert.equal(preparedTimes(key, current.models[key].run).length, 5);
+let requestedPath;
+globalThis.fetch = async url => { requestedPath = url.pathname; return Response.json(spec); };
+await (await import('../point-blocks.js')).columnIndex(key, run);
+assert.ok(requestedPath.endsWith('/columns-ecmwf-previous.json'));
+const complete = warm(current.models[key].run);
+acceptPrepared(key, {...complete, previousRun:run});
+assert.equal(previousPrepared(key).run, run);
+acceptPrepared(key, complete);
+assert.equal(previousPrepared(key), undefined);
+assert.equal(preparedTimes(key, run), undefined);
+assert.equal(preparedTimes(key, complete.models[key].run).length, 109);
+console.log('Previous forecast selection and retirement checks passed.');

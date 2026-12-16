@@ -2,6 +2,7 @@
 // Repeated clicks within this group reuse the same small block.
 import { MISSING, cellIndex } from './layers.js?v=selected-period';
 import { mixedCadence, nativeForecastHours } from './forecast-models.js';
+import { previousPrepared } from './prepared.js?v=previous';
 
 const manifests = new Map();
 const blocks = new Map();
@@ -21,11 +22,13 @@ function reuse(map, id, max, read) {
   return map.get(id);
 }
 
-export function columnIndex(key, run, paired = false) {
+export function columnIndex(key, run, paired = false, refresh = false) {
   if (!['msm','gsm','gfs','ecmwf'].includes(key)) return;
-  const suffix = paired ? '-profile' : '';
+  const suffix = previousPrepared(key)?.run === run ? '-previous' : paired ? '-profile' : '';
   const minute = Math.floor(Date.now() / 60000);
-  return reuse(manifests, [key,run,suffix,minute].join('/'), 8, async () => {
+  const id = [key,run,suffix,minute].join('/');
+  if (refresh) manifests.delete(id);
+  return reuse(manifests, id, 8, async () => {
     const url = new URL('./data/columns-' + key + suffix + '.json', import.meta.url);
     const response = await fetch(url, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(2500) });
     if (!response.ok) return;

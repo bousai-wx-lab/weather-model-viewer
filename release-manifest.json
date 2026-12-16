@@ -39,14 +39,14 @@
     },
     {
       "path": "app.js",
-      "bytes": 101665,
-      "sha256": "304f608bcd542cbc90ba19f9af3ae256222d6d1e5975c69682d9db11b195693d",
+      "bytes": 103333,
+      "sha256": "17dc165e549aa248bda6a7df11d96e599fb78d736ca9e1a00b3c29c1207642ae",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
       "bytes": 83092,
-      "sha256": "9cb77426261bf7e7f548c2c2db9ce2431a84ed366e2847bde19aa6db70e9f0d0",
+      "sha256": "b99216700f85c4cc669f8909b45265b233cb638ec6dca102ee4ae50e5dec220c",
       "mime_type": "text/javascript"
     },
     {
@@ -112,13 +112,13 @@
     {
       "path": "index.html",
       "bytes": 92281,
-      "sha256": "c5314d4b95098e7ee64d6f6947b1ad3d2549838df07074d15a1c96ecdf9b49ea",
+      "sha256": "2f58a4b3c254bfa5f200e16061b41cf925491422519639e6cbc6b95574ce1d5a",
       "mime_type": "text/html"
     },
     {
       "path": "layer-stack.js",
-      "bytes": 53179,
-      "sha256": "056623987cfaa69b7050e75632e63def29f6028622b0c1ae744fa1390d3032e7",
+      "bytes": 53176,
+      "sha256": "ec76f6ac64ee7c979247854bffbd2bbb740e5174073d6a2da5c143fe25037d53",
       "mime_type": "text/javascript"
     },
     {
@@ -171,8 +171,8 @@
     },
     {
       "path": "point-blocks.js",
-      "bytes": 6074,
-      "sha256": "8889bfefb57a47f257348e5fc720f09bf7c20349cdeb5acca62d982e1adb2512",
+      "bytes": 6257,
+      "sha256": "559c6d5544887f87473696ee39409eaf3bc84078d478e104fcef8d0dea2f8f9c",
       "mime_type": "text/javascript"
     },
     {
@@ -183,8 +183,8 @@
     },
     {
       "path": "prepared.js",
-      "bytes": 10188,
-      "sha256": "72cd6d9891f6d9d01d780884736a7a1c66963a60da84dec9c8ae2d91bc0b80d8",
+      "bytes": 11907,
+      "sha256": "f3d293d2a40a6f62871015a4690999b64486e0504bdbfa60216c6c37a58348e9",
       "mime_type": "text/javascript"
     },
     {
@@ -208,19 +208,19 @@
     {
       "path": "scripts/forecast.py",
       "bytes": 42217,
-      "sha256": "9022c0febf15738572c4ec649a15af2319e1a39d11dd9e388b36982520178913",
+      "sha256": "fb89666a871fb6023ccc80bfff4fa3526c04674254fbba0ec86dce9319bd6208",
       "mime_type": "text/x-python"
     },
     {
       "path": "scripts/ifs_upper.py",
       "bytes": 16972,
-      "sha256": "f7eed6de75ecafaae926237533dbe398e7a2c156b777ab44630d403d684d6ca2",
+      "sha256": "b63f102a191ab5eedf4bd2006f078c85fe5fe721627ba28d11c05d129a938c39",
       "mime_type": "text/x-python"
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 18172,
-      "sha256": "a6988fc4434015cfdd1cd6679486a2e3f281b05d31684c5737261d991f824be6",
+      "bytes": 21714,
+      "sha256": "c8c295bb3e71967b19e4865b3e413fd834e0a8d818dcc6baa3a44987f5245b8b",
       "mime_type": "text/x-python"
     },
     {
@@ -231,8 +231,8 @@
     },
     {
       "path": "scripts/point_blocks.py",
-      "bytes": 18083,
-      "sha256": "b0ae6391c7e28e7e7fe34b423d3d750cf3f3f102c429be4929dd88e4b57656c6",
+      "bytes": 18380,
+      "sha256": "0c3c03a67361fe9810147f982722472bccd9e20f797f2f69a036ef6db1532038",
       "mime_type": "text/x-python"
     },
     {
@@ -273,20 +273,20 @@
     },
     {
       "path": "scripts/test-prepared.mjs",
-      "bytes": 4565,
-      "sha256": "08b7e783cef047bcca5779fc057dfc13173ea5499b6d0aa07bf838458bad2891",
+      "bytes": 6378,
+      "sha256": "3acb4092bdc47b430c4d2dc79c99fa5e02257d9fecd999825b539d6f70273b34",
       "mime_type": "text/javascript"
     },
     {
       "path": "scripts/test_release.py",
-      "bytes": 24387,
-      "sha256": "484890e8cf9c190b07a688aade526fb3858865c242fbfd51d16e68c65bc5011f",
+      "bytes": 28407,
+      "sha256": "e996b2f1515dcf042968be17f0a30d6611a6c4402ce73ca73dc204b90787c214",
       "mime_type": "text/x-python"
     },
     {
       "path": "scripts/update_maps.py",
-      "bytes": 17221,
-      "sha256": "f15f8f9d042a2270649aca38b9243592336fdc57ad7a7d157ccdf8ccb1c2494e",
+      "bytes": 23112,
+      "sha256": "a6cbbd62df029468fc1ad2733883a244f92cbb2b886f243480e1e95809d26bfb",
       "mime_type": "text/x-python"
     },
     {

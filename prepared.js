@@ -5,10 +5,14 @@ import { expectedTimes, mixedCadence } from './forecast-models.js';
 
 const pending = new Map();
 const refreshing = new Map();
+const previousTargets = new Map();
+const retained = new Map();
 const hour = 3600000;
 let inventory = {};
 export function setPrepared(data) {
   inventory = data?.version === 1 ? data.models : {};
+  previousTargets.clear();
+  retained.clear();
 }
 
 function validRef(ref) {
@@ -16,12 +20,11 @@ function validRef(ref) {
     ref.bytes > 0 && ref.bytes < 16000000;
 }
 
-export function acceptPrepared(key, data) {
+function validModel(key, data) {
   const next = data?.version === 1 && data.models?.[key];
   const { run, times, frames } = next ?? {};
-  const previous = inventory[key];
   if (!/^\d{4}-\d\d-\d\dT\d\d:00Z$/.test(run) || !Number.isFinite(Date.parse(run)) ||
-      new Date(run).getUTCHours() % (key === 'msm' ? 3 : 6) || run < previous?.run ||
+      new Date(run).getUTCHours() % (key === 'msm' ? 3 : 6) ||
       !Array.isArray(times) || times[0] !== run || times.length > 400 || !frames) return;
   const expected = mixedCadence(key) ? expectedTimes(key, run, false) : null;
   if (!times.every((time, i) => expected ? time === expected[i] :
@@ -29,34 +32,77 @@ export function acceptPrepared(key, data) {
   const steps = Object.entries(frames);
   if (!steps.length || !steps.every(([end, frame]) => times.includes(end) && validRef(frame?.surface) &&
     (end === run || validRef(frame.period)) && (!frame.upper || validRef(frame.upper)))) return;
+  return next;
+}
+
+function fullModel(key, { run, times, frames }) {
+  const long = new Date(run).getUTCHours() % 12 === 0;
+  const count = mixedCadence(key) ? expectedTimes(key, run, false).length :
+    key === 'msm' ? (long ? 79 : 40) : (long ? 45 : 23);
+  return times.length === count && times.every(t => frames[t]?.upper);
+}
+
+export function acceptPrepared(key, data) {
+  const next = validModel(key, data);
+  const previous = inventory[key];
+  if (!next || next.run < previous?.run) return;
+  const { run, times, frames } = next;
+  const target = /^\d{4}-\d\d-\d\dT\d\d:00Z$/.test(data.previousRun) && data.previousRun < run
+    ? data.previousRun : undefined;
   // Independent caches can return the earlier, surface-only stage of a run.
   // Never lose a time already present, or replace a complete map with that stage.
   if (previous?.run === run && (times.length < previous.times.length ||
     Object.entries(previous.frames).some(([end, old]) => !frames[end] || (old.upper && !frames[end].upper)) ||
-    JSON.stringify(previous) === JSON.stringify(next))) return;
+    (previousTargets.get(key) === target && JSON.stringify(previous) === JSON.stringify(next)))) return;
+  // A viewer already open at rollover can use the verified index immediately.
+  if (retained.get(key)?.run !== target) retained.delete(key);
+  if (target && previous?.run === target && fullModel(key, previous)) retained.set(key, previous);
+  if (target) previousTargets.set(key, target);
+  else previousTargets.delete(key);
   inventory[key] = next;
   return next;
 }
 
-export function refreshPrepared(key) {
-  if (refreshing.has(key)) return refreshing.get(key);
-  const job = fetch(new URL('./data/prepared-' + key + '.json', import.meta.url),
+function fetchIndex(name) {
+  if (refreshing.has(name)) return refreshing.get(name);
+  const job = fetch(new URL('./data/prepared-' + name + '.json', import.meta.url),
     { cache: 'no-cache', credentials: 'omit', signal: AbortSignal.timeout(4500) })
-    .then(async response => response.ok ? acceptPrepared(key, await response.json()) : undefined)
-    .finally(() => refreshing.delete(key));
-  refreshing.set(key, job);
+    .then(response => response.ok ? response.json() : undefined)
+    .finally(() => refreshing.delete(name));
+  refreshing.set(name, job);
   return job;
 }
 
+export async function refreshPrepared(key) {
+  return acceptPrepared(key, await fetchIndex(key));
+}
+
+export function previousPrepared(key) {
+  return retained.get(key);
+}
+
+// Load separately so slow or stale history can never delay the latest FT.
+export async function refreshPrevious(key) {
+  const target = previousTargets.get(key);
+  if (!target || retained.has(key)) return retained.get(key);
+  const model = validModel(key, await fetchIndex(key + '-previous'));
+  if (model?.run !== target || previousTargets.get(key) !== target || !fullModel(key, model)) return;
+  retained.set(key, model);
+  return model;
+}
+
+function selectedModel(key, run) {
+  if (!run) return;
+  if (inventory[key]?.run === run) return inventory[key];
+  if (retained.get(key)?.run === run) return retained.get(key);
+}
+
 export function preparedTimes(key, run) {
-  const model = inventory[key];
-  return model?.run === run ? model.times : undefined;
+  return selectedModel(key, run)?.times;
 }
 
 function pick(key, run, end, kind) {
-  const model = inventory?.[key];
-  if (model?.run !== run || !run || !end) return;
-  const ref = model.frames?.[end]?.[kind];
+  const ref = selectedModel(key, run)?.frames?.[end]?.[kind];
   return validRef(ref) ? ref : undefined;
 }
 
