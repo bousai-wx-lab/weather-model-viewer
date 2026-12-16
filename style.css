@@ -489,7 +489,13 @@ h1, h2, h3, p { margin: 0; }
 .gradient-legend > .legend-ticks span:last-child { transform: translateX(-100%); }
 .overlay-legend { margin-top: 6px; font-size: 10px; }
 .overlay-legend summary { pointer-events: auto; cursor: pointer; color: var(--accent); }
-.overlay-legends-list { max-height: 24dvh; overflow: auto; overscroll-behavior: contain; pointer-events: auto; }
+.legend-scroll { max-height: 24dvh; overflow: auto; overscroll-behavior: contain; pointer-events: auto; }
+.place-key { font-size: 11px; color: var(--accent); overflow: auto; max-height: 12dvh; flex: none; }
+.place-key summary { cursor: pointer; }
+.place-legend { margin: 5px 0; color: #b6f5ee; font-size: 11px; line-height: 1.55; }
+.place-legend strong { color: #e7edf1; }
+.place-legend .place-snow { color: #ffbfe6; }
+.place-legend small { display: block; font-size: inherit; color: var(--muted); }
 .overlay-legends-list > div { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--edge); }
 .overlay-legends-list strong, .overlay-legends-list small { display: block; }
 .overlay-legends-list small { color: var(--muted); font-size: inherit; }

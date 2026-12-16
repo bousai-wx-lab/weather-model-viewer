@@ -559,6 +559,16 @@ export function classifyWeather({ precipitation_phase: phase, rain, cloud_total,
   return weather;
 }
 
+// Round only the final display value. Decimal half steps round away from
+// zero, including negative temperatures. Never show a negative zero.
+const placeFormat = new Intl.NumberFormat('en-US', {
+  useGrouping: false, minimumFractionDigits: 1, maximumFractionDigits: 1,
+});
+export function placeNumber(value) {
+  if (!Number.isFinite(value)) return '';
+  return Math.abs(value) < 0.05 ? '0.0' : placeFormat.format(value);
+}
+
 export function reading(element, fields, cell, level) {
   if (!cell) return { label: '範囲外', value: null };
   const snowField = combinedSnowField(element);

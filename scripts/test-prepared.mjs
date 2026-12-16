@@ -1,7 +1,7 @@
 // Run with Node 22+. Synthetic inputs only, including the EC cadence boundary.
 import assert from 'node:assert/strict';
 import { pack } from './prepare-frames.mjs';
-import { layerFile, loadElement, loadRainSeries, MISSING, reading, snowfall, totalSnowfall } from '../layers.js';
+import { layerFile, loadElement, loadRainSeries, MISSING, placeNumber, reading, snowfall, totalSnowfall } from '../layers.js';
 import { acceptPrepared, dailyRuns, preparedPeriod, preparedSurface, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious, setPrepared, unpack, upperSnowPeriod } from '../prepared.js?v=snow-totals-1';
 import { dataDirectory, EXTERNAL_MODELS, expectedTimes, nativeForecastHours } from '../forecast-models.js';
 import { dailyForecast, interpolateGrid, latestSourceRun, relativeHumidityPercent } from '../archive.js';
@@ -117,6 +117,23 @@ console.log('Prepared grid, native cadence, snow, cancellation and fallback chec
   assert.equal(map.pointLabel(snow, [124, 24]), undefined);
   assert.equal(map.pointLabel(snow, [135, 35]), undefined);
   assert.equal(map.pointLabel(air, point), '-5.2 ℃');
+  assert.deepEqual([61.21, 21.36, 1.15, -1.15, -0.04, 1023.45, NaN].map(placeNumber),
+    ['61.2', '21.4', '1.2', '-1.2', '0.0', '1023.5', '']);
+  assert.equal(map.placeReading(snow, point).text, '0.8');
+  assert.equal(map.placeReading(snow, [122, 24]).text, '0.0');
+  assert.equal(map.placeReading(snow, [124, 24]), undefined);
+  assert.equal(map.placeReading(air, point).text, '-5.2');
+  const wind = { element: 'wind', grid, fields: { u: [0, 30], v: [0, 40] } };
+  assert.equal(map.placeReading(wind, point).text, '5.0');
+  assert.equal(map.placeReading({ ...wind, level: 300 }, point).text, '9.7');
+  const mixed = { element: 'rain_snow_upper', grid, fields: { rain: [10, 10], snow_upper: [0, 7.5] } };
+  assert.deepEqual(map.placeReading(mixed, point), { text: '0.8', snow: true });
+  assert.deepEqual(map.placeReading(mixed, [122, 24]), { text: '1.0', snow: false });
+  const phase = { element: 'precipitation_phase', grid, fields: { precipitation_phase: [0, 3] } };
+  assert.equal(map.placeReading(phase, [122, 24]).text, '0.0');
+  assert.equal(map.placeReading(phase, point).text, '3.0');
+  map.setLayers([air]);
+  assert.deepEqual(map.placeValueLayers().map(v => v.row), [1]);
   map.setLayers([{ ...air, level: 500 }]);
   assert.equal(map.placeValueLayers().length, 0);
   map.setLayers([{ ...snow, fields: { snow_upper_total: Float32Array.of(0, 12.5) } }]);

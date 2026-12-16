@@ -1,5 +1,5 @@
 import { BasemapTiles, RasterBasemap, coastalSeaAt, containsGeographicPoint } from './basemap.js?v=gsm-native-times';
-import { cellIndex, combinedSnowField, elementScale, fieldAt, gridSample, ISOTACH_LEVELS, isMoistureTemperature, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, rainSnowField, reading, WET_AREA_LIMIT } from './layers.js?v=snow-totals-1';
+import { cellIndex, combinedSnowField, elementScale, fieldAt, gridSample, ISOTACH_LEVELS, isMoistureTemperature, KNOTS_PER_MPS, NO_CONVECTION_LEVEL, OUTSIDE_INDEX_DOMAIN, paletteColor, placeNumber, rainSnowField, reading, WET_AREA_LIMIT } from './layers.js?v=place-numbers-1';
 import {
   EDITABLE_LAYER_COLORS, fieldContourFeatures, heightFeatures, highlightedContourFeatures, isHighlightedContour,
   isotachFeatures, isotachSpeedAt, jetAxisFeatures, nearPressureCenter, paintHighlightedContourLabels,
@@ -274,23 +274,38 @@ export class WeatherMap {
   // Sounding and cross sections. Never retain a previous frame's values.
   placeValueLayers() {
     const values = [];
-    for (const { element, level, label } of this.placeValues) {
+    for (const [row, { element, level }] of this.placeValues.entries()) {
       const layer = this.weatherOverlays.find(l => l.element === element && l.level === level && l.fields);
-      if (layer) values.push({ layer, label });
+      if (layer) values.push({ layer, row });
     }
     return values;
   }
 
-  pointLabel(layer, point) {
+  pointReading(layer, point) {
     const { grid, fields, element, level } = layer;
     const cell = cellIndex(grid, point);
     if (!cell) return;
     if (isMoistureTemperature(element)) {
       const value = this.moistureTemperatureAt(layer, point);
-      return Number.isFinite(value) ? value.toFixed(2) + ' ℃' : undefined;
+      return Number.isFinite(value) ? { value, label: value.toFixed(2) + ' ℃' } : undefined;
     }
-    const { label } = reading(element, fields, cell, level);
+    return reading(element, fields, cell, level);
+  }
+
+  pointLabel(layer, point) {
+    const label = this.pointReading(layer, point)?.label;
     if (label !== '欠測') return label;
+  }
+
+  placeReading(layer, point) {
+    const result = this.pointReading(layer, point);
+    if (!result) return;
+    const { element, level } = layer;
+    let value = result.value;
+    if (element === 'precipitation_phase' && result.label === '降水なし') value = 0;
+    if (!Number.isFinite(value)) return;
+    if (element === 'wind' && ISOTACH_LEVELS.includes(level)) value *= KNOTS_PER_MPS;
+    return { text: placeNumber(value), snow: Boolean(combinedSnowField(element) && result.colorElement !== element) };
   }
 
   setAmedasStations(stations) {
@@ -979,18 +994,12 @@ export class WeatherMap {
     if (x < 0 || x > this.width || y < 0 || y > this.height) return false;
     const gap = clamp(1400 / this.view.scale, 4, this.width < 600 ? 9 : 24);
     if (boxes.some(([l, t, r, b]) => x > l - gap && x < r + gap && y > t - gap && y < b + gap)) return false;
+    // Missing and still-loading rows must not shift the numbers below them
+    // into another element's position in the legend.
     const lines = [];
-    for (const { layer, label } of values) {
-      const value = this.pointLabel(layer, point);
-      if (!value) continue;
-      if (combinedSnowField(layer.element)) {
-        // This reading already includes 降水 or 降雪. Distinguish the two
-        // methods without repeating both words in each row.
-        const prefix = this.placeValues.length > 1 ? (layer.element === 'rain_snow' ? '地上雪水比 ' : '上空考慮 ') : '';
-        lines.push(prefix + value);
-      } else {
-        lines.push(label + ' ' + value);
-      }
+    for (const { layer, row } of values) {
+      const value = this.placeReading(layer, point);
+      if (value) lines[row] = value;
     }
     const fontSize = this.width < 600 ? 11 : 12;
     const step = fontSize + 3;
@@ -998,7 +1007,8 @@ export class WeatherMap {
     c.font = '600 ' + fontSize + 'px system-ui';
     c.textAlign = 'left';
     c.textBaseline = 'middle';
-    const width = Math.ceil(Math.max(...[name, ...lines].map(text => c.measureText(text).width))) + 10;
+    const width = Math.ceil(lines.reduce((w, line) => Math.max(w, c.measureText(line.text).width),
+      c.measureText(name).width)) + 10;
     const height = (1 + lines.length) * step + 6;
     const top = clamp(y - 3 - step / 2, 2, this.height - height - 2);
     const bottom = top + height;
@@ -1019,8 +1029,10 @@ export class WeatherMap {
     c.fill();
     c.fillStyle = color;
     c.fillText(name, left + 5, top + 3 + step / 2);
-    c.fillStyle = '#b6f5ee';
-    lines.forEach((text, i) => c.fillText(text, left + 5, top + 3 + step * (1.5 + i)));
+    lines.forEach(({ text, snow }, i) => {
+      c.fillStyle = snow ? '#ffbfe6' : '#b6f5ee';
+      c.fillText(text, left + 5, top + 3 + step * (1.5 + i));
+    });
     c.restore();
     return true;
   }

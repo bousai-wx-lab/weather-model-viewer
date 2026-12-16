@@ -4,12 +4,13 @@ import { createPlaceLabels } from './volume-labels.js?v=place-values-1';
 import { groundLineOpacity,createGroundLineOverlay,createGroundImagery,groundMap,loadElevation,pressureOverlay } from './volume-ground.js?v=terrain-lines-1';
 import { createVolumeCoast } from './volume-coast.js?v=3d-japan-coast';
 import { buildingMesh,loadBuildings } from './volume-buildings.js?v=volume-places';
-import { cellIndex, elementScale, gridSample } from './layers.js?v=gsm-native-times';
+import { cellIndex, elementScale, gridSample, placeNumber } from './layers.js?v=place-numbers-1';
 import { cameraPosition, clamp, columnAt, groundIntersection, KM_LAT, kmLongitude, sunDirection, volumeGrid } from './volume-data.js?v=wind-trails-v26';
 import { amedasGeometry, baseImage, terrainMesh, volumeGraphics, weatherGeometry, windGeometry } from './volume-render.js?v=wind-curves-1';
 import { createWindColors, horizontalThreshold, tipDefaults, windStride } from './volume-wind-colors.js?v=wind-vertical-v29';
 
 const phases = elementScale('precipitation_phase');
+const phaseNames = ['降水なし', ...phases.labels];
 const definitions = {
   wind: ['風', [], [], .95],
   rain: ['降水', phases.colors, phases.labels, .92],
@@ -34,17 +35,17 @@ function placeValueFields(fields,layers,pressure,initial) {
   if (layers.rain.on && !initial && ground.precipitation && rainHours>0) {
     choices.push(['rain','地上の'+rainHours+'時間降水量',point=>{
       const v=cell(ground.precipitation,point);
-      return Number.isFinite(v) && v>=0 ? '地上'+rainHours+'h '+v.toFixed(1)+' mm' : '';
-    }]);
+      return v>=0 ? placeNumber(v) : '';
+    },'mm']);
     if (fields.groundPhaseStatus==='ready') choices.push(['phase','地上の降水相',point=>{
       const phase=cell(fields.groundPhase,point);
-      return phase===0 ? '地上 降水なし' : phases.labels[phase-1] ? '地上 '+phases.labels[phase-1] : '';
-    }]);
+      return Number.isInteger(phase) && phaseNames[phase] ? placeNumber(phase) : '';
+    },'区分番号']);
   }
   if (pressure && ground.pressure_msl) choices.push(['pressure','海面更正気圧',point=>{
     const v=gridSample(surfaceGrid,point)(ground.pressure_msl);
-    return Number.isFinite(v) && v>0 ? '海面 '+v.toFixed(1)+' hPa' : '';
-  }]);
+    return v>0 ? placeNumber(v) : '';
+  },'hPa']);
   if (layers.clouds.on && fields.cloudStatus==='ready') {
     const {cover,total,totalGrid}=fields.cloudInputs;
     const names=['全雲量','下層雲量','中層雲量','上層雲量'];
@@ -53,8 +54,8 @@ function placeValueFields(fields,layers,pressure,initial) {
       if (!values || values.length!==grid[4]*grid[5]) return;
       choices.push([key,names[i],point=>{
         const v=cell(values,point,grid);
-        return v>=0 && v<=100 ? names[i]+' '+Math.round(v)+'%' : '';
-      }]);
+        return v>=0 && v<=100 ? placeNumber(v) : '';
+      },'%']);
     });
   }
   if (layers.wind.on) {
@@ -66,24 +67,19 @@ function placeValueFields(fields,layers,pressure,initial) {
       const when=layers.wind.evolve && fields.nextWind ? '（選択時刻）' : '';
       choices.push(['wind-'+layer,name+'の風速'+when,point=>{
         const row=profile(point,p);
-        const speed=Math.hypot(row?.u,row?.v);
-        return Number.isFinite(speed) ? name+' '+speed.toFixed(1)+' m/s' : '';
-      }]);
+        return placeNumber(Math.hypot(row?.u,row?.v));
+      },'m/s']);
       if (all && p && (layers.wind.verticalColor || layers.wind.verticalFlow) && air['vertical_velocity_'+suffix]) {
         choices.push(['vertical-'+p,name+'の鉛直風速'+when,point=>{
-          const w=profile(point,p)?.w;
-          return Number.isFinite(w) ? name+' 鉛直 '+(w*100).toFixed(1)+' cm/s' : '';
-        }]);
+          return placeNumber(profile(point,p)?.w*100);
+        },'cm/s']);
       }
     }
   }
   if (layers.wet.on) for (const p of [null,...levels]) {
     if (p && (!air['temperature_'+p+'hPa'] || !air['relative_humidity_'+p+'hPa'])) continue;
     const name=p ? windLayerName(p) : '地上2 m';
-    choices.push(['wet-'+(p || '2m'),name+'の湿数',point=>{
-      const wet=profile(point,p)?.wet;
-      return Number.isFinite(wet) ? name+' 湿数 '+wet.toFixed(1)+' ℃' : '';
-    }]);
+    choices.push(['wet-'+(p || '2m'),name+'の湿数',point=>placeNumber(profile(point,p)?.wet),'℃']);
   }
   return choices;
 }
@@ -171,6 +167,12 @@ export function createVolumeViewer(dialog, load, loadGroundPhase, municipalityAt
     valueSelect.replaceChildren(...options);
     valueSelect.value=selected?.[0] ?? '';
     valueSelect.disabled=!choices.length;
+    const legend=get('place-legend');
+    legend.hidden=!selected;
+    legend.textContent=selected ? '地点の予報値　'+selected[1]+'（'+selected[3]+'）' : '';
+    if (selected?.[0]==='phase') {
+      legend.append(document.createElement('br'),phaseNames.map((name,i)=>placeNumber(i)+' '+name).join('　'));
+    }
     places.setValues(selected?.[2]);
   }
   valueToggle.onchange=()=>{ syncPlaceValues(); refresh(); };

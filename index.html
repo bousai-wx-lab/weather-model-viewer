@@ -7,8 +7,8 @@
   <meta name="description" content="気象庁のMSMとGSMの気温・降水・湿度・風・等圧線などを、初期値や予報時刻を切り替えて見る地図。">
   <meta name="theme-color" content="#101318">
   <title>Weather Model Viewer | Bousai Wx Lab</title>
-  <link rel="stylesheet" href="style.css?v=place-values-1">
-  <script src="app.js?v=place-values-1" type="module"></script>
+  <link rel="stylesheet" href="style.css?v=place-numbers-1">
+  <script src="app.js?v=place-numbers-1" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -360,7 +360,10 @@
             <aside class="legend" id="legend" aria-label="気象レイヤーの凡例" hidden>
               <details class="overlay-legend" id="overlay-legends">
                 <summary>凡例</summary>
-                <div id="overlay-legends-list" class="overlay-legends-list"></div>
+                <div class="legend-scroll">
+                  <div id="place-legend" class="place-legend" hidden></div>
+                  <div id="overlay-legends-list" class="overlay-legends-list"></div>
+                </div>
               </details>
             </aside>
             <div class="map-foot"><div id="scale" class="map-scale"></div><button id="map-help" class="map-help" type="button" aria-haspopup="dialog">地理院ほか ⓘ</button></div>
@@ -508,6 +511,7 @@
           <small id="volume-sun-info"></small>
         </section>
         <details id="volume-legend"><summary>凡例と表示の説明</summary>
+          <div id="volume-place-legend" class="place-legend" hidden></div>
           <div id="volume-key"></div>
         </details>
         <details><summary>操作・データの読み方</summary>
@@ -596,6 +600,7 @@
         <section class="profile-location-map" aria-labelledby="profile-map-title">
           <h3 id="profile-map-title">地点地図</h3>
           <p class="hint" id="profile-map-context"></p>
+          <details class="place-key" hidden><summary>地点の凡例</summary><div id="profile-place-legend" class="place-legend"></div></details>
           <div class="profile-map-area">
             <canvas id="profile-map" class="sounding-select" tabindex="0" aria-label="地点地図" aria-describedby="profile-map-usage"></canvas>
             <canvas id="profile-map-annotations" aria-hidden="true"></canvas>
@@ -782,6 +787,7 @@
         </div>
         <div class="section-map-preview">
           <p id="section-map-context"></p>
+          <details class="place-key" hidden><summary>地点の凡例</summary><div id="section-place-legend" class="place-legend"></div></details>
           <div class="section-map-pane">
             <canvas id="section-map" class="forecast-map" aria-label="A–B線と同じ予報時刻の地図"></canvas>
             <canvas id="section-map-annotations" class="map-annotations" aria-hidden="true"></canvas>
@@ -821,7 +827,7 @@
     <p>Surfaceの「気温」の歯車で「雨雪判別モード」をオンにすると、地上2 mの気温を湿球温度・露点温度と同じ温度区分で色分けします。</p>
     <p>「レイヤー調整」の歯車で、等値線の間隔と色、色塗りがある要素の段階数を変更できます。色塗りの凡例も連動します。「既定に戻す」で元の配色と間隔に戻ります。</p>
     <p>「地図レイヤー」で海岸線・県境・アメダス地点を切り替えられます。「レイヤー調整」でも表示を切り替え、描画順や濃さを変更できます。アメダス地点は<a href="https://www.jma.go.jp/bosai/amedas/const/amedastable.json">気象庁の地点一覧</a>の座標を地図上の位置に変換し、黄色い丸で表示します。拡大すると地点名も表示します。詳細地図や航空写真の画像に含まれる線や地形は、重ね描きする線の表示を切り替えても残ります。</p>
-    <p>「地名を表示」か「アメダス地点」をオンにすると「地点に予報値を表示」が使えます。地図に重ねた要素から、地点名に添える値を複数選べます。総降雪量や期間総降水量は各レイヤーで指定した期間の合計です。アメダス地点にもモデルの予報値を表示します。表示が重なる場所は地図を拡大してください。3D Viewerでは「オプション」から表示する値を1つ選べます。</p>
+    <p>「地名を表示」か「アメダス地点」をオンにすると「地点に予報値を表示」が使えます。地点名の下に、小数第1位に丸めた予報値を表示します。複数選んだ場合は、左下の「凡例」にある要素名と単位を上から順に見てください。値がない行は空欄です。総降雪量や期間総降水量は各レイヤーで指定した期間の合計です。アメダス地点にもモデルの予報値を表示します。表示が重なる場所は地図を拡大してください。3D Viewerでは「オプション」から表示する値を1つ選べます。</p>
     <p>「指数」ではCAPE・CIN（J/kg）、LCL・LFC・EL（hPa）、2種類のSSI（℃）、可降水量（mm）を高層格子に表示します。CAPE・CIN・LCL・LFC・ELは、SFC、ML、FCST、MU、または配信されている1000・975・950 hPaを出発点に選べます。地表気圧はモデル格子の標高で補正します。詳細なSoundingでは地点の標高や海上格子も使うため、地図と値が異なることがあります。</p>
     <p>SSI（850-500）とSSI（925-700）は、850 hPaから500 hPa、または925 hPaから700 hPaまで空気塊を持ち上げたときの、到達面の環境気温と空気塊の気温との差です。CAPEが0の格子と、LFC・ELが存在しない格子は着色しません。CINはLFCがある格子を着色します。地下にあたる出発面や、入力不足などで計算できない格子は灰色です。</p>
     <p>「指数」の「可降水量」は、気温と相対湿度から求めた比湿を、モデル地形で補正した地表気圧から300 hPaまで積分した水蒸気量（mm）です。地上と高層の予報が同じ初期値・時刻にそろう場合に高層の格子で計算します。</p>
