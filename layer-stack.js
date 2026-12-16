@@ -1,11 +1,11 @@
 import { preparedTimes, preparedVersion } from './prepared.js?v=snow-totals-1';
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, SHOWALTER_LEVELS, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, isMoistureTemperature, needsElapsedTime, surfaceMoistureInputs, upperMoistureInputs, usesUpperSnow } from './layers.js?v=snow-totals-1';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, SHOWALTER_LEVELS, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, isMoistureTemperature, needsElapsedTime, surfaceMoistureInputs, upperMoistureInputs, usesUpperSnow } from './layers.js?v=period-caption-1';
 import {
   contourSettings, EDITABLE_LAYER_COLORS, hasHighlightedContours, highlightedContourLegend, isHighlightedContour,
 } from './overlays.js?v=upper-moisture';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
-const periodFields = ['rain_total', 'snow_total', 'snow_upper_total'];
+export const periodFields = ['rain_total', 'snow_total', 'snow_upper_total'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
 const quickThetaLevels = [850, 925, 950];
 const parcelDescriptions = {
@@ -1074,9 +1074,6 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       const scale = filled ? elementScale(entry.field, level, entry.fillSteps, entry.rainSnowMode?.checked) : null;
       const forecast = state?.[entry.domain];
       const interval = forecast?.archive?.amountHours?.(state.end) ?? forecast?.interval;
-      if (views[i] && !views[i].periodBounds && needsElapsedTime(entry.field) && interval > 0) {
-        views[i].periodBounds = [Date.parse(state.end) - interval * 3600000, state.end];
-      }
       const detail = describe(entry, { level, interval, scale, periodLabel: views[i]?.periodLabel });
       const status = entry.status.textContent || (initialFrame && needsElapsedTime(entry.field) ? 'FT0では描画なし' : '');
       return [{ entry, level, detail, status, scale }];

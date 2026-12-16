@@ -507,7 +507,7 @@ h1, h2, h3, p { margin: 0; }
 .place-key summary { cursor: pointer; }
 .place-legend { margin: 5px 0; color: #b6f5ee; font-size: 11px; line-height: 1.55; }
 .place-legend strong { color: #e7edf1; }
-.place-legend .place-snow, .map-quantities .place-snow { color: #ffbfe6; }
+.place-legend .place-snow { color: #ffbfe6; }
 .place-legend small { display: block; font-size: inherit; color: var(--muted); }
 .overlay-legends-list > div { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--edge); }
 .overlay-legends-list strong, .overlay-legends-list small { display: block; }
@@ -995,7 +995,6 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 .volume-site, #volume-message, #volume-scale { position: absolute; }
 .volume-site, #volume-message, #volume-scale { background: #101921df; border-radius: 5px; padding: 5px 9px; pointer-events: none; }
 .volume-site { left: 10px; top: 10px; max-width: calc(100% - 20px); font-size: 14px; }
-#volume-quantity { padding: 0; margin-top: 3px; font-size: clamp(14px, 2vw, 17px); }
 #volume-scale { color: #bfd0d9; font-size: 12px; }
 #volume-message { left: 50%; top: 46%; transform: translate(-50%,-50%); text-align: center; width: max-content; max-width: 86%; }
 #volume-scale { bottom: 10px; left: 10px; }

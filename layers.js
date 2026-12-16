@@ -166,11 +166,11 @@ ELEMENTS.weather = {
 };
 export const combinedSnowField = (element) => ELEMENTS[element]?.combinedSnow;
 export const usesUpperSnow = (field) => field === 'snow_upper' || field === 'precipitation_phase' || combinedSnowField(field) === 'snow_upper';
-ELEMENTS.rain_total = { ...ELEMENTS.rain, name: '期間総降水量', limits: [0.1, 5, 10, 20, 50, 100, 200, 300] };
-ELEMENTS.snow_total = { ...ELEMENTS.snow, name: '総降雪量（地上雪水比）', snowPattern: false,
+ELEMENTS.rain_total = { ...ELEMENTS.rain, name: '期間降水量', limits: [0.1, 5, 10, 20, 50, 100, 200, 300] };
+ELEMENTS.snow_total = { ...ELEMENTS.snow, name: '期間降雪量（地上雪水比）', snowPattern: false,
   colors: ['#fff5c8', '#ffe698', '#ffc956', '#ff9523', '#ed7328', '#d84b32', '#b92d37', '#871535'],
   limits: [0, 1, 3, 5, 10, 20, 50, 100] };
-ELEMENTS.snow_upper_total = { ...ELEMENTS.snow_total, name: '総降雪量（上空考慮）' };
+ELEMENTS.snow_upper_total = { ...ELEMENTS.snow_total, name: '期間降雪量（上空考慮）' };
 ELEMENTS.pw = {
   name: '可降水量', unit: 'mm', extendsBelow: true, foregroundBoundaries: true,
   colors: ['#394160', '#47638b', '#4b88aa', '#52a6b3', '#62bc9e', '#9acc76', '#e5d87c', '#f2a86a'],

@@ -1,10 +1,10 @@
 import { columnIndex } from './point-blocks.js?v=snow-totals-1';
 import { WeatherMap } from './map.js?v=place-centers-1';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=place-centers-1';
+import { createLayerStack, periodFields, WEATHER_PRESETS } from './layer-stack.js?v=period-caption-1';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=columns2';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
-import { ELEMENTS, ISOTACH_LEVELS, MISSING, WEATHER_CLOUD_FIELDS, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=snow-totals-1';
+import { ELEMENTS, ISOTACH_LEVELS, MISSING, WEATHER_CLOUD_FIELDS, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=period-caption-1';
 import { mixedCadence } from './forecast-models.js?v=model-sites-1';
 import { dailyData, dailyRuns, preparedAt, preparedFrame, preparedPeriod, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious, upperSnowPeriod } from './prepared.js?v=snow-totals-1';
 
@@ -242,35 +242,30 @@ function renderPlaceLegend(host, choices) {
   });
 }
 
-function renderMapQuantities(host, map, options) {
+function renderPeriodCaptions(host, map, options) {
   const rows = map.placeValues;
   const blocks = [];
   for (const choice of options) {
-    const { element, level } = choice;
-    const layer = map.weatherOverlays.find(l => l.element === element && l.level === level && l.fields);
-    if (!layer) continue;
+    // Only totals with their own start and end times need a separate caption.
+    if (!periodFields.includes(choice.element)) continue;
+    const layer = map.weatherOverlays.find(l => l.element === choice.element && l.fields);
+    if (!layer?.periodBounds) continue;
     const index = rows.findIndex(row => row.key === choice.key);
-    // User-defined totals have their own time window, independent of the
-    // forecast clock. Keep it visible even with point readings turned off.
-    if (index < 0 && !layer.periodLabel && (rows.length || (options.length > 1 && !layer.periodBounds))) continue;
     const block = document.createElement('div');
     if (index >= 0 && rows.length > 1) block.append((index + 1) + '行目　');
     appendQuantity(block, choice, false);
-    if (layer.periodBounds) {
-      const [start, end] = layer.periodBounds.map(t => new Date(t));
-      const hours = (end - start) / 3600000;
-      const duration = document.createElement('span');
-      duration.className = 'quantity-duration';
-      const type = element === 'shortwave' ? '平均' : element === 'precipitation_phase' ? '' : '積算';
-      duration.textContent = hours + '時間' + type;
-      const range = document.createElement('div');
-      range.className = 'quantity-range';
-      const from = document.createElement('span'), to = document.createElement('span');
-      from.textContent = jst(start) + ' 〜';
-      to.textContent = jst(end) + ' JST';
-      range.append(from, ' ', to);
-      block.append(' ', duration, range);
-    }
+    const [start, end] = layer.periodBounds.map(t => new Date(t));
+    const hours = (end - start) / 3600000;
+    const duration = document.createElement('span');
+    duration.className = 'quantity-duration';
+    duration.textContent = hours + '時間積算';
+    const range = document.createElement('div');
+    range.className = 'quantity-range';
+    const from = document.createElement('span'), to = document.createElement('span');
+    from.textContent = jst(start) + ' 〜';
+    to.textContent = jst(end) + ' JST';
+    range.append(from, ' ', to);
+    block.append(' ', duration, range);
     blocks.push(block);
   }
   host.hidden = !blocks.length;
@@ -305,7 +300,7 @@ function bindPlaceValues({ get, map, stack }) {
       if (enabled && choices.length) {
         for (const key of selected) if (!choices.some(c => c.key === key)) selected.delete(key);
         if (!selected.size) {
-          const preferred = choices.find(c => ['rain_total', 'snow_total', 'snow_upper_total'].includes(c.element)) ??
+          const preferred = choices.find(c => periodFields.includes(c.element)) ??
             choices.find(c => combinedSnowField(c.element) || ['rain', 'precipitation_phase'].includes(c.element)) ??
             choices.find(c => c.element !== 'wind' && c.element !== 'pressure') ?? choices[0];
           selected.add(preferred.key);
@@ -324,7 +319,7 @@ function bindPlaceValues({ get, map, stack }) {
       get('place-value-label').hidden = !choices.length;
       syncSelection();
     }
-    renderMapQuantities(get('map-quantities'), map, active);
+    renderPeriodCaptions(get('map-quantities'), map, active);
     if (!enabled) return;
     const message = !choices.length ? '気象レイヤーを追加してください。' :
       !selected.size ? '表示する要素を選んでください。' :
@@ -2355,7 +2350,7 @@ byId('volume-mode')?.addEventListener('click', async () => {
   if (!pane.timeFrames[pane.index]) return;
   if (toolsOpen()) toolsPanel.hidePopover();
   stopPlayback();
-  const { createVolumeViewer } = await import('./volume-viewer.js?v=place-centers-1');
+  const { createVolumeViewer } = await import('./volume-viewer.js?v=period-caption-1');
   volumeViewer ??= createVolumeViewer(byId('volume-dialog'),
     async (key, run, end, signal) => (await archiveModule()).crossSectionFields(key, run, end, signal, { fullColumn:true }),
     async (key, run, end) => (await archiveModule()).upperSnowFrame(key, run, end),
