@@ -39,14 +39,14 @@
     },
     {
       "path": "app.js",
-      "bytes": 103333,
-      "sha256": "17dc165e549aa248bda6a7df11d96e599fb78d736ca9e1a00b3c29c1207642ae",
+      "bytes": 103330,
+      "sha256": "bf07e3c4209b3c2473e7f22406cbd67af6383b0a277f35e186f23e13f06f5815",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
-      "bytes": 83092,
-      "sha256": "b99216700f85c4cc669f8909b45265b233cb638ec6dca102ee4ae50e5dec220c",
+      "bytes": 83601,
+      "sha256": "8284e2eba1dbc7a9a51b80f636f914e752752c2ba6ac3a7dd4afc5242c208c03",
       "mime_type": "text/javascript"
     },
     {
@@ -111,8 +111,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 92281,
-      "sha256": "2f58a4b3c254bfa5f200e16061b41cf925491422519639e6cbc6b95574ce1d5a",
+      "bytes": 92278,
+      "sha256": "a3bdd4d29099425e81dadfef7097107a55f48e4f6a5662f36b89c4aae9446007",
       "mime_type": "text/html"
     },
     {
@@ -207,8 +207,8 @@
     },
     {
       "path": "scripts/forecast.py",
-      "bytes": 42217,
-      "sha256": "fb89666a871fb6023ccc80bfff4fa3526c04674254fbba0ec86dce9319bd6208",
+      "bytes": 42692,
+      "sha256": "5f9070ccb3cbe534bd18699d0226247ded52778953a244d0b45721d3b5f4ea4f",
       "mime_type": "text/x-python"
     },
     {
@@ -219,8 +219,8 @@
     },
     {
       "path": "scripts/package_pages.py",
-      "bytes": 21714,
-      "sha256": "c8c295bb3e71967b19e4865b3e413fd834e0a8d818dcc6baa3a44987f5245b8b",
+      "bytes": 21742,
+      "sha256": "6fb29e1241ba57095339f293ad4a8c2dac4f4c7653f6a66a2db87748cefb3cd4",
       "mime_type": "text/x-python"
     },
     {
@@ -231,8 +231,8 @@
     },
     {
       "path": "scripts/point_blocks.py",
-      "bytes": 18380,
-      "sha256": "0c3c03a67361fe9810147f982722472bccd9e20f797f2f69a036ef6db1532038",
+      "bytes": 18618,
+      "sha256": "e08422a5093439948fcc0e79bdf244fd5f521e88acaabfe944d6902e5d903021",
       "mime_type": "text/x-python"
     },
     {
@@ -273,20 +273,20 @@
     },
     {
       "path": "scripts/test-prepared.mjs",
-      "bytes": 6378,
-      "sha256": "3acb4092bdc47b430c4d2dc79c99fa5e02257d9fecd999825b539d6f70273b34",
+      "bytes": 6847,
+      "sha256": "07bad607240966448e1c50aba1d4960b82a2dbf7fa738f737ee2353131273728",
       "mime_type": "text/javascript"
     },
     {
       "path": "scripts/test_release.py",
-      "bytes": 28407,
-      "sha256": "e996b2f1515dcf042968be17f0a30d6611a6c4402ce73ca73dc204b90787c214",
+      "bytes": 29966,
+      "sha256": "7bcf3fa6d2f1269a6374132fd6640427feecf218d559e756988bb40a24b3a14c",
       "mime_type": "text/x-python"
     },
     {
       "path": "scripts/update_maps.py",
-      "bytes": 23112,
-      "sha256": "a6cbbd62df029468fc1ad2733883a244f92cbb2b886f243480e1e95809d26bfb",
+      "bytes": 27944,
+      "sha256": "b861c844b50c355563a54220398e19e22c5e4bbe90800e595c70a4aded8a2cf2",
       "mime_type": "text/x-python"
     },
     {

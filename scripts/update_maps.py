@@ -195,6 +195,101 @@ def save(path, data):
     path.write_text(json.dumps(data, separators=(',', ':')) + '\n')
 
 
+def humidity_tenths(values):
+    """Match the viewer's Float32 grids and Math.round. Never infer RH from a missing code."""
+    import numpy as np
+    from forecast import MISSING, cap_humidity
+    values = cap_humidity(values).astype('float64')
+    return np.where((values >= 0) & (values <= 100), np.floor(values * 10 + .5), MISSING).astype('<i2')
+
+
+def update_humidity_plane(packed, values):
+    """Replace just the RH plane of a validated prepared upper-air frame."""
+    import numpy as np
+    import zlib
+    header, body = zlib.decompress(packed).split(b'\n', 1)
+    names = json.loads(header)['names']
+    offset = names.index('upper_humidity_850') * values.size * 2
+    delta = humidity_tenths(values)
+    delta[:, 1:] -= delta[:, :-1]
+    planes = np.ascontiguousarray(delta).view('u1').reshape(-1, 2).T.tobytes()
+    if body[offset:offset + len(planes)] == planes:
+        return packed
+    return zlib.compress(header + b'\n' + body[:offset] + planes + body[offset + len(planes):])
+
+
+def refresh_ifs_humidity(directory):
+    """Upgrade pre-cap fast assets once, using the matching local IFS humidity only."""
+    from bisect import bisect_left
+    from package_pages import validate_prepared_frame
+    from point_blocks import AIR, available, ec_series, encode, filename, levels_for, verify_part
+    source = json.loads((directory / 'ifs-upper.json').read_bytes())
+    run, times, _ = ifs_upper.expected_assets(source)
+    key = 'ecmwf'
+    maps, columns = [], []
+    for suffix in ('', '-previous', '-profile'):
+        index = directory / f'prepared-ecmwf{suffix}.json'
+        if index.is_file():
+            data = json.loads(index.read_bytes())
+            model = data['models'][key]
+            if model['run'] == source['run']:
+                maps.append((index, data, model))
+        index = directory / f'columns-ecmwf{suffix}.json'
+        if index.is_file():
+            data = json.loads(index.read_bytes())
+            if data['run'] == source['run'] and 'upper' in data:
+                part = data['upper']
+                axis = available(key, data, True)
+                payload = (directory / filename(part)).read_bytes()
+                rows = verify_part(key, 'upper', part, payload, axis)
+                columns.append((index, data, part, rows))
+    if not maps and not columns:
+        return
+    leads = ifs_upper.hours(run)
+    for i, level in enumerate(levels_for(key)):
+        if not columns and level != 850:
+            continue
+        # Clamp at each native time, including before map interpolation.
+        rh = ec_series(directory, source, run, times, 'upper_humidity', level)
+        for _, _, part, rows in columns:
+            selected = [leads.index(h) for h in part['hours']]
+            view = rows.reshape(len(rows), len(part['levels']), len(AIR), -1)
+            native = rh.reshape(-1, len(times))[part['cells']][:, selected]
+            view[:, i, AIR.index('upper_humidity'), :] = humidity_tenths(native)
+        if level != 850:
+            continue
+        for path, data, model in maps:
+            for end, frame in model['frames'].items():
+                if 'upper' not in frame:
+                    continue
+                timestamp = int(instant(end).timestamp())
+                right = bisect_left(times, timestamp)
+                if right >= len(times) or timestamp < times[0]:
+                    raise ValueError('Unexpected humidity time')
+                values = rh[:, :, right]
+                if timestamp != times[right]:
+                    left = rh[:, :, right - 1].astype('float64')
+                    ratio = (timestamp - times[right - 1]) / (times[right] - times[right - 1])
+                    values = (left + ratio * (values - left)).astype('float32')
+                digest = frame['upper']['sha']
+                if not re.fullmatch('[0-9a-f]{64}', digest):
+                    raise ValueError('Invalid humidity map digest')
+                packed = (directory / f'prepared-{digest}.bin').read_bytes()
+                validate_prepared_frame(packed, key, model['run'], end, 'upper', True)
+                updated = update_humidity_plane(packed, values)
+                if updated != packed:
+                    sha = sha256(updated).hexdigest()
+                    (directory / f'prepared-{sha}.bin').write_bytes(updated)
+                    frame['upper'] = dict(bytes=len(updated), sha=sha)
+            save(path, data)
+    for path, data, part, rows in columns:
+        info, payload = encode(rows, part['cells'], part['hours'], part['grid'], part['levels'])
+        (directory / filename(info)).write_bytes(payload)
+        data['upper'] = info
+        save(path, data)
+    print('Updated IFS relative humidity', source['run'], len(maps), len(columns))
+
+
 def maps_complete(key, model):
     run = model['run']
     times = prepared_times(key, instant(run))
@@ -482,6 +577,8 @@ def build(root, commit, phase):
         return pending or maps_complete(key, active)
     with ThreadPoolExecutor(max_workers=3) as pool:
         more |= any(list(pool.map(points, DATASETS)))
+    if previous.get('humidityCap') != 100:
+        refresh_ifs_humidity(target)
     output = root / 'artifact.tar'
     package(forecast, output, commit)
     with tarfile.open(output, 'r:') as archive:

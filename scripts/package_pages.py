@@ -373,6 +373,7 @@ def package(forecast, output, commit):
     publish_previous(forecast.parent, files, previous, PAGES_LIMIT - 5_000_000)
     files['release.json'] = (json.dumps({
         'commit': commit,
+        'humidityCap': 100,
         'files': {name: record(bytes_) for name, bytes_ in files.items()},
     }, sort_keys=True, separators=(',', ':')) + '\n').encode()
     directories = {'.', './data', './om-codec'}

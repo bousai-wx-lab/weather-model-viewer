@@ -4,6 +4,14 @@ import { pack } from './prepare-frames.mjs';
 import { MISSING, totalSnowfall } from '../layers.js';
 import { acceptPrepared, preparedPeriod, preparedTimes, previousPrepared, refreshPrevious, setPrepared, unpack } from '../prepared.js?v=previous';
 import { expectedTimes } from '../forecast-models.js';
+import { interpolateGrid, relativeHumidityPercent } from '../archive.js';
+
+// Limit native samples first, without turning genuine gaps into saturation.
+const rh = values => Float32Array.from(values, relativeHumidityPercent);
+assert.deepEqual([...rh([0, 78, 100, 100.15, 105.45, -1, MISSING, Infinity, NaN])],
+  [0, 78, 100, 100, 100, NaN, NaN, NaN, NaN]);
+assert.deepEqual([...interpolateGrid(rh([100.8, 105.45, NaN]), rh([100.15, 94, 90]), 2 / 3)],
+  [100, 96, NaN]);
 
 const run = '2026-01-01T00:00Z';
 const key = 'ecmwf';

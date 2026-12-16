@@ -6,7 +6,7 @@ import re
 import subprocess
 import zlib
 
-from forecast import MISSING, MODELS, UPPER, grid_window, instant, UPPER_FIELDS
+from forecast import MISSING, MODELS, UPPER, cap_humidity, grid_window, instant, UPPER_FIELDS
 from point_cells import point_cells
 
 SURFACE = ('pressure', 'temperature', 'humidity', 'u', 'v', 'rain', 'weather', 'precipitation_phase')
@@ -76,21 +76,27 @@ def jma_rows(directory, key, source, cells):
     return np.stack(samples, axis=-1).reshape(len(cells), -1)
 
 
+def ec_series(directory, source, run, times, field, level):
+    from omfiles import OmFileReader
+    from ifs_upper import validate_series, SHAPE
+    path = directory / source['files'][f'{UPPER_FIELDS[field][0]}_{level}hPa']
+    validate_series(path, run, times)
+    with OmFileReader(str(path)) as reader:
+        data = reader.read_array(tuple(slice(0, s) for s in (*SHAPE, len(times))))
+    return cap_humidity(data) if field == 'upper_humidity' else data
+
+
 def ec_rows(directory, source, cells):
     import numpy as np
-    from omfiles import OmFileReader
-    from ifs_upper import expected_assets, validate_series, SHAPE
+    from ifs_upper import expected_assets
     run, times, _ = expected_assets(source)
     levels = levels_for('ecmwf')
     n = len(times)
     out = np.empty((len(cells), len(levels), len(AIR), n), '<i2')
     for i, level in enumerate(levels):
         for j, field in enumerate(AIR):
-            var, low, high, scale = UPPER_FIELDS[field]
-            path = directory / source['files'][f'{var}_{level}hPa']
-            validate_series(path, run, times)
-            with OmFileReader(str(path)) as reader:
-                data = reader.read_array(tuple(slice(0, s) for s in (*SHAPE, n)))
+            _, low, high, scale = UPPER_FIELDS[field]
+            data = ec_series(directory, source, run, times, field, level)
             # Match the browser's Math.round, including negative half units.
             values = data.reshape(-1, n)[cells].astype('float64')
             if field == 'height':

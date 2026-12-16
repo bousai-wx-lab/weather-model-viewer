@@ -112,6 +112,30 @@ class ArrivalTests(unittest.TestCase):
 
 class PointColumnTests(unittest.TestCase):
     @unittest.skipUnless(find_spec('numpy'), 'requires numerical runtime')
+    def test_humidity_limit_and_missing_values(self):
+        import numpy as np
+        from forecast import cap_humidity, jma_column, quantize, MISSING
+        from update_maps import humidity_tenths, update_humidity_plane
+        from package_pages import prepared_values
+        values = np.array([0, 98.4, 100, 100.15, 105.45, -1, np.nan, np.inf], dtype='float32')
+        expected = [0, 984, 1000, 1000, 1000, MISSING, MISSING, MISSING]
+        self.assertEqual(humidity_tenths(values).tolist(), expected)
+        self.assertEqual(quantize(cap_humidity(values), 0, 100, 10).tolist(), expected)
+        for key in ('msm', 'gsm'):
+            def source(name):
+                return values if name.startswith('relative_humidity_') else np.zeros_like(values)
+            cells = jma_column(key, list(range(len(values))), source)
+            self.assertEqual(cells[:, UPPER[key][3].index(850), 1].tolist(), expected)
+        names = ['u_850', 'upper_humidity_850', 'v_850']
+        header = json.dumps({'names': names}).encode() + b'\n'
+        packed = zlib.compress(header + bytes(3 * 2 * values.size))
+        new = update_humidity_plane(packed, values.reshape(2, 4))
+        fields = prepared_values(zlib.decompress(new)[len(header):], names, 4, 2)
+        self.assertEqual(fields['upper_humidity_850'].tolist(), expected)
+        self.assertFalse(fields['v_850'].any() or fields['u_850'].any())
+        self.assertEqual(new, update_humidity_plane(new, values.reshape(2, 4)))
+
+    @unittest.skipUnless(find_spec('numpy'), 'requires numerical runtime')
     def test_round_before_map_quantization(self):
         import numpy as np
         from forecast import jma_column

@@ -491,6 +491,12 @@ def add_pw_series(payload, workspace):
                 print(f'{key.upper()} precipitable water not ready ({type(error).__name__})')
 
 
+def cap_humidity(values):
+    """Limit finite relative humidity before encoding; keep missing samples missing."""
+    import numpy as np
+    return np.where(np.isfinite(values) & (values >= 0), np.minimum(values, 100), np.nan)
+
+
 def quantize(values, low, high, scale):
     import numpy as np
 
@@ -595,6 +601,7 @@ def encode_frame(key, domain, run, end, directory):
     boundaries = np.r_[0, np.flatnonzero(values[1:] != values[:-1]) + 1, len(values)]
     pairs = np.column_stack((np.diff(boundaries), values[boundaries[:-1]]))
     fields['snow'] = snowfall(grid, fields['temperature'])
+    fields['humidity'] = cap_humidity(fields['humidity'])
     arrays = {field: row_deltas(quantize(fields[field], low, high, scale))
               for field, (_, low, high, scale) in specs.items()}
     return {'end': stamp(end), 'cells': pairs.ravel().tolist()}, arrays
@@ -716,6 +723,8 @@ def jma_column(key, cells, read):
             values = read(f'{var}_{level}hPa').reshape(-1)[cells].astype('float64')
             if field == 'height':
                 values *= STANDARD_GRAVITY
+            elif field == 'upper_humidity':
+                values = cap_humidity(values)
             out[:, i, fields.index(field)] = np.where((values >= low) & (values <= high),
                                                        np.floor(values*scale + .5), MISSING)
     return out
@@ -744,6 +753,8 @@ def download_upper(key, run, ends, workspace):
                     # Open-Meteo's JMA importer divides the GRIB height by gravity.
                     # Restore meters before computing the map colors or point values.
                     values = values * STANDARD_GRAVITY
+                elif field == 'upper_humidity':
+                    values = cap_humidity(values)
                 return row_deltas(quantize(values, low, high, scale))
 
             return {

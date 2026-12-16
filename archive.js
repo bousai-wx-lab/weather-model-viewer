@@ -486,6 +486,12 @@ async function pressureOnGfsSurface(run, source, ranges, ends, series) {
   return result;
 }
 
+// Apply the display limit at native times, before interpolation, packing or
+// moisture calculations. Invalid samples must not fill in a missing interval.
+export function relativeHumidityPercent(value) {
+  return Number.isFinite(value) && value >= 0 ? Math.min(value, 100) : NaN;
+}
+
 async function sourceGrid(key, model, names, ends, series = false, ranges, useTimeSeries = series) {
   const { spec, source } = model.archive;
   const { start, grid } = spec;
@@ -508,7 +514,12 @@ async function sourceGrid(key, model, names, ends, series = false, ranges, useTi
   if (humidity) {
     const vapor = (temp) => Math.exp(17.67 * temp / (temp + 243.5));
     raw.relative_humidity_2m = raw.dew_point_2m.map((td, i) =>
-      Math.min(100, 100 * vapor(td) / vapor(raw.temperature_2m[i])));
+      relativeHumidityPercent(100 * vapor(td) / vapor(raw.temperature_2m[i])));
+  }
+  for (const name of fields) {
+    if (!name.startsWith('relative_humidity_')) continue;
+    const values = raw[name];
+    for (let i = 0; i < values.length; i++) values[i] = relativeHumidityPercent(values[i]);
   }
   if (pressure) raw.pressure_msl = pressure;
   if (spec.name === 'ecmwf_ifs' && fields.has('pressure_msl')) {
