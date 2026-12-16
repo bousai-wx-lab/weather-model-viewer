@@ -645,16 +645,14 @@ function showStatus(pane) {
   if (!model) return;
   const notice = archiveRunNotice(pane);
   const retained = previousRuns.get(modelKey)?.surface.run;
-  const earlier = retained || dailyRuns(modelKey).find(run => run < model.run);
-  const hint = earlier && model.run === latestReadyRun(modelKey) ? '「初期値」で準備済みの回を選べます。' : '';
   if (notice) {
-    setStatus(pane, notice + hint, true);
+    setStatus(pane, notice, true);
   } else if (model.archive?.prepared && !overlayForecast(pane, 'upper')) {
-    setStatus(pane, '地上データを先に表示しています。上層データは準備中です。' + hint);
-  } else if (hint && retained && !dailyData(modelKey, model.run)) {
-    setStatus(pane, '一部の予報は準備中です。' + hint);
+    setStatus(pane, '地上データを先に表示しています。上層データは準備中です。');
+  } else if (retained && model.run === latestReadyRun(modelKey) && !dailyData(modelKey, model.run)) {
+    setStatus(pane, '一部の予報は準備中です。');
   } else if (model.run === retained || dailyData(modelKey, model.run) && model.run !== latestReadyRun(modelKey)) {
-    setStatus(pane, '全予報時刻の準備ができた初期値を表示中です。');
+    setStatus(pane, '過去の初期値を表示中');
   } else if (model.archive && !model.archive.prepared && !Object.values(sourceRuns.get(modelKey) ?? {}).includes(model)) {
     const source = model.archive.source;
     setStatus(pane, '過去予報 · ' + (source === 'data_spatial' ? '直近7日（data_spatial）' : '7日より前（data_run）'));
@@ -1750,12 +1748,14 @@ function renderRunNotice() {
   if (runUpdate.textContent !== message) runUpdate.textContent = message;
 }
 
-function recordReadyRun(key) {
+function recordReadyRun(key, initial = false) {
   const run = latestReadyRun(key) ?? '';
   const previous = checkedRuns.get(key);
   if (previous !== undefined && run <= previous) return false;
   checkedRuns.set(key, run);
-  if (previous === undefined || shownPanes().some((pane) => pane.modelKey === key && pane.model?.run >= run)) return false;
+  // Startup sources can finish in any order. Their newest run is the
+  // baseline for later polls, even when the first map is already visible.
+  if (initial || previous === undefined || shownPanes().some((pane) => pane.modelKey === key && pane.model?.run >= run)) return false;
   incomingRuns.set(key, run);
   return true;
 }
@@ -1828,13 +1828,13 @@ function renderRunControl(pane = activePane()) {
         group.append(heading);
         groups.set(month, group);
       }
-      const suffix = run === missingRun ? ' ・ 配信なし' : prepared.has(run) ? ' ・ 準備済み' : '';
       const choice = document.createElement('div');
       choice.setAttribute('role', 'option');
       choice.setAttribute('aria-selected', 'false');
+      choice.classList.toggle('run-fast', run !== missingRun && prepared.has(run));
       choice.dataset.run = run;
       choice.id = 'run-option-' + i;
-      choice.textContent = jst(run) + ' JST' + suffix;
+      choice.textContent = jst(run) + ' JST' + (run === missingRun ? ' ・ 配信なし' : '');
       groups.get(month).append(choice);
       return choice;
     });
@@ -1851,8 +1851,8 @@ function renderRunControl(pane = activePane()) {
     selected?.setAttribute('aria-selected', 'true');
     selectedRunItem = selected;
   }
-  runValue.textContent = selected && prepared.has(selection) ? jst(selection) + ' JST' :
-    selected?.textContent ?? '選択できる初期値なし';
+  runValue.textContent = selected?.textContent ?? '選択できる初期値なし';
+  runValue.classList.toggle('run-fast', !!selected?.classList.contains('run-fast'));
   const message = runProblem || (pendingRun ? jst(pendingRun.run) + ' JSTの予報を読み込み中' :
     catalog?.failed ? '過去の初期値一覧を取得できませんでした。' :
       catalog?.pending && !catalog.runs ? '過去の初期値一覧を読み込み中' : '');
@@ -1965,7 +1965,7 @@ function refreshSourceRun(key, known = latestReadyRun(key)) {
     if (run > (latestReadyRun(key) ?? known ?? '')) sourceRuns.set(key, pair);
     else if (run === prepared?.surface.run && !prepared.upper && run > (sourceRuns.get(key)?.surface.run ?? '')) {
       sourceRuns.set(key, pair);
-      forecastArrived(key, run, true);
+      forecastArrived(key, { run, timelineChanged: true });
     }
   }).finally(() => sourcePending.delete(key));
   sourcePending.set(key, job);
@@ -2005,7 +2005,7 @@ async function selectRun(pane, run) {
   }
   const candidate = catalogRuns(key).get(run);
   if (!candidate) {
-    if (dailyRuns(key).includes(run)) pane.runProblem = jst(run) + ' JSTの準備済みデータを取得できませんでした。';
+    if (dailyRuns(key).includes(run)) pane.runProblem = jst(run) + ' JSTの予報データを取得できませんでした。';
     renderRunControl(pane);
     return;
   }
@@ -2316,14 +2316,14 @@ byId('help-close').addEventListener('click', () => help.close());
 
 // A slow source or another model must not hold back a newly prepared FT.
 // Keep the user's selected run; the existing notification offers newer runs.
-function forecastArrived(key, changedRun, timelineChanged = false) {
+function forecastArrived(key, { run, timelineChanged, initial } = {}) {
   if (!forecasts || !latestReadyRun(key)) return;
-  const arrived = recordReadyRun(key);
+  const arrived = recordReadyRun(key, initial);
   for (const pane of shownPanes()) {
     if (pane.modelKey !== key || pane.pendingRun) continue;
     if (!pane.model && !pane.selectedRuns[key]) {
       reconcileModel(pane);
-    } else if (changedRun && pane.model?.run === changedRun) {
+    } else if (run && pane.model?.run === run) {
       if (timelineChanged) reconcileModel(pane);
       else paintSelectedFrame(pane);
     } else showStatus(pane);
@@ -2332,23 +2332,23 @@ function forecastArrived(key, changedRun, timelineChanged = false) {
   if (arrived) playRunSound();
 }
 
-async function ensureDaily(key, run) {
+async function ensureDaily(key, run, initial = false) {
   const { dailyForecast, preparedForecast } = await archiveModule();
   const data = await dailyForecast(key, run);
   if (!data || data !== dailyData(key, run) || dailyPairs.has(data)) return;
   dailyPairs.set(data, preparedForecast(key, data.model));
-  forecastArrived(key, run, true);
+  forecastArrived(key, { run, timelineChanged: true, initial });
 }
 
-async function updateDaily(key) {
+async function updateDaily(key, initial) {
   await refreshDaily(key);
   if (forecasts && activePane().modelKey === key) renderRunControl();
   const [newest] = dailyRuns(key);
-  if (newest) await ensureDaily(key, newest);
+  if (newest) await ensureDaily(key, newest, initial);
 }
 
-async function updatePrepared(key) {
-  updateDaily(key).catch(() => {});
+async function updatePrepared(key, initial = false) {
+  updateDaily(key, initial).catch(() => {});
   const [index, { preparedForecast }] = await Promise.all([refreshPrepared(key), archiveModule()]);
   // Retire only the fast option. A pane displaying the previous run keeps
   // its selection and can still use the original source after the handover.
@@ -2357,7 +2357,7 @@ async function updatePrepared(key) {
     if (!prior || prior !== previousPrepared(key) || previousRuns.get(key)?.surface.run === prior.run) return;
     previousRuns.set(key, preparedForecast(key, prior));
     columnIndex(key, prior.run).catch(() => {});
-    forecastArrived(key, prior.run, true);
+    forecastArrived(key, { run: prior.run, timelineChanged: true, initial });
   }).catch(() => {});
   if (!index) return;
   columnIndex(key, index.run, false, true).catch(() => {});
@@ -2366,11 +2366,11 @@ async function updatePrepared(key) {
   const timelineChanged = retired || !sameRun || previous.surface.archive.meta.times.length !== index.times.length ||
     Boolean(previous.upper) !== Object.values(index.frames).some(frame => frame.upper);
   if (timelineChanged) preparedRuns.set(key, preparedForecast(key, index));
-  forecastArrived(key, index.run, timelineChanged);
+  forecastArrived(key, { run: index.run, timelineChanged, initial });
   return index;
 }
 
-function acceptPublished(latest) {
+function acceptPublished(latest, initial = false) {
   for (const key of Object.keys(latest.models)) {
     if (latest.models[key].run < forecasts.models[key]?.run) continue;
     const changed = runSignature(latest.models[key]) !== runSignature(forecasts.models[key]) ||
@@ -2381,12 +2381,12 @@ function acceptPublished(latest) {
     forecasts.models[key] = latest.models[key];
     forecasts.upper[key] = latest.upper[key];
     forecasts.history[key] = latest.history?.[key] ?? [];
-    forecastArrived(key);
+    forecastArrived(key, { initial });
   }
 }
 
-function checkSource(key) {
-  return refreshSourceRun(key).then(() => forecastArrived(key));
+function checkSource(key, initial = false) {
+  return refreshSourceRun(key).then(() => forecastArrived(key, { initial }));
 }
 
 function updateForecast() {
@@ -2394,18 +2394,18 @@ function updateForecast() {
   const models = Object.keys(MODEL);
   forecastRefresh = Promise.allSettled([
     loadJson('data/forecast.json').then(acceptPublished),
-    ...models.map(checkSource), ...models.map(updatePrepared),
+    ...models.map(key => checkSource(key)), ...models.map(key => updatePrepared(key)),
   ]).finally(() => { forecastRefresh = undefined; });
   loadRunCatalog(activePane().modelKey);
   return forecastRefresh;
 }
 
 const initialMaps = Object.fromEntries(Object.keys(MODEL).map(key =>
-  [key, updatePrepared(key).catch(() => undefined)]));
+  [key, updatePrepared(key, true).catch(() => undefined)]));
 let firstPublished;
 const initialPublished = loadJson('data/forecast.json').then(data => {
   firstPublished = data;
-  if (forecasts) acceptPublished(data);
+  if (forecasts) acceptPublished(data, true);
   return data;
 });
 // The small MSM index is sufficient to draw the initial map. The normal
@@ -2425,12 +2425,12 @@ Promise.all([loadJson('boundaries.json'), initialForecast]).then(([geometry]) =>
   for (const key of Object.keys(MODEL)) if (latestReadyRun(key)) recordReadyRun(key);
   panes[0].stack.replaceOverlays(DEFAULT_PRESET.layers, DEFAULT_PRESET);
   for (const pane of panes) reconcileModel(pane);
-  Promise.allSettled(Object.keys(MODEL).map(checkSource));
+  Promise.allSettled(Object.keys(MODEL).map(key => checkSource(key, true)));
   if (timeSyncEnabled() && !sharedForecastEnd) setForecastTime(activePane(), activePane().index);
   let minute = 0;
   setInterval(() => {
     if (++minute % 5 === 0) updateForecast();
-    else if (!document.hidden) Promise.allSettled(Object.keys(MODEL).map(updatePrepared));
+    else if (!document.hidden) Promise.allSettled(Object.keys(MODEL).map(key => updatePrepared(key)));
   }, 60000);
 }).catch(() => {
   for (const pane of panes) {

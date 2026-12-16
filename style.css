@@ -201,8 +201,9 @@ h1, h2, h3, p { margin: 0; }
 }
 .run-group-title { padding: 6px 9px 4px; color: var(--muted); font-size: 11px; font-weight: 650; }
 #run-menu [role="option"] { padding: 4px 9px; min-height: var(--control-height); font-size: 12px; cursor: pointer; }
+#run-menu .run-fast, #run-value.run-fast { color: #72e6cb; }
+#run-menu [aria-selected="true"] { background: #283742; font-weight: 700; }
 #run-menu [role="option"]:hover, #run-menu .run-active { background: #31424e; }
-#run-menu [aria-selected="true"] { color: #aeece7; font-weight: 700; }
 #run-menu .run-active:focus-within, #run-menu:focus-visible .run-active { box-shadow: inset 2px 0 var(--accent); }
 .run-catalog-status { margin-top: 6px; }
 .run-catalog-status.warn { color: #f0bc82; }
