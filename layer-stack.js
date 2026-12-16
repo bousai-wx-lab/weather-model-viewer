@@ -1,10 +1,11 @@
-import { preparedTimes, preparedVersion } from './prepared.js?v=model-sites-2';
-import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, SHOWALTER_LEVELS, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, isMoistureTemperature, needsElapsedTime, surfaceMoistureInputs, upperMoistureInputs, usesUpperSnow } from './layers.js?v=model-sites-1';
+import { preparedTimes, preparedVersion } from './prepared.js?v=snow-totals-1';
+import { ELEMENTS, INDEX_PARCELS, PARCEL_PRESSURES, SHOWALTER_LEVELS, OVERCAST_CLOUD_PERCENT, combinedSnowField, defaultRainPeriod, elementFrame, elementScale, isForecastTime, isMoistureTemperature, needsElapsedTime, surfaceMoistureInputs, upperMoistureInputs, usesUpperSnow } from './layers.js?v=snow-totals-1';
 import {
   contourSettings, EDITABLE_LAYER_COLORS, hasHighlightedContours, highlightedContourLegend, isHighlightedContour,
 } from './overlays.js?v=upper-moisture';
 
 const cloudLevelFields = ['cloud_high', 'cloud_mid', 'cloud_low'];
+const periodFields = ['rain_total', 'snow_total', 'snow_upper_total'];
 const thetaLevels = [850, 900, 925, 950, 975, 1000];
 const quickThetaLevels = [850, 925, 950];
 const parcelDescriptions = {
@@ -27,7 +28,7 @@ const options = {
     filled('weather'), filled('rain'), filled('snow'), filled('snow_upper'), filled('precipitation_phase'), filled('rain_snow'), filled('rain_snow_upper'),
     { ...filled('temperature'), name: '気温' }, filled('humidity'),
     withContours('surface_dewpoint'), withContours('surface_wet_bulb'),
-    pressure, ...['cloud_total', ...cloudLevelFields, 'shortwave', 'rain_total', 'snow_total'].map(filled),
+    pressure, ...['cloud_total', ...cloudLevelFields, 'shortwave', ...periodFields].map(filled),
     pressureStamps,
     ...windOptions,
   ],
@@ -247,7 +248,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const waiting = state?.surface?.archive?.prepared && !state.upper;
     if (!forecast) return waiting ? '上層データを準備中' : 'この初期値では配信なし';
     if (field === 'weather') return '';
-    if (usesUpperSnow(field)) {
+    if (field === 'snow_upper_total' || usesUpperSnow(field)) {
       if (!state.upper && !combinedSnowField(field)) return waiting ? '上層データを準備中' : '同じ初期値の上層データなし';
       return forecast.archive?.reason(undefined, 'rain') ?? '';
     }
@@ -274,7 +275,8 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     if (parcel.startsWith('p') && !pressures.includes(Number(parcel.slice(1)))) parcel = 'sfc';
     const level = domainName === 'upper' ? Number(levelValue) : undefined;
     const key = JSON.stringify([domainName, levelValue, parcel, state?.key, state?.run, levels, missingLevels,
-      pressures, state?.surface?.layers?.revision, Boolean(state?.[domainName])]);
+      pressures, state?.surface?.layers?.revision, Boolean(state?.[domainName]), Boolean(state?.upper),
+      Boolean(state?.surface?.archive?.prepared)]);
     if (selectorKey !== key) {
       selectorKey = key;
       levelSelect.replaceChildren(...[...levels, ...missingLevels].sort((a, b) => b - a).map((value) => {
@@ -296,7 +298,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
         const targetDomain = domainName;
         const targetLevel = level ? String(level) : undefined;
         button.type = 'button';
-        button.textContent = base.label ?? (choice.field === 'snow_total' ? '期間総降雪量' : choice.name);
+        button.textContent = base.label ?? choice.name;
         button.title = unavailable(choice, targetDomain, level, state);
         const existing = () => layers.find((entry) => equivalent(entry, targetDomain, choice, targetLevel));
         button.addEventListener('click', () => {
@@ -649,7 +651,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       controls.hidden = false;
       density.addEventListener('input', repaint);
     }
-    if (choice.field === 'rain_total' || choice.field === 'snow_total') {
+    if (periodFields.includes(choice.field)) {
       entry.rainStart = find('.overlay-rain-start');
       entry.rainEnd = find('.overlay-rain-end');
       find('.overlay-rain-period').hidden = false;
@@ -720,7 +722,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     pending.failed = '';
     pending.progress = '';
     pending.range = [start, end];
-    const snowfall = entry.field === 'snow_total';
+    const snowfall = entry.field !== 'rain_total';
     const hours = (Date.parse(times[end]) - Date.parse(times[start])) / 3600000;
     pending.periodLabel = formatTime(times[start]) + '〜' + formatTime(times[end]) +
       ' JST · ' + hours + '時間積算' + (snowfall ? '（cm、推定）' : '（mm）');
@@ -757,7 +759,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
     const reason = unavailable(entry, entry.domain, level, state);
     if (reason) return { reason };
     if (!available(entry, level, forecast)) return { reason: 'このモデル・気圧面では配信なし' };
-    const isPeriod = entry.field === 'rain_total' || entry.field === 'snow_total';
+    const isPeriod = periodFields.includes(entry.field);
     const isIndex = entry.domain === 'indices';
     const position = forecast.frames.findIndex((frame) => frame.end === state.end);
     const awaitingUpper = !state.upper && forecast.archive?.prepared && entry.field === 'rain_snow_upper';
@@ -977,7 +979,7 @@ export function createLayerStack({ byId, idPrefix, panel, rowTemplate, repaint, 
       const { id, kind, field, domain, level } = entry;
       const layer = { id, kind, field, domain, level };
       const appearance = layerAppearance(entry);
-      if (field === 'rain_total' || field === 'snow_total') {
+      if (periodFields.includes(field)) {
         const startEnd = state.end === state.run
           ? state[domain]?.frames.find(({ end }) => end !== state.run)?.end : state.end;
         const target = startEnd ? layerTarget(layer, { ...state, end: startEnd }) : null;

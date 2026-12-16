@@ -167,9 +167,10 @@ ELEMENTS.weather = {
 export const combinedSnowField = (element) => ELEMENTS[element]?.combinedSnow;
 export const usesUpperSnow = (field) => field === 'snow_upper' || field === 'precipitation_phase' || combinedSnowField(field) === 'snow_upper';
 ELEMENTS.rain_total = { ...ELEMENTS.rain, name: '期間総降水量', limits: [0.1, 5, 10, 20, 50, 100, 200, 300] };
-ELEMENTS.snow_total = { ...ELEMENTS.snow, name: '期間総降雪量（推定）', snowPattern: false,
+ELEMENTS.snow_total = { ...ELEMENTS.snow, name: '総降雪量（地上雪水比）', snowPattern: false,
   colors: ['#fff5c8', '#ffe698', '#ffc956', '#ff9523', '#ed7328', '#d84b32', '#b92d37', '#871535'],
   limits: [0, 1, 3, 5, 10, 20, 50, 100] };
+ELEMENTS.snow_upper_total = { ...ELEMENTS.snow_total, name: '総降雪量（上空考慮）' };
 ELEMENTS.pw = {
   name: '可降水量', unit: 'mm', extendsBelow: true, foregroundBoundaries: true,
   colors: ['#394160', '#47638b', '#4b88aa', '#52a6b3', '#62bc9e', '#9acc76', '#e5d87c', '#f2a86a'],
@@ -320,7 +321,7 @@ export function paletteColor({ colors, limits, extendsBelow, gradientTicks, near
 import { dataDirectory, interpolatesUpper, mixedCadence } from './forecast-models.js?v=model-sites-1';
 
 const HOUR = 3_600_000;
-const INITIAL_NO_INTERVAL = new Set(['rain', 'snow', 'snow_upper', 'precipitation_phase', 'rain_snow', 'rain_snow_upper', 'rain_total', 'snow_total', 'shortwave']);
+const INITIAL_NO_INTERVAL = new Set(['rain', 'snow', 'snow_upper', 'precipitation_phase', 'rain_snow', 'rain_snow_upper', 'rain_total', 'snow_total', 'snow_upper_total', 'shortwave']);
 
 export function needsElapsedTime(element) {
   return INITIAL_NO_INTERVAL.has(element);
@@ -426,6 +427,16 @@ export function totalSnowfall({ gridSize, times, rain, temperature }, start, end
     totals[cell] = total;
   }
   return totals;
+}
+
+// Each upper-air estimate already covers the whole preceding native interval.
+export function addUpperSnowfall(totals, snow) {
+  if (snow?.length !== totals.length) throw new Error('Snowfall inputs do not align');
+  for (let i = 0; i < totals.length; i++) {
+    const value = snow[i];
+    if (totals[i] === MISSING || value === NO_SNOW) continue;
+    totals[i] = Number.isFinite(value) && value >= 0 ? totals[i] + value : MISSING;
+  }
 }
 
 export function rainSnowField(fields, index, snowField) {
@@ -586,7 +597,7 @@ export function reading(element, fields, cell, level) {
   const { scale, digits = 1, unit } = ELEMENTS[element];
   const value = fieldAt(fields[element], cell.index, scale);
   if (element === 'wet_area' && value === Infinity) return { label: '相対湿度 0%', value };
-  if ((element === 'snow' || element === 'snow_upper' || element === 'snow_total') && value > 0 && value < .01) {
+  if (['snow', 'snow_upper', 'snow_total', 'snow_upper_total'].includes(element) && value > 0 && value < .01) {
     return { label: '<0.01 cm', value };
   }
   return { label: Number.isFinite(value) ? value.toFixed(digits) + ' ' + unit : '欠測', value };

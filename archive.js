@@ -1,6 +1,6 @@
-import { completeColumns, pointBlock } from './point-blocks.js?v=model-sites-2';
-import { loadDaily, preparedTimes, preparedSurface } from './prepared.js?v=model-sites-2';
-import { MISSING, SHOWALTER_LEVELS, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs } from './layers.js?v=model-sites-1';
+import { completeColumns, pointBlock } from './point-blocks.js?v=snow-totals-1';
+import { loadDaily, preparedTimes, preparedSurface } from './prepared.js?v=snow-totals-1';
+import { MISSING, SHOWALTER_LEVELS, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs } from './layers.js?v=snow-totals-1';
 import { calculateUpperSnow } from './upper-snow.js?v=surface-icing';
 import { EXTERNAL_MODELS, amountHours, dataDirectory, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=model-sites-1';
 

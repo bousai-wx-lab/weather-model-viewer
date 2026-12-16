@@ -1,6 +1,6 @@
 // Run-specific Pages assets. An uncovered selection uses the source reader.
 // Never substitute a different initialization or a nearby FT.
-import { MISSING, equivalentPotentialTemperature, relativeVorticity, snowGrid, totalPrecipitation, totalSnowfall } from './layers.js?v=model-sites-1';
+import { MISSING, addUpperSnowfall, equivalentPotentialTemperature, relativeVorticity, snowGrid, totalPrecipitation, totalSnowfall } from './layers.js?v=snow-totals-1';
 import { dataDirectory, expectedTimes, mixedCadence } from './forecast-models.js?v=model-sites-1';
 
 const pending = new Map();
@@ -332,18 +332,61 @@ export async function preparedFrame(key, { model: { run, grid }, end, domain, le
 }
 
 // Preserve the native time steps, including the EC and GFS changes of cadence.
-export function preparedPeriod(key, { run, grid }, times, field, fallback) {
-  const expected = mixedCadence(key) ? expectedTimes(key, run, false) : null;
+function periodSteps(key, run, times, start, end) {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end >= times.length || start >= end) return;
+  const selected = times.slice(start + 1, end + 1);
+  if (mixedCadence(key)) {
+    const expected = expectedTimes(key, run, false);
+    const offset = expected.indexOf(times[start]);
+    if (offset < 0 || !selected.every((time, i) => expected[offset + i + 1] === time)) return;
+  } else {
+    const step = (key === 'msm' ? 1 : 6) * hour;
+    const elapsed = Date.parse(times[start]) - Date.parse(run);
+    if (elapsed < 0 || elapsed % step !== 0 ||
+        !selected.every((time, i) => Date.parse(time) - Date.parse(times[start + i]) === step)) return;
+  }
+  return selected;
+}
+
+// The compact period files contain only rain and ground temperature. Use the
+// same upper-air snowfall as the single-time map, including for source reads.
+export function upperSnowPeriod(key, { run, grid }, times, sourceFrame) {
   return { times, async total(start, end, signal, onProgress) {
-    const selected = times.slice(start + 1, end + 1);
-    const offset = expected?.indexOf(times[start]);
-    const usable = Number.isInteger(start) && Number.isInteger(end) && selected.length > 0 &&
-      start >= 0 && end < times.length && selected.every((time, i) =>
-        pick(key, run, time, 'period') && (expected ? offset >= 0 && expected[offset + i + 1] === time
-          : Date.parse(time) - Date.parse(times[start + i]) === (key === 'msm' ? 1 : 6) * hour));
+    signal.throwIfAborted();
+    const selected = periodSteps(key, run, times, start, end);
+    if (!selected) throw new Error('選択した期間に配信データのない時刻があります。');
+    const totals = new Float64Array(grid[4] * grid[5]);
+    async function readSnow(time) {
+      const frame = await preparedSurface(key, run, time, grid)?.catch(() => undefined);
+      signal.throwIfAborted();
+      if (frame?.snow_upper) return frame.snow_upper;
+      const source = await sourceFrame(key, run, time);
+      if (!sameGrid(source.grid, grid)) throw new Error('Wrong snowfall grid');
+      return source.snow_upper;
+    }
+    try {
+      // Bound the number of full surface grids and source workers in flight.
+      for (let i = 0; i < selected.length; i += 3) {
+        signal.throwIfAborted();
+        const frames = await Promise.all(selected.slice(i, i + 3).map(readSnow));
+        signal.throwIfAborted();
+        for (const snow of frames) addUpperSnowfall(totals, snow);
+        onProgress?.(i + frames.length, selected.length);
+      }
+      return Float32Array.from(totals);
+    } catch (error) {
+      signal.throwIfAborted();
+      throw new Error('積算に必要な同じ初期値の上層データを取得できません。', { cause: error });
+    }
+  } };
+}
+
+export function preparedPeriod(key, { run, grid }, times, field, fallback) {
+  return { times, async total(start, end, signal, onProgress) {
+    const selected = periodSteps(key, run, times, start, end);
     const original = () => fallback.total(start, end, signal, onProgress);
     signal.throwIfAborted();
-    if (!usable) return original();
+    if (!selected?.every(time => pick(key, run, time, 'period'))) return original();
     const gridSize = grid[4] * grid[5];
     const snow = field === 'snow_total';
     const totals = snow ? new Float64Array(gridSize) : new Int32Array(gridSize);

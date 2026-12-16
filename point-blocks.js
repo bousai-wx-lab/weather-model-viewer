@@ -1,8 +1,8 @@
 // One verified range covers nearby cells, all fields and the current run.
 // Repeated clicks within this group reuse the same small block.
-import { MISSING, cellIndex } from './layers.js?v=model-sites-1';
+import { MISSING, cellIndex } from './layers.js?v=snow-totals-1';
 import { dataDirectory, mixedCadence, nativeForecastHours } from './forecast-models.js?v=model-sites-1';
-import { dailyData, previousPrepared } from './prepared.js?v=model-sites-2';
+import { dailyData, previousPrepared } from './prepared.js?v=snow-totals-1';
 
 const manifests = new Map();
 const blocks = new Map();

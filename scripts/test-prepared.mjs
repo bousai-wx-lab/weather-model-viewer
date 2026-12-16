@@ -1,8 +1,8 @@
 // Run with Node 22+. Synthetic inputs only, including the EC cadence boundary.
 import assert from 'node:assert/strict';
 import { pack } from './prepare-frames.mjs';
-import { layerFile, loadElement, loadRainSeries, MISSING, totalSnowfall } from '../layers.js';
-import { acceptPrepared, dailyRuns, preparedPeriod, preparedSurface, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious, setPrepared, unpack } from '../prepared.js?v=model-sites-2';
+import { layerFile, loadElement, loadRainSeries, MISSING, reading, snowfall, totalSnowfall } from '../layers.js';
+import { acceptPrepared, dailyRuns, preparedPeriod, preparedSurface, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious, setPrepared, unpack, upperSnowPeriod } from '../prepared.js?v=snow-totals-1';
 import { dataDirectory, EXTERNAL_MODELS, expectedTimes, nativeForecastHours } from '../forecast-models.js';
 import { dailyForecast, interpolateGrid, latestSourceRun, relativeHumidityPercent } from '../archive.js';
 
@@ -63,6 +63,42 @@ last.period = { ...saved, sha: '0'.repeat(64) };
 assert.equal(await period.total(0, 2, signal), 'source');
 assert.equal(reads, 3);
 console.log('Prepared grid, native cadence, snow, cancellation and fallback checks passed.');
+
+// Upper-air snowfall is already an amount per step, even across a cadence
+// change. Warm cells add zero, while missing estimates persist per cell.
+{
+  const warm = snowfall(10, 2);
+  const first = Float32Array.of(2, warm, 0, MISSING, 3, 0, NaN, .02);
+  const second = Float32Array.of(3.5, 1, warm, 2, MISSING, 0, 1, .02);
+  for (const [i, end] of times.slice(1).entries()) {
+    const { ref, payload } = pack({ key, grid, run, end, ground: { rain, snow_upper: [first, second][i] } }, 'surface');
+    frames[end].surface = ref;
+    payloads.set(ref.sha, payload);
+  }
+  const upper = upperSnowPeriod(key, { run, grid }, times, () => assert.fail('Expected a prepared surface'));
+  await assert.rejects(upper.total(0, 2, AbortSignal.abort()), { name: 'AbortError' });
+  const summed = await upper.total(0, 2, signal);
+  assert.deepEqual(summed, Float32Array.of(5.5, 1, 0, MISSING, MISSING, 0, MISSING, .04));
+  assert.equal(reading('snow_upper_total', { snow_upper_total: summed }, { index: 0 }).label, '0.55 cm');
+  assert.equal(reading('snow_upper_total', { snow_upper_total: summed }, { index: 7 }).label, '<0.01 cm');
+  assert.equal((await upper.total(1, 2, signal))[0], 3.5);
+  assert.equal(reads, 5);
+  for (const [model, hours] of [['msm', [0, 1, 2]], ['gsm', [0, 6, 12]], ['ecmwf', [141, 144, 150]], ['gfs', [119, 120, 123]]]) {
+    const list = hours.map(h => new Date(Date.parse(run) + h * 3600000).toISOString().slice(0, 16) + 'Z');
+    const calls = [];
+    const source = (k, cycle, end) => {
+      calls.push([k, cycle, end]);
+      return { grid, snow_upper: end === list[1] ? first : second };
+    };
+    const sum = axis => upperSnowPeriod(model, { run, grid }, axis, source);
+    assert.deepEqual(await sum(list).total(0, 2, signal), summed);
+    await assert.rejects(sum([list[0], list[2]]).total(0, 1, signal), /選択した期間/);
+    assert.deepEqual(calls, list.slice(1).map(end => [model, run, end]));
+  }
+  const unavailable = upperSnowPeriod('msm', { run, grid }, [run, '2026-01-01T01:00Z'], () => ({ grid, rain }));
+  await assert.rejects(unavailable.total(0, 1, signal), /積算に必要な/);
+  console.log('Upper-air snow totals, missing cells and four-model intervals passed.');
+}
 
 // Read the last cell of a short range without accepting a different run,
 // a shifted range, corrupted bytes or a fabricated middle hour.

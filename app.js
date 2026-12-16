@@ -1,12 +1,12 @@
-import { columnIndex } from './point-blocks.js?v=model-sites-2';
-import { WeatherMap } from './map.js?v=columns2';
+import { columnIndex } from './point-blocks.js?v=snow-totals-1';
+import { WeatherMap } from './map.js?v=snow-totals-1';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
-import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=model-sites-2';
+import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=snow-totals-1';
 import { createPointProfile, municipalityAt } from './point-profile.js?v=columns2';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
-import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=model-sites-1';
+import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=snow-totals-1';
 import { mixedCadence } from './forecast-models.js?v=model-sites-1';
-import { dailyData, dailyRuns, preparedAt, preparedFrame, preparedPeriod, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious } from './prepared.js?v=model-sites-2';
+import { dailyData, dailyRuns, preparedAt, preparedFrame, preparedPeriod, preparedTimes, previousPrepared, readForecast, refreshDaily, refreshPrepared, refreshPrevious, upperSnowPeriod } from './prepared.js?v=snow-totals-1';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');
@@ -58,7 +58,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, year: 'numeric', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=model-sites-2');
+const archiveModule = () => import('./archive.js?v=snow-totals-1');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation-upper'];
@@ -1172,7 +1172,10 @@ async function loadIndexFields({ model, element, end }, key, signal) {
 
 async function loadPeriod(forecast, key, field) {
   let times = preparedTimes(key, forecast.run);
-  if (!times || times.length < 2) return sourcePeriod(forecast, key, field);
+  if (!times || times.length < 2) {
+    if (field !== 'snow_upper_total') return sourcePeriod(forecast, key, field);
+    times = forecast.archive ? [forecast.run] : (await loadRainSeries(forecast, key)).times;
+  }
   // The source can advance during a partial delivery. Retain its longer
   // timeline, including unsampled GSM times between published map frames.
   const last = forecast.frames.at(-1)?.end;
@@ -1184,6 +1187,12 @@ async function loadPeriod(forecast, key, field) {
       times = Array.from({ length: 1 + (Date.parse(last) - start) / step }, (_, i) =>
         new Date(start + i * step).toISOString().slice(0, 16) + 'Z');
     }
+  }
+  if (field === 'snow_upper_total') {
+    return upperSnowPeriod(key, forecast, times, async (model, run, end) => {
+      const { upperSnowFrame } = await archiveModule();
+      return upperSnowFrame(model, run, end);
+    });
   }
   // Do not download the full rain series just to populate the two controls.
   // If a selection is still being prepared, use exactly the same source interval.
