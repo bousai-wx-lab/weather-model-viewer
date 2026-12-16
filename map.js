@@ -419,6 +419,7 @@ export class WeatherMap {
     const point = this.coordinates(this.position(event));
     if (event.pointerType === 'mouse' && !this.callbacks.immediateSelection?.()) {
       clearTimeout(this.selectDelay);
+      this.callbacks.prime?.(point);
       this.selectDelay = setTimeout(() => this.callbacks.select(point, event), 240);
     } else {
       this.callbacks.select(point, event);

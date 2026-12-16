@@ -1,11 +1,12 @@
-import { WeatherMap } from './map.js?v=cin-ssi';
+import { columnIndex } from './point-blocks.js?v=columns1';
+import { WeatherMap } from './map.js?v=columns1';
 import { createCurveEditor } from './curve-editor.js?v=draw-symbols-arrows';
 import { createLayerStack, WEATHER_PRESETS } from './layer-stack.js?v=latest-maps';
-import { createPointProfile, municipalityAt } from './point-profile.js?v=sounding-isotherms';
+import { createPointProfile, municipalityAt } from './point-profile.js?v=columns1';
 import { createCrossSection, sectionRoute } from './cross-section.js?v=contour-settings';
 import { MISSING, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, colorFor, combinedSnowField, elementFrame, isMoistureTemperature, layerFile, loadElement, loadRainSeries, mapFrames, needsElapsedTime, reading, snowGrid, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs, usesUpperSnow } from './layers.js?v=selected-period';
 import { mixedCadence } from './forecast-models.js';
-import { preparedAt, preparedFrame, preparedPeriod, preparedTimes, refreshPrepared } from './prepared.js?v=latest-maps';
+import { preparedAt, preparedFrame, preparedPeriod, preparedTimes, refreshPrepared } from './prepared.js?v=columns1';
 
 const byId = (id) => document.getElementById(id);
 const status = byId('status');
@@ -57,7 +58,7 @@ const MODEL = {
 const formatOptions = { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 const dateTime = new Intl.DateTimeFormat('ja-JP', { ...formatOptions, year: 'numeric', month: 'numeric', day: 'numeric' });
 const monthAndYear = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long' });
-const archiveModule = () => import('./archive.js?v=latest-maps');
+const archiveModule = () => import('./archive.js?v=columns1');
 
 const DEFAULT_MODEL = 'msm';
 const DEFAULT_PRESET = WEATHER_PRESETS['surface-precipitation-upper'];
@@ -302,6 +303,13 @@ function createMapPane(number) {
       const pickingLocation = selectingSounding(pane) || selectingSection(pane);
       curveEditor.hover(pane.map, point, pickingLocation ? undefined : pixel);
       if (!curveEditor.opened) syncMapCursor(pane, point);
+    },
+    prime: (point) => {
+      const { model, modelKey, timeFrames } = pane;
+      const sounding = selectingSounding(pane);
+      if (!model || !timeFrames?.length || (!sounding && !pane.get('inspect').checked)) return;
+      const last = ft(timeFrames.at(-1), model);
+      archiveModule().then(({ primePoint }) => primePoint(modelKey, model.run, point, sounding, last)).catch(() => {});
     },
     select: (point, event) => selectPoint(pane, point, event),
     immediateSelection: () => curveEditor.opened || selectingSection(pane),
@@ -1309,7 +1317,7 @@ function selectPoint(pane, point, event) {
     profileMapSession = { label: MODEL[modelKey].label, frame: pane.stack.captureMap(layerState(pane)) };
     profile.open({ point, key: modelKey, run: model.run, interval: overlayForecast(pane, 'surface')?.interval ?? model.interval,
       label: MODEL[modelKey].label, coordinates: coords(point), hour: ft(timeFrames[index], model),
-      lastHour: modelKey === 'msm' ? 39 : ft(timeFrames.at(-1), model),
+      lastHour: ft(timeFrames.at(-1), model),
       mixedCadence: mixedCadence(modelKey) ? modelKey : null });
     return;
   }
@@ -1517,9 +1525,10 @@ function renderPoint() {
     };
     archiveModule().then(({ pointWeatherForecast }) =>
       pointWeatherForecast(modelKey, model.run, point, timeFrames.map(({ end }) => end), signal,
-        (data) => update(data, '降雪・降水相を計算中')))
+        (data) => update(data, '降雪・降水相を計算中'), timeFrames[index].end,
+        (data) => update(data, 'ほかの予報を取得中…')))
       .then((data) => update(data, data.cell ? '' : '予報範囲外'))
-      .catch(() => update(null, '予報を取得できません'));
+      .catch(() => update(request.data, request.data ? '一部の予報を取得できません' : '予報を取得できません'));
   }
   const request = pointForecast;
   if (request.renderedIndex === index && !pointPanel.hidden) return;
@@ -1554,6 +1563,7 @@ function renderPoint() {
     heading.append(column);
   }
   const fields = request.data?.fields;
+  const ready = request.data?.hours && new Set(request.data.hours);
   const rows = POINT_ELEMENTS.map(([name, element]) => {
     const row = document.createElement('tr');
     const field = document.createElement('th');
@@ -1567,7 +1577,7 @@ function renderPoint() {
       const hour = ft(frame, model);
       if ((element === 'rain' || element === 'snow_upper') && (hour === 0 || fields?.[element]?.[hour] === 0)) {
         cellElement.textContent = '-';
-      } else if (!fields) {
+      } else if (!fields || (ready && !ready.has(hour))) {
         cellElement.textContent = '—';
       } else {
         const { label, value } = reading(element, fields, { index: hour });
@@ -2281,6 +2291,7 @@ function forecastArrived(key, changedRun, timelineChanged = false) {
 async function updatePrepared(key) {
   const [index, { preparedForecast }] = await Promise.all([refreshPrepared(key), archiveModule()]);
   if (!index) return;
+  columnIndex(key, index.run).catch(() => {});
   const previous = preparedRuns.get(key);
   const sameRun = previous?.surface.run === index.run;
   const timelineChanged = !sameRun || previous.surface.archive.meta.times.length !== index.times.length ||

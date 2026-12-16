@@ -554,10 +554,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     session = { ...context, hours, run, runLabel: context.run, sitePending: true,
       dataController: new AbortController(), pendingBands: new Map(), parcelCache: new Map(), position: hours.reduce((best, hour, i) =>
       Math.abs(hour - initialHour) < Math.abs(hours[best] - initialHour) ? i : best, 0) };
-    if (context.key === 'gfs') {
-      session.gfs = { previewHour: hours[session.position], through: -1 };
-      levelLimit.disabled = false;
-    }
+    levelLimit.disabled = false;
     const location = get('profile-location');
     location.textContent = context.label + ' · 初期値 ' + formatTime(run) + ' JST · ' + context.coordinates;
     location.title = location.textContent;
@@ -577,7 +574,9 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       resetZoom(card);
       clearHover(card);
     });
-    makeHeading();
+    buttons = new Map();
+    table.tHead.replaceChildren();
+    active = -1;
     renderedColumns = 0;
     for (const body of [...table.tBodies]) body.remove();
     viewport.hidden = scroll.hidden = true;
@@ -585,7 +584,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     get('profile-ft').replaceChildren(...timeLabel(hours[session.position], { zone: ' JST' }));
     if (!dialog.open) dialog.showModal();
     notifyTime();
-    load();
+    initialLoad(session);
   }
 
   function selectLocation(point, coordinates) {
@@ -593,6 +592,66 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     const { key, interval, label, runLabel, hours, position, lastHour, mixedCadence } = session;
     open({ point, coordinates, key, interval, label, run: runLabel, hour: hours[position], lastHour, mixedCadence });
     return true;
+  }
+
+  // A single column is enough to draw the selected sounding. Leave the
+  // hundreds of other columns until the browser can present the chart.
+  async function initialLoad(context) {
+    const { key, runLabel, point, hours, position, lastHour, dataController: { signal } } = context;
+    const hour = hours[position];
+    context.starting = true;
+    get('profile-retry').hidden = true;
+    status.textContent = '選択時刻のデータを取得中…';
+    let preview;
+    try {
+      const { previewProfile } = await archiveModule();
+      signal.throwIfAborted();
+      preview = await previewProfile(key, runLabel, point, hour, lastHour, signal);
+    } catch {
+      // Older runs, unavailable blocks and incomplete feeds use the source.
+    }
+    if (signal.aborted) return;
+    const { ground, upper, complete } = preview ?? {};
+    const ready = ground?.cell && upper?.cell && ground.rows?.[0]?.fields && !ground.failed && !upper.failed &&
+      upper.rows?.some(({ fields }) => Number.isFinite(fieldAt(fields?.upper_temperature, hour)));
+    if (ready) {
+      context.first = { ground, upper, hour };
+      setData(ground, [upper], false, true);
+      if (complete) {
+        context.prepared = true;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (signal.aborted) return;
+          context.starting = false;
+          load();
+        }));
+        return;
+      }
+    }
+    if (key === 'gfs') {
+      context.gfs = { previewHour: hour, through: -1, preview: ready ? [ground, upper] : undefined };
+    }
+    context.starting = false;
+    load();
+  }
+
+  // A delayed or partially failed time series must not erase a usable
+  // selected value. Match the model cell and pressure level, not row order.
+  function retainSelected(band, preview, hour) {
+    if (!band) return preview;
+    if (!preview?.cell || preview.cell.index !== band.cell?.index) return band;
+    return { ...band, rows: band.rows.map((row) => {
+      const selected = preview.rows.find(({ level }) => level === row.level);
+      if (!selected) return row;
+      const fields = { ...row.fields };
+      for (const [name, samples] of Object.entries(fields)) {
+        if (samples[hour] !== MISSING) continue;
+        const value = selected.fields[name]?.[hour];
+        if (!Number.isFinite(value) || value === MISSING) continue;
+        fields[name] = samples.slice();
+        fields[name][hour] = value;
+      }
+      return { ...row, fields };
+    }) };
   }
 
   function getBand(context, { name, domain, levels }) {
@@ -604,15 +663,20 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       signal.throwIfAborted();
       return pointFields(context.key, domain, context.runLabel, context.point, fieldsByDomain[domain], levels, signal, context.lastHour);
     }).then((band) => {
-      context[name] = band;
-      return band;
+      const first = context.first;
+      context[name] = first ? retainSelected(band, domain === 'surface' ? first.ground : first.upper, first.hour) : band;
+      return context[name];
     }).finally(() => context.pendingBands.delete(name));
     context.pendingBands.set(name, task);
     return task;
   }
 
   async function load() {
-    if (!session) return;
+    if (!session || session.starting) return;
+    if (session.prepared) {
+      setData(session.first.ground, [session.first.upper]);
+      return;
+    }
     if (session.gfs) {
       if (!session.gfs.started) loadGfs(session);
       else showGfs(session);
@@ -630,7 +694,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       ...bands,
     ].filter(({ name }) => !context[name] || context[name].failed);
     levelLimit.disabled = true;
-    if (needed.length) status.textContent = '地点データを取得中…';
+    if (needed.length) status.textContent = context.previewOnly ? 'ほかの時刻を取得中…' : '地点データを取得中…';
     get('profile-retry').hidden = true;
     try {
       if (needed.length) await Promise.all(needed.map((band) => getBand(context, band)));
@@ -638,7 +702,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       setData(context.ground, bands.map(({ name }) => context[name]));
     } catch {
       if (!signal.aborted) {
-        status.textContent = '地点データを取得できませんでした。';
+        status.textContent = context.previewOnly ? 'ほかの時刻を取得できませんでした。' : '地点データを取得できませんでした。';
         analysis.textContent = status.textContent;
         get('profile-retry').hidden = false;
       }
@@ -669,7 +733,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
         ]);
         signal.throwIfAborted();
       }
-      showGfs(context);
+      if (!context.previewOnly) showGfs(context);
 
       let ground, upper, through;
       function advance() {
@@ -717,21 +781,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     if (!gfs.preview) return;
     const hour = gfs.previewHour;
     const [ground, upper] = gfs.preview;
-    const withPreview = (band, preview) => {
-      if (!band) return preview;
-      if (hour <= gfs.through) return band;
-      return { ...band, rows: band.rows.map((row, i) => ({
-        ...row,
-        fields: Object.fromEntries(Object.entries(row.fields).map(([name, samples]) => {
-          const value = preview.rows[i]?.fields[name]?.[hour];
-          if (value === undefined || value === MISSING) return [name, samples];
-          const values = samples.slice();
-          values[hour] = value;
-          return [name, values];
-        })),
-      })) };
-    };
-    setData(withPreview(gfs.ground, ground), [withPreview(gfs.upper, upper)], append);
+    setData(retainSelected(gfs.ground, ground, hour), [retainSelected(gfs.upper, upper, hour)], append, gfs.through < 0);
   }
 
   function upperRows(upper) {
@@ -739,7 +789,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
   }
 
   async function loadSounding(context) {
-    if (context.gfs || context.parcelRows || context.parcelLoading || context.parcelFailed) return;
+    if (context.previewOnly || context.gfs || context.parcelRows || context.parcelLoading || context.parcelFailed) return;
     context.parcelLoading = true;
     const { signal } = context.dataController;
     try {
@@ -759,34 +809,36 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     }
   }
 
-  function setData(ground, upper, append = false) {
+  function setData(ground, upper, append = false, previewOnly = false) {
     const allLevels = upperRows(upper);
     const { gfs } = session;
     const aloft = allLevels.filter(({ level }) => level >= Number(levelLimit.value));
-    if (gfs) {
-      session.ground = ground;
-      session.parcelRows = allLevels;
-    }
-    session.displayRows = aloft;
+    session.previewOnly = previewOnly;
+    if (previewOnly) session.revealSelection = true;
+    const hours = previewOnly ? [] : session.hours;
+    if (previewOnly) hours[session.position] = session.hours[session.position];
+    if (gfs || session.prepared) session.parcelRows = allLevels;
+    session.displayGround = ground;
+    session.displayRows = previewOnly ? allLevels : aloft;
     session.parcelCache.clear();
     groups = Object.fromEntries(Object.entries(elements).map(([element, spec]) => {
       const source = [...(spec.upper ? aloft : []), ...(spec.surface ? ground.rows : [])];
-      return [element, source.map((row) => ({ level: row.level, readings: valuesFor(element, row, session.hours) }))];
+      return [element, source.map((row) => ({ level: row.level, readings: valuesFor(element, row, hours) }))];
     }));
     const dewRows = [];
     const wetRows = [];
     for (const { level, fields } of aloft) {
       const dewReadings = [];
       const wetReadings = [];
-      for (const hour of session.hours) {
+      hours.forEach((hour, i) => {
         const temperature = fieldAt(fields.upper_temperature, hour);
         const dew = dewPoint(temperature, fieldAt(fields.upper_humidity, hour));
         const wet = wetBulb(temperature, dew, level);
         for (const [list, value] of [[dewReadings, dew], [wetReadings, wet]]) {
           const label = Number.isFinite(value) ? number(value, 1) : '';
-          list.push(label ? { label, value: Number(label) } : null);
+          list[i] = label ? { label, value: Number(label) } : null;
         }
-      }
+      });
       dewRows.push({ level, readings: dewReadings });
       wetRows.push({ level, readings: wetReadings });
     }
@@ -798,7 +850,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       cell.coordinates[0].toFixed(3) + '°E' : '';
     const sampled = [cellLabel(ground, '地上格子'), cellLabel(upper[0], '高層格子')].filter(Boolean);
     const hasData = Object.values(groups).some((group) => group.some(({ readings }) => readings.some(Boolean)));
-    const notes = gfs?.loading ? [gfs.through < 0 ? '時系列表をFT0から取得中…' :
+    const notes = previewOnly && !failed ? ['ほかの時刻を読み込み中…'] :
+      gfs?.loading ? [gfs.through < 0 ? '時系列表をFT0から取得中…' :
       '時系列表を取得中 · FT' + gfs.through + 'まで表示'] : hasData ? sampled :
       [sampled.length ? 'この地点の配信値がありません。' : '地点がモデルの表示範囲外です。'];
     if (failed) notes.push('一部のデータを取得できませんでした。');
@@ -809,6 +862,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
   }
 
   function tableColumns() {
+    if (session.previewOnly) return 1;
     return session.gfs ? Math.min(session.hours.length, Math.floor(session.gfs.through / session.interval) + 1) :
       session.hours.length;
   }
@@ -830,10 +884,10 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     return cells;
   }
 
-  function makeHeading() {
+  function makeHeading(from, to) {
     buttons = new Map();
     const heading = document.createElement('tr');
-    heading.append(...timeHeadings(0, tableColumns()), rowLabel('要素・気圧面', 'col'));
+    heading.append(...timeHeadings(from, to), rowLabel('要素・気圧面', 'col'));
     table.tHead.replaceChildren(heading);
   }
 
@@ -920,10 +974,11 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
   function fillTable() {
     const columns = tableColumns();
     if (!columns) return;
-    const first = viewport.hidden;
+    const first = !renderedColumns;
     const left = viewport.scrollLeft;
     const top = viewport.scrollTop;
-    if (session.gfs) makeHeading();
+    const from = session.previewOnly ? session.position : 0;
+    makeHeading(from, from + columns);
     const bodies = tableSections().map(({ element, title, rows, spec }) => {
       const body = document.createElement('tbody');
       body.dataset.element = element;
@@ -936,7 +991,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       body.append(heading);
       for (const { level, readings } of rows) {
         const row = document.createElement('tr');
-        row.append(...readingCells(element, readings, 0, columns));
+        row.append(...readingCells(element, readings, from, from + columns));
         row.append(rowLabel(level === null ? spec.ground : level + ' hPa', 'row'));
         body.append(row);
       }
@@ -946,7 +1001,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     viewport.hidden = false;
     viewport.scrollLeft = first ? viewport.scrollWidth : left;
     viewport.scrollTop = first ? 0 : top;
-    renderedColumns = columns;
+    renderedColumns = session.previewOnly ? 0 : columns;
     active = -1;
     syncSlider();
   }
@@ -985,9 +1040,12 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     });
     const { gfs } = session;
     clock = session.hours.map((_, i) => i).filter((i) =>
+      (!session.previewOnly || i === session.position) &&
       (!gfs || session.hours[i] <= gfs.through || session.hours[i] === gfs.previewHour) &&
-      available.some(({ readings }) => readings[i] !== null));
-    show(session.position, false);
+      available.some(({ readings }) => readings[i] != null));
+    const reveal = session.revealSelection && !session.previewOnly && buttons.has(session.position);
+    if (reveal) session.revealSelection = false;
+    show(session.position, Boolean(reveal));
   }
 
   function rowLabel(text, scope) {
@@ -1066,7 +1124,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
   }
 
   function calculateParcels(hour) {
-    const fields = session.ground.rows[0].fields;
+    const fields = session.displayGround.rows[0].fields;
     const levels = (session.parcelRows ?? session.displayRows).slice().reverse().map(({ level, fields }) => {
       const temperature = fieldAt(fields.upper_temperature, hour);
       return {

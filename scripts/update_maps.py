@@ -156,6 +156,16 @@ def plan(root, commit):
             ready = known.get('frames', {}) if known.get('run') == source['run'] else {}
             source['pending'] = sum(kind not in ready.get(end, {}) for end in source['times'])
             again |= bool(source['pending'])
+            if known and known['run'] == source['run']:
+                columns = f'columns-{key}.json'
+                if 'data/' + columns not in files:
+                    again = True
+                elif key == 'gfs':
+                    from point_blocks import available
+                    delivered = json.loads(existing(root, files, columns, 900_000))
+                    ready_hours = set(delivered.get('upper', {}).get('hours', []))
+                    again |= any(end <= known['times'][-1] and h not in ready_hours
+                                 for h, end in available(key, known, True).items())
             if key in MODELS and source['complete'] and source['run'] > base['models'][key]['run']:
                 again = True
             print(key, source['run'], len(source['times']), 'native times;', source['pending'], 'pending')
@@ -221,6 +231,15 @@ def build(root, commit, phase):
     previous = json.loads((root / 'previous.json').read_bytes())
     files = previous['files']
     forecast = target / 'forecast.json'
+    from point_blocks import start_gfs
+    def previous_asset(name, limit):
+        if 'data/' + name in files:
+            return existing(store, files, name, limit)
+
+    def gfs_columns():
+        if 'gfs' in models:
+            return start_gfs(target, models['gfs'], phase, previous_asset)
+
     def base():
         if phase == 'finish' and config['refresh']:
             cmd = [sys.executable, '-B', 'scripts/forecast.py', '--output', str(forecast),
@@ -265,7 +284,8 @@ def build(root, commit, phase):
         extract(key, phase)
 
     started = time.monotonic()
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=7) as pool:
+        columns = pool.submit(gfs_columns)
         atmosphere = pool.submit(regional)
         ordinary = pool.submit(base)
         list(pool.map(prepare, DATASETS))
@@ -314,6 +334,16 @@ def build(root, commit, phase):
         count = sum(kind in f for f in model['frames'].values()) if model and model['run'] == source['run'] else 0
         more |= count < len(source['times'])
         print(key, source['run'], kind, count, '/', len(source['times']))
+    from point_blocks import prepare_points
+    def points(key):
+        try:
+            return prepare_points(target, key, payload, phase, previous_asset,
+                                  columns.result() if key == 'gfs' else None)
+        except (OSError, subprocess.SubprocessError) as error:
+            print('Point inputs unavailable', key, type(error).__name__)
+            return True
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        more |= any(list(pool.map(points, DATASETS)))
     output = root / 'artifact.tar'
     package(forecast, output, commit)
     with tarfile.open(output, 'r:') as archive:

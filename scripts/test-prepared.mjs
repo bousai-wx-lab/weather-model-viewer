@@ -53,3 +53,40 @@ last.period = { ...saved, sha: '0'.repeat(64) };
 assert.equal(await period.total(0, 2, signal), 'source');
 assert.equal(reads, 3);
 console.log('Prepared grid, native cadence, snow, cancellation and fallback checks passed.');
+
+// Read the last cell of a short range without accepting a different run,
+// a shifted range, corrupted bytes or a fabricated middle hour.
+const { pointBlock } = await import('../point-blocks.js');
+const { deflateSync } = await import('node:zlib');
+const { createHash } = await import('node:crypto');
+const row = new Int16Array(12);
+row[0] = 10130;
+row[1] = -9;
+new DataView(row.buffer).setFloat32(16, 3.25, true);
+new DataView(row.buffer).setFloat32(20, 350, true);
+const binary = deflateSync(Uint8Array.from([...row].map(x => x & 255).concat([...row].map(x => x >> 8))));
+const digest = createHash('sha256').update(binary).digest('hex');
+const spec = { version:1, key, run, snow:true, surface:{ cells:[7], levels:[], grid, hours:[3],
+  sha:digest, parts:[[binary.length,digest]] } };
+let action = 'shifted';
+globalThis.fetch = async (url, init) => {
+  if (url.pathname.endsWith('.json')) return Response.json(spec);
+  const end = binary.length - 1;
+  assert.equal(init.headers.Range, 'bytes=0-' + end);
+  return new Response(action === 'damaged' ? Buffer.alloc(binary.length) : binary, { status:206,
+    headers:{'Content-Range':'bytes '+(action === 'shifted' ? 1 : 0)+'-'+end+'/'+binary.length} });
+};
+const column = (cycle = run, point = [125,25]) => pointBlock(key, cycle, 'surface', grid, point, [], 6);
+assert.equal(await column('2026-01-02T00:00Z'), undefined);
+assert.equal(await column(run, [122,24]), undefined);
+await assert.rejects(column(), /Unverified point range/);
+action = 'damaged';
+await assert.rejects(column(), /Wrong point range/);
+action = 'ok';
+const point = await column();
+assert.equal(point.elevation,350);
+assert.equal(point.complete,false);
+assert.equal(point.rows[0].fields.temperature[2], MISSING);
+assert.equal(point.rows[0].fields.temperature[3], -9);
+assert.equal(point.rows[0].fields.snow_upper[3],3.25);
+console.log('Point range and fallback checks passed.');

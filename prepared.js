@@ -138,6 +138,10 @@ function read(key, run, end, kind, grid) {
   return task;
 }
 
+export function preparedSurface(key, run, end, grid) {
+  return read(key, run, end, 'surface', grid);
+}
+
 function mapInputs(domain, level, element) {
   if (domain === 'surface') {
     if (element === 'wind') return ['u', 'v'];

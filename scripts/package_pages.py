@@ -24,7 +24,7 @@ STATIC = ('index.html', '404.html', 'style.css', 'app.js', 'map.js', 'basemap.js
           'volume-cloud-space.js', 'volume-gpu.js', 'volume-reprojection.js', 'volume-wind-colors.js',
           'volume-cloud-worker.js', 'volume-density.js', 'volume-ground-cpu.js', 'volume-ray.js',
           'upper-snow.js', 'terrain.json', 'draw-arrows.js', 'draw-arrow-presets.js', 'draw-arrow-presets-LICENSE.txt',
-          'forecast-models.js', 'prepared.js',
+          'forecast-models.js', 'prepared.js', 'point-blocks.js',
           'om-codec/COPYING.txt', 'om-codec/worker.js', 'om-codec/reader.js',
           'om-codec/om_file_format.web.js', 'om-codec/om_file_format.web.wasm')
 
@@ -88,6 +88,7 @@ def prepared_values(body, names, width, height):
            for name in UPPER_NAMES if name.startswith(('upper_temperature', 'u_', 'v_'))},
     }
     count = width * height
+    result = {}
     offset = 0
     for name in names:
         if name == 'snow_upper':
@@ -103,6 +104,8 @@ def prepared_values(body, names, width, height):
         low, high = ranges[name]
         if not (valid | ((values >= low) & (values <= high))).all():
             raise ValueError('Invalid prepared grid values')
+        result[name] = values.reshape(-1)
+    return result
 
 
 def validate_prepared_frame(raw, key, run, end, kind, has_upper):
@@ -275,6 +278,21 @@ def package(forecast, output, commit):
             files['data/' + name] = value
             if name.endswith('.bin'):
                 regional.add('data/' + name)
+    from point_blocks import point_assets
+    for key in PREPARED_MODELS:
+        index = forecast.parent / f'columns-{key}.json'
+        if not index.exists() and not index.is_symlink():
+            continue
+        model = prepared_json(files['data/prepared-' + key + '.json'])['models'][key]
+        assets = point_assets(forecast.parent, key, model, ifs_run)
+        # Leave space for the release inventory and tar headers. Never let
+        # a large weather cycle block the forecast itself.
+        if sum(map(len, files.values())) + sum(map(len, assets.values())) > PAGES_LIMIT - 4_000_000:
+            print('Point columns outside release budget', key)
+            continue
+        for name, value in assets.items():
+            files['data/' + name] = value
+            regional.add('data/' + name)
     files['release.json'] = (json.dumps({
         'commit': commit,
         'files': {name: record(bytes_) for name, bytes_ in files.items()},

@@ -1,3 +1,5 @@
+import { pointBlock } from './point-blocks.js?v=columns1';
+import { preparedTimes, preparedSurface } from './prepared.js?v=columns1';
 import { MISSING, SHOWALTER_LEVELS, WEATHER_CLOUD_FIELDS, cellIndex, classifyWeather, dewpointDepression, equivalentPotentialTemperature, fieldAt, gridSample, layerFile, relativeVorticity, snowGrid, needsElapsedTime, surfaceMoistureInputs, totalPrecipitation, totalSnowfall, upperMoistureInputs } from './layers.js?v=selected-period';
 import { calculateUpperSnow } from './upper-snow.js?v=surface-icing';
 import { EXTERNAL_MODELS, amountHours, expectedTimes, interpolatesUpper, mixedCadence } from './forecast-models.js?v=partial-gfs';
@@ -615,6 +617,10 @@ export async function weatherCloudFrame(key, run, end) {
 
 function gridMissing(error) {
   return /Unavailable OM forecast time|Missing variable|HTTP (403|404)|No valid data cells/i.test(error.message);
+}
+
+export async function pointElevation(key) {
+  return (await modelTerrain(key, SPEC[key].surface)).elevation;
 }
 
 function modelTerrain(key, spec) {
@@ -1304,8 +1310,72 @@ async function completePointSnow(key, run, cell, fields, times, signal) {
   }
 }
 
-export async function pointWeatherForecast(key, run, point, times, signal, onSurface) {
+function fastPart(key, run, point, domain, lastHour) {
+  const spec = SPEC[key][domain];
+  const levels = domain === 'upper' ? analysisLevels(spec).filter(level => level >= 100 && level <= 1000) : [];
+  if (!preparedTimes(key, run)) return;
+  return pointBlock(key, run, domain, spec.grid, point, levels, lastHour).catch(() => undefined);
+}
+
+// Start I/O during the existing mouse double-click delay. A double click
+// still zooms and never opens a stale panel.
+export function primePoint(key, run, point, profile, lastHour) {
+  fastPart(key, run, point, 'surface', lastHour);
+  if (profile) fastPart(key, run, point, 'upper', lastHour);
+}
+
+export async function previewProfile(key, run, point, hour, lastHour, signal) {
+  const [ground, upper] = await Promise.all(['surface','upper'].map(domain =>
+    fastPart(key, run, point, domain, lastHour)));
+  signal.throwIfAborted();
+  if (!ground || !upper) return;
+  const fields = ground.rows[0].fields;
+  fields.surface_pressure = quantize(Float64Array.from(fields.pressure, (_, h) =>
+    pressureAtModelSurface(fieldAt(fields.pressure, h), fieldAt(fields.temperature, h), ground.elevation)),
+    [null, 10, 400, 1150]);
+  if (interpolatesUpper(key)) {
+    const spec = SPEC[key].upper;
+    for (const row of upper.rows) {
+      for (const [name, values] of Object.entries(row.fields)) {
+        if (!needsElapsedTime(name)) {
+          row.fields[name] = interpolatePointSeries(values, spec.interval, spec.regional ? 144 : Infinity);
+        }
+      }
+    }
+  }
+  if (!upper.rows.some(row => row.fields.upper_temperature[hour] !== MISSING)) return;
+  return { ground, upper, complete: ground.complete && upper.complete };
+}
+
+async function mapPoint(key, run, point, end, lastHour) {
+  const grid = SPEC[key].surface.grid;
+  const cell = cellIndex(grid, point);
+  if (!cell) return;
+  const selected = (Date.parse(end) - Date.parse(run)) / HOUR;
+  const raw = await preparedSurface(key, run, end, grid);
+  if (!raw) return;
+  const fields = {};
+  for (const [name, input] of Object.entries(raw)) {
+    const result = new input.constructor(lastHour + 1).fill(MISSING);
+    result[selected] = input[cell.index];
+    fields[name] = result;
+  }
+  return { cell, fields, hours: [selected] };
+}
+
+export async function pointWeatherForecast(key, run, point, times, signal, onSurface, selected, onPreview) {
   const lastHour = (Date.parse(times.at(-1)) - Date.parse(run)) / HOUR;
+  const fast = await fastPart(key, run, point, 'surface', lastHour);
+  signal.throwIfAborted();
+  if (fast) {
+    const data = { cell: fast.cell, fields: fast.rows[0].fields, hours: fast.hours };
+    if (fast.complete && fast.snow) return data;
+    onPreview?.(data);
+  } else if (selected && preparedTimes(key, run)) {
+    const frame = await mapPoint(key, run, point, selected, lastHour).catch(() => null);
+    signal.throwIfAborted();
+    if (frame) onPreview?.(frame);
+  }
   const requested = ['rain', 'temperature', 'u', 'v', 'humidity', ...WEATHER_CLOUD_FIELDS];
   const { rows, cell } = await pointFields(key, 'surface', run, point, requested, [0, 0], signal, lastHour);
   if (!cell) return { cell: null };
@@ -1533,4 +1603,36 @@ export async function regionalInputs(key, run, end, mode = 'map', readSeries) {
   }
   result.native = native;
   return result;
+}
+
+// Native GFS columns for the offline point index. Keep the same OM window,
+// vertical-velocity conversion, height units and rounding as pointFields.
+export async function regionalGfsColumn(run, hour) {
+  const spec = SPEC.gfs.upper;
+  const meta = await openMetadata('data_spatial', spec, run);
+  const end = iso(Date.parse(run) + hour * HOUR);
+  if (!meta?.times.includes(end)) throw new Error('Missing native GFS time');
+  const model = { run, archive: { source: 'data_spatial', spec, meta } };
+  const fields = ['upper_temperature', 'upper_humidity', 'u', 'v', 'height', 'omega'];
+  const size = spec.grid[4] * spec.grid[5];
+  const levels = analysisLevels(spec);
+  const output = new Int16Array(size * fields.length * levels.length).fill(MISSING);
+  // One reader per pressure level shares the same cached byte ranges and
+  // reads temperature alongside omega. Some analysis files have no omega.
+  await Promise.all(levels.map(async (level, i) => {
+    const names = fields.map(field => variable(field, level));
+    if (!names.slice(0, -1).every(name => meta.variables.has(name))) throw new Error('Missing GFS level');
+    const selected = names.filter(name => meta.variables.has(name));
+    const raw = await sourceGrid('gfs', model, selected, [end]).catch(error => {
+      if (hour !== 0 || error.message !== 'Missing variable ' + names.at(-1)) throw error;
+      return sourceGrid('gfs', model, names.slice(0, -1), [end]);
+    });
+    fields.forEach((field, j) => {
+      const values = raw[names[j]];
+      if (!values && field === 'omega') return;
+      if (values?.length !== size) throw new Error('Invalid GFS field shape');
+      output.set(quantize(values, UPPER[field]), (i * fields.length + j) * size);
+    });
+  }));
+  return output;
 }
