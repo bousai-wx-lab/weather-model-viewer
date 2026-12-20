@@ -30,7 +30,8 @@ const virtualCurves = [
 const elements = {
   temperature: { name: '気温', unit: '℃', digits: 1, surface: ['temperature'], upper: ['upper_temperature'], ground: '地上2 m' },
   rain: { name: '降水量', unit: 'mm', digits: 1, surface: ['rain'], ground: '地上' },
-  snow: { name: '降雪', unit: 'cm', digits: 1, surface: ['rain', 'temperature'], ground: '地上' },
+  snow: { name: '降雪量（地上雪水比）', unit: 'cm', digits: 1, surface: ['rain', 'temperature'], ground: '地上' },
+  snow_upper: { name: '降雪量（上空考慮）', unit: 'cm', digits: 1, surface: ['rain', 'temperature'], ground: '地上' },
   surface_pressure: { name: '地上気圧', unit: 'hPa', digits: 1, surface: ['surface_pressure'], ground: '地上（推定）' },
   wind: { name: '風向・風速', unit: 'm/s', digits: 1, surface: ['u', 'v'], upper: ['u', 'v'], ground: '地上10 m' },
   humidity: { name: '湿度', unit: '%', digits: 1, surface: ['humidity'], upper: ['upper_humidity'], ground: '地上2 m' },
@@ -40,6 +41,8 @@ const elements = {
 };
 const graphElements = Object.keys(elements).filter((element) =>
   element !== 'temperature' && elements[element].upper && !elements[element].tableOnly);
+const tableElements = ['temperature', 'rain', 'snow', 'snow_upper', 'surface_pressure',
+  'height', 'wind', 'humidity', 'theta_e', 'omega'];
 const capeLabels = { sfc: 'SBCAPE', ml: 'MLCAPE', fcst: 'FCST CAPE', mu: 'MUCAPE' };
 const fieldsByDomain = Object.fromEntries(['surface', 'upper'].map((domain) =>
   [domain, [...new Set(Object.values(elements).flatMap((spec) => spec[domain] ?? []))]]));
@@ -188,11 +191,14 @@ function number(value, digits) {
 
 function valuesFor(element, { level, fields }, hours) {
   const { digits, scale = 10 } = elements[element];
-  const precipitation = element === 'rain' || element === 'snow';
-  const snow = element === 'snow' && fields.rain && fields.temperature ? snowGrid(fields.rain, fields.temperature) : null;
+  const snowfall = element === 'snow' || element === 'snow_upper';
+  const precipitation = element === 'rain' || snowfall;
+  const snow = element === 'snow_upper' ? fields.snow_upper
+    : element === 'snow' && fields.rain && fields.temperature ? snowGrid(fields.rain, fields.temperature) : null;
   const theta = element === 'theta_e' && fields.upper_temperature && fields.upper_humidity
     ? equivalentPotentialTemperature(level, fields.upper_temperature, fields.upper_humidity) : null;
   return hours.map((hour) => {
+    if (precipitation && (!hour || !Number.isFinite(fieldAt(fields.rain, hour)))) return null;
     let value;
     let direction;
     let wind;
@@ -202,10 +208,11 @@ function valuesFor(element, { level, fields }, hours) {
       value = Math.hypot(u, v);
       wind = [u, v];
       if (value >= .05) direction = Math.round(windDirection(u, v)) || 360;
-    } else if (snow) {
-      const estimate = reading('snow', { snow }, { index: hour });
-      if (hour > 0 && estimate.label === '-') return { value: 0, label: '-', noPrecipitation: true };
-      value = hour === 0 ? NaN : estimate.value;
+    } else if (snowfall) {
+      if (!snow) return null;
+      const estimate = reading(element, { [element]: snow }, { index: hour });
+      if (estimate.label === '-') return { value: 0, label: '-', noPrecipitation: true };
+      value = estimate.value;
     } else if (theta) {
       value = theta[hour];
     } else {
@@ -661,7 +668,8 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
     const { signal } = context.dataController;
     const task = archiveModule().then(({ pointFields }) => {
       signal.throwIfAborted();
-      return pointFields(context.key, domain, context.runLabel, context.point, fieldsByDomain[domain], levels, signal, context.lastHour);
+      return pointFields(context.key, domain, context.runLabel, context.point, fieldsByDomain[domain], levels, signal,
+        context.lastHour, { upperSnow: domain === 'surface' });
     }).then((band) => {
       const first = context.first;
       context[name] = first ? retainSelected(band, domain === 'surface' ? first.ground : first.upper, first.hour) : band;
@@ -722,7 +730,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       const { pointFields } = await archiveModule();
       signal.throwIfAborted();
       const read = (domain, levels, options) => pointFields('gfs', domain, runLabel, point,
-        fieldsByDomain[domain], levels, signal, lastHour, options);
+        fieldsByDomain[domain], levels, signal, lastHour, { ...options, upperSnow: domain === 'surface' });
       const hour = gfs.previewHour;
       if (!gfs.preview || gfs.preview.some(({ failed }) => failed)) {
         gfs.preview = await Promise.all([
@@ -930,15 +938,16 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
   }
 
   function tableSections() {
-    return Object.entries(elements).flatMap(([element, spec]) => {
+    return tableElements.flatMap((element) => {
+      const spec = elements[element];
       const rows = groups[element];
       if (element === 'temperature') return [
-        { element: 'surface-temperature', title: '地上気温（℃）', rows: rows.filter(({ level }) => level === null), spec },
         { element, title: '高層気温（℃）', rows: rows.filter(({ level }) => level !== null), spec },
         ...(moistureRows.checked ? [
           { element: 'dewpoint', title: '露点温度（℃）', rows: groups.dewpoint, spec },
           { element: 'wetbulb', title: '湿球温度（℃）', rows: groups.wetbulb, spec },
         ] : []),
+        { element: 'surface-temperature', title: '地上気温（℃）', rows: rows.filter(({ level }) => level === null), spec },
       ];
       if (element === 'wind') return [
         { element: 'wind-direction', title: '風向（°）', rows, spec },

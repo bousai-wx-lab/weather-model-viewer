@@ -681,7 +681,7 @@ async function batch(items, read, signal, onBatch) {
 }
 
 export async function pointFields(key, domain, run, point, fields, [minLevel, maxLevel], signal,
-  lastHour = PROFILE_LAST_HOUR, { from = 0, through = lastHour, spatialFirst = false, onProgress } = {}) {
+  lastHour = PROFILE_LAST_HOUR, { from = 0, through = lastHour, spatialFirst = false, onProgress, upperSnow = false } = {}) {
   const spec = SPEC[key][domain];
   const cell = cellIndex(spec.grid, point);
   const rowLevels = analysisLevels(spec)?.filter((level) => level >= minLevel && level <= maxLevel) ?? [null];
@@ -787,6 +787,12 @@ export async function pointFields(key, domain, run, point, fields, [minLevel, ma
         pressureAtModelSurface(fieldAt(ground.pressure, hour), fieldAt(ground.temperature, hour), elevation));
       ground.surface_pressure = quantize(values, [null, 10, 400, 1150]);
     }
+  }
+  if (domain === 'surface' && upperSnow) {
+    const ground = rows[0].fields;
+    ground.snow_upper = pointSnowSeries(ground.rain);
+    await completePointSnow(key, run, cell, ground, expectedTimes(key, run, false), signal)
+      .catch(() => signal.throwIfAborted());
   }
   return result();
 }
@@ -1284,6 +1290,10 @@ async function readPointAir(key, upper, times, names, ranges, signal) {
   return frames;
 }
 
+function pointSnowSeries(rain) {
+  return Float32Array.from(rain, (value) => value === 0 ? 0 : MISSING);
+}
+
 async function completePointSnow(key, run, cell, fields, times, signal) {
   const fieldsAt = (end) => (Date.parse(end) - Date.parse(run)) / HOUR;
   const wet = times.filter((time) => fields.rain[fieldsAt(time)] > 0);
@@ -1322,7 +1332,7 @@ async function completePointSnow(key, run, cell, fields, times, signal) {
       grid, upperGrid: window.grid, levels, air: inputs, heightFactor: UPPER.height[4],
       elevation: [elevation[cell.index]], rain: [fields.rain[i]], temperature: [fields.temperature[i]],
     });
-    fields.precipitation_phase[i] = result.precipitation_phase[0];
+    if (fields.precipitation_phase) fields.precipitation_phase[i] = result.precipitation_phase[0];
     fields.snow_upper[i] = result.snow_upper[0];
   }
 }
@@ -1438,7 +1448,7 @@ export async function pointWeatherForecast(key, run, point, times, signal, onSur
     }
   }
   fields.precipitation_phase = new Int16Array(lastHour + 1).fill(MISSING);
-  fields.snow_upper = Float32Array.from(fields.rain, (value) => value === 0 ? 0 : MISSING);
+  fields.snow_upper = pointSnowSeries(fields.rain);
   const forecast = () => ({ cell, fields: { ...fields, weather: classifyWeather(fields, lastHour + 1, 1) } });
   if (fields.rain.some((value) => value > 0)) onSurface?.(forecast());
   await completePointSnow(key, run, cell, fields, times, signal).catch(() => signal.throwIfAborted());

@@ -39,14 +39,14 @@
     },
     {
       "path": "app.js",
-      "bytes": 111842,
-      "sha256": "b76b55c5941015573aa4d3bb1a5852dc902da52b9e5d897c694a5ecbd702901c",
+      "bytes": 111851,
+      "sha256": "87abe4bb197d34bdc3c06d2fa20429599d8aa8c3b2ef210425cac1ccb12c0b83",
       "mime_type": "text/javascript"
     },
     {
       "path": "archive.js",
-      "bytes": 86094,
-      "sha256": "d4d4882d2d1c08f8e0eaf644a4514be096a2b7ca5ba48b1da2e27dfdfb7ad3fa",
+      "bytes": 86486,
+      "sha256": "3af00ca816a448d7b1532b398957b8830b3fec7625f1eabd314d64f1c1017839",
       "mime_type": "text/javascript"
     },
     {
@@ -111,8 +111,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 94899,
-      "sha256": "75af9ba2a16a6b473aa5f46ff5ac1f8eb424521beb059d126ce2eac6cd9f0ee5",
+      "bytes": 94898,
+      "sha256": "f57679350e50443898b46848e041a882d5ac2f867ffe9648fb0f19195c6d2781",
       "mime_type": "text/html"
     },
     {
@@ -177,8 +177,8 @@
     },
     {
       "path": "point-profile.js",
-      "bytes": 82316,
-      "sha256": "e0d07ad139d3cf70c229fa226fb538cbe18e04b281abaa238b279a8ae3ac8258",
+      "bytes": 82933,
+      "sha256": "db9c778d1d886f059336f0f29eeadb5196b7c13952f4b589e22051e3a87ce71f",
       "mime_type": "text/javascript"
     },
     {
