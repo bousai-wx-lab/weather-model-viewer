@@ -249,6 +249,7 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
   const municipality = get('profile-municipality');
   const elevation = get('profile-elevation');
   const cards = [];
+  const collapsedSections = new Set();
   let view = 'both';
   let graphLevelLimit = '100';
   let tableLevelLimit = levelLimit.value;
@@ -995,15 +996,30 @@ export function createPointProfile(dialog, archiveModule, formatTime, onClose, s
       heading.className = 'profile-group';
       const space = document.createElement('td');
       space.colSpan = columns;
-      const name = rowLabel(title, 'rowgroup');
+      const name = rowLabel('', 'rowgroup');
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'profile-group-toggle';
+      toggle.textContent = title;
+      toggle.setAttribute('aria-expanded', String(!collapsedSections.has(element)));
+      name.append(toggle);
       heading.append(space, name);
       body.append(heading);
       for (const { level, readings } of rows) {
         const row = document.createElement('tr');
+        row.hidden = collapsedSections.has(element);
         row.append(...readingCells(element, readings, from, from + columns));
         row.append(rowLabel(level === null ? spec.ground : level + ' hPa', 'row'));
         body.append(row);
       }
+      toggle.addEventListener('click', () => {
+        const collapse = !collapsedSections.has(element);
+        if (collapse) collapsedSections.add(element);
+        else collapsedSections.delete(element);
+        toggle.setAttribute('aria-expanded', String(!collapse));
+        for (const row of Array.from(body.rows).slice(1)) row.hidden = collapse;
+        syncSlider();
+      });
       return body;
     });
     table.replaceChildren(table.caption, table.tHead, ...bodies);

@@ -764,6 +764,14 @@ dialog p { margin: 10px 0 0; color: #ccd5de; line-height: 1.7; font-size: 13px; 
 #profile-table .profile-group th { text-align: right; white-space: normal; color: #e0f3fa; min-width: 99px; }
 #profile-table th button { width: 100%; padding: 2px 3px; min-height: 31px; border: 0; background: transparent; }
 #profile-table th button:focus-visible { outline-offset: -2px; }
+#profile-table .profile-group-toggle { display: flex; align-items: center; justify-content: space-between;
+  gap: 6px; min-height: 24px; padding: 2px 3px; font: inherit; text-align: right; }
+#profile-table .profile-group-toggle::before { content: ''; width: 5px; height: 5px; flex: none;
+  border: solid var(--accent); border-width: 0 1px 1px 0; transform: rotate(-45deg); }
+#profile-table .profile-group-toggle[aria-expanded="true"]::before { transform: rotate(45deg); }
+@media (pointer: coarse) {
+  #profile-table .profile-group-toggle { min-height: 30px; }
+}
 #profile-table th time { display: block; font-size: 11px; font-weight: 720; }
 #profile-table th small { display: block; color: var(--muted); font-size: 9px; font-weight: 400; }
 #profile-table .selected { background: #203f42; color: #cef7f4; }
